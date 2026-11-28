@@ -11,10 +11,11 @@ on:
 
 # Three stages:
 #   lint  -> `make lint`: rustfmt, clippy, oxlint, oxfmt (the runner has no pnpm, so npx is forced)
-#   build -> one release artifact per host triple: the default build, the minimal build, (on
-#            Linux) the feature variants, and the host SDK cell. Every binary is built once, in
-#            the profile this project ships.
-#   test  -> downloads that artifact and runs `test/run.sh` with ONDE/... pointing at it.
+#   build -> one SDK bundle per host triple: `onde-bundle-<tuple>` (runtime, build tool, header,
+#            archive, checksums) plus `onde-variants-<tuple>` with the minimal and per-feature test
+#            builds. Everything is compiled once, in the profile this project ships.
+#   test  -> downloads that bundle and runs `test/run.sh` with ONDE/ONDEC/ONDE_SDK pointing into
+#            it, so nothing is rebuilt to test what was built.
 #
 # CI is a semi-formal release channel, so the runtime under test is a release build. `cargo test
 # --all` still uses the dev profile for its test binaries; the harnesses use the release artifact.
@@ -64,43 +65,45 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libffi-dev
       - name: build the runtime variants
         shell: bash
+        # Test inputs, not release content: `ONDE_MINIMAL`/`ONDE_FEATURE_OFF` and the per-feature
+        # cells `test/features` reads. The matrix lives in that script, so CI and a developer build
+        # it with the same code; the flags are compile-time, so only Linux needs the full set.
         run: |
           set -euo pipefail
-          mkdir -p dist
-          cargo build --locked --release -p ln-cli
-          cp target/release/onde dist/onde-release
-          cargo build --locked --release -p ondec
-          cp target/release/ondec dist/ondec
-          cargo build --locked --release --no-default-features -p ln-cli
-          cp target/release/onde dist/onde-minimal
-      - name: build the feature matrix
-        # Feature flags are compile-time and platform-independent; one Linux build covers the
-        # matrix and keeps the macOS artifact small.
-        if: runner.os == 'Linux'
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            ./test/features/run.sh --build dist/variants
+          else
+            ./test/features/run.sh --build dist/variants --only minimal
+          fi
+      - name: assemble the SDK bundle
+        # One directory per cell: runtime, build tool, header, archive, checksums. `sdk-stage` also
+        # writes the flat release fragments (`dist/release/v<version>/SHA256SUMS.<tuple>`) that the
+        # eight-cell release merges; this job publishes what this machine can actually build.
+        run: |
+          ./scripts/build-sdk.sh
+          make sdk-stage
+      - name: stage the bundle artifact
         shell: bash
+        # `upload-artifact` keeps the paths it is given, so stage the directory that should be the
+        # archive's root: onde-bundle-<version>-<tuple>/ with the five files inside.
         run: |
           set -euo pipefail
-          for feature in node-net node-tls node-crypto node-sqlite node-zlib; do
-            cargo build --locked --release --no-default-features --features "$feature" -p ln-cli
-            cp target/release/onde "dist/onde-${feature#node-}"
-          done
-      - name: upload the binaries
+          version=$(target/release/ondec --version | awk '{print $2}')
+          name="onde-bundle-$version-${{ steps.host.outputs.triple }}"
+          mkdir -p "dist/artifact/$name"
+          cp -R "dist/sdk/$version/${{ steps.host.outputs.triple }}/." "dist/artifact/$name/"
+      - name: upload the SDK bundle
         uses: actions/upload-artifact@v4
         with:
-          name: onde-${{ steps.host.outputs.triple }}
-          path: dist/*
+          # Named for what it is: one bundle per cell, not a single release binary.
+          name: onde-bundle-${{ steps.host.outputs.triple }}
+          path: dist/artifact/*
           if-no-files-found: error
-      - name: build and stage the host SDK
-        # One cell per runner. The full eight-cell release merges these `SHA256SUMS.<tuple>`
-        # fragments; this job publishes what this machine can actually build.
-        run: make sdk-stage
-      - name: upload the SDK
+      - name: upload the feature variants
         uses: actions/upload-artifact@v4
         with:
-          name: onde-sdk-${{ steps.host.outputs.triple }}
-          path: |
-            dist/sdk/**
-            dist/release/**
+          name: onde-variants-${{ steps.host.outputs.triple }}
+          path: dist/variants/*
           if-no-files-found: error
 
   test:
@@ -136,38 +139,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "26"
-      - name: download the binaries
+      - name: download the SDK bundle
         uses: actions/download-artifact@v4
         with:
-          name: onde-${{ steps.host.outputs.triple }}
-          path: dist
-      - name: make the binaries executable
-        run: chmod +x dist/onde-*
-      - name: expose the binaries
+          name: onde-bundle-${{ steps.host.outputs.triple }}
+          path: dist/bundle
+      - name: download the feature variants
+        uses: actions/download-artifact@v4
+        with:
+          # Beside the bundle, so `bundle-env.sh` finds both from one root.
+          name: onde-variants-${{ steps.host.outputs.triple }}
+          path: dist/bundle/variants
+      - name: expose the bundle
         shell: bash
-        run: |
-          set -euo pipefail
-          {
-            echo "ONDE=$PWD/dist/onde-release"
-            echo "ONDE_DEFAULT=$PWD/dist/onde-release"
-            echo "ONDE_RELEASE=$PWD/dist/onde-release"
-            echo "ONDE_MINIMAL=$PWD/dist/onde-minimal"
-            echo "ONDE_FEATURE_OFF=$PWD/dist/onde-minimal"
-            echo "ONDEC=$PWD/dist/ondec"
-            echo "RUN=$PWD/dist/onde-release"
-          } >> "$GITHUB_ENV"
-      - name: expose the feature variants
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          {
-            echo "ONDE_NET=$PWD/dist/onde-net"
-            echo "ONDE_TLS=$PWD/dist/onde-tls"
-            echo "ONDE_CRYPTO=$PWD/dist/onde-crypto"
-            echo "ONDE_SQLITE=$PWD/dist/onde-sqlite"
-            echo "ONDE_ZLIB=$PWD/dist/onde-zlib"
-          } >> "$GITHUB_ENV"
+        # ONDE, ONDE_RELEASE, ONDEC, ONDE_SDK, RUN, PERF_LITE, plus the variant binaries the
+        # artifact shipped (minimal everywhere, the feature cells on Linux). Restores the
+        # executable bits a zip drops.
+        run: ./scripts/bundle-env.sh dist/bundle >> "$GITHUB_ENV"
       - name: suites
         shell: bash
         # One entry, one summary. The suites this job does not own are skipped by name:
@@ -217,13 +205,14 @@ jobs:
         shell: bash
         run: |
           echo "triple=$(rustc -vV | sed -n 's/^host: //p')" >> "$GITHUB_OUTPUT"
-      - name: download the binaries
+      - name: download the SDK bundle
         uses: actions/download-artifact@v4
         with:
-          name: onde-${{ steps.host.outputs.triple }}
-          path: dist
-      - name: make the binaries executable
-        run: chmod +x dist/onde-*
+          name: onde-bundle-${{ steps.host.outputs.triple }}
+          path: dist/bundle
+      - name: expose the bundle
+        shell: bash
+        run: ./scripts/bundle-env.sh dist/bundle >> "$GITHUB_ENV"
       - name: install and build tuckbox
         working-directory: tuckbox
         run: |
@@ -233,8 +222,6 @@ jobs:
       - name: tests under node and onde
         working-directory: tuckbox
         run: node test/run.js
-        env:
-          TUCKBOX_ONDE: ${{ github.workspace }}/dist/onde-release
 
   # The corpus is the contract. This job proves the .expected files still describe real Node
   # behaviour, so they cannot silently rot into "whatever onde does". It also runs the
@@ -254,18 +241,14 @@ jobs:
         shell: bash
         run: |
           echo "triple=$(rustc -vV | sed -n 's/^host: //p')" >> "$GITHUB_OUTPUT"
-      - name: download the binaries
+      - name: download the SDK bundle
         uses: actions/download-artifact@v4
         with:
-          name: onde-${{ steps.host.outputs.triple }}
-          path: dist
-      - name: make the binaries executable
-        run: chmod +x dist/onde-*
-      - name: expose the binaries
+          name: onde-bundle-${{ steps.host.outputs.triple }}
+          path: dist/bundle
+      - name: expose the bundle
         shell: bash
-        run: |
-          set -euo pipefail
-          echo "ONDE=$PWD/dist/onde-release" >> "$GITHUB_ENV"
+        run: ./scripts/bundle-env.sh dist/bundle >> "$GITHUB_ENV"
       - name: node self-test
         run: RUN=node ./test/conformance/run.sh
       - name: differential (node vs onde)
@@ -308,22 +291,17 @@ jobs:
         shell: bash
         run: |
           echo "triple=$(rustc -vV | sed -n 's/^host: //p')" >> "$GITHUB_OUTPUT"
-      - name: download the binaries
+      - name: download the SDK bundle
         uses: actions/download-artifact@v4
         with:
-          name: onde-${{ steps.host.outputs.triple }}
-          path: dist
-      - name: make the binaries executable
-        run: chmod +x dist/onde-*
-      - name: expose the binaries
+          name: onde-bundle-${{ steps.host.outputs.triple }}
+          path: dist/bundle
+      - name: expose the bundle
         shell: bash
         run: |
           set -euo pipefail
-          {
-            echo "PERF_LITE=$PWD/dist/onde-release"
-            echo "ONDE_RELEASE=$PWD/dist/onde-release"
-            echo "NET_BENCH_NO_BUILD=1"
-          } >> "$GITHUB_ENV"
+          ./scripts/bundle-env.sh dist/bundle >> "$GITHUB_ENV"
+          echo "NET_BENCH_NO_BUILD=1" >> "$GITHUB_ENV"
       - name: conformance corpus on the snapshot path
         run: RUN="$PERF_LITE" ./test/conformance/run.sh
       - name: performance ratios (soft)
@@ -351,23 +329,17 @@ jobs:
         shell: bash
         run: |
           echo "triple=$(rustc -vV | sed -n 's/^host: //p')" >> "$GITHUB_OUTPUT"
-      - name: download the binaries
+      - name: download the SDK bundle
         uses: actions/download-artifact@v4
         with:
-          name: onde-${{ steps.host.outputs.triple }}
-          path: dist
-      - name: make the binaries executable
-        run: chmod +x dist/onde-*
-      - name: expose the binaries
+          name: onde-bundle-${{ steps.host.outputs.triple }}
+          path: dist/bundle
+      - name: expose the bundle
         shell: bash
         run: |
           set -euo pipefail
-          {
-            echo "ONDE=$PWD/dist/onde-release"
-            echo "PERF_LITE=$PWD/dist/onde-release"
-            echo "ONDE_RELEASE=$PWD/dist/onde-release"
-            echo "NET_BENCH_NO_BUILD=1"
-          } >> "$GITHUB_ENV"
+          ./scripts/bundle-env.sh dist/bundle >> "$GITHUB_ENV"
+          echo "NET_BENCH_NO_BUILD=1" >> "$GITHUB_ENV"
       - name: performance ratios
         run: PERF_BUILD=0 ./test/perf/run.sh
       - name: RSS soak (30 min on a hosted runner; the reference run is 60)
@@ -393,21 +365,16 @@ jobs:
         shell: bash
         run: |
           echo "triple=$(rustc -vV | sed -n 's/^host: //p')" >> "$GITHUB_OUTPUT"
-      - name: download the binaries
+      - name: download the SDK bundle
         uses: actions/download-artifact@v4
         with:
-          name: onde-${{ steps.host.outputs.triple }}
-          path: dist
-      - name: make the binaries executable
-        run: chmod +x dist/onde-*
-      - name: expose the binaries
+          name: onde-bundle-${{ steps.host.outputs.triple }}
+          path: dist/bundle
+      - name: expose the bundle
         shell: bash
         run: |
           set -euo pipefail
-          {
-            echo "ONDE=$PWD/dist/onde-release"
-            echo "ONDE_RELEASE=$PWD/dist/onde-release"
-            echo "NET_BENCH_NO_BUILD=1"
-          } >> "$GITHUB_ENV"
+          ./scripts/bundle-env.sh dist/bundle >> "$GITHUB_ENV"
+          echo "NET_BENCH_NO_BUILD=1" >> "$GITHUB_ENV"
       - name: network acceptance (soft performance thresholds)
         run: NET_BENCH_SOFT=1 ./test/net/run.sh

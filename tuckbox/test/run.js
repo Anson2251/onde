@@ -15,7 +15,10 @@ const { join, relative } = require("node:path");
 const here = __dirname;
 const root = join(here, "..");
 const onde =
-  process.env.TUCKBOX_ONDE || process.env.TUCKBOX_LITE || join(root, "..", "target", "debug", "onde");
+  process.env.TUCKBOX_ONDE ||
+  process.env.TUCKBOX_LITE ||
+  process.env.ONDE ||
+  join(root, "..", "target", "debug", "onde");
 const wantNetwork = process.env.TUCKBOX_NET === "1";
 
 function run(command, file) {

@@ -109,16 +109,31 @@ bundler to install. `onde` gains nothing — it stays a 5.3 MB runtime.
 
 ## 2. The released artifacts
 
-The SDK is two files: one `onde.h` shared by every cell, and one static library per cell. Plus
-release metadata. The same release also publishes the build tool (`ondec`, one binary per host
-triple); it consumes the SDK, is not part of it, and is not needed to run a built app.
+A cell ships as one **bundle**, published as the `onde-bundle-<tuple>` artifact and unpacking to a
+single directory of the same name:
+
+```
+onde-bundle-<version>-<tuple>/
+  onde                 the runtime binary (`wrappe` backend, direct use)
+  ondec                the build tool
+  onde.h
+  libonde-<tuple>.a
+  SHA256SUMS
+```
+
+The layout is flat because that is what `ondec build --sdk <dir>` and `ondec sdk verify --sdk <dir>`
+read. `ondec` consumes the SDK files and is not needed to run a built app, but it travels in the same
+directory: a download should be usable on its own, and the tool and the archive it links against are
+one cell. The per-feature test builds are *not* release content; CI publishes them separately as
+`onde-variants-<tuple>` for the harnesses.
 
 | File | Contents |
 | --- | --- |
+| `onde` | the runtime binary for one target: the `wrappe` backend and direct use; not needed by a linked app, which contains the runtime already. |
+| `ondec` | the build tool for one host triple. It bundles, compiles to bytecode and links against `libonde-<tuple>.a`; see §3. |
 | `onde.h` | the C ABI: version macros, entry points, stamp accessor. One file for every target; it contains no architecture-specific material and no generated content. |
 | `libonde-<tuple>.a` | the runtime as a static archive: `ln-runtime`, `ln-engine`, quickjs-ng C objects, tokio/rustls/ring, the embedded minified stdlib, and the C-ABI shim. MSVC cells ship `onde-<tuple>.lib` (a COFF archive) because that is what `cl`/`link` consume. |
-| `SHA256SUMS` | release metadata, not part of the SDK: the driver fetches it to verify the two files. |
-| `onde-<tuple>` | the runtime binary for one target, published for the `wrappe` backend (§D); not needed by a linked app, which contains the runtime already. |
+| `SHA256SUMS` | release metadata over all four files. `ondec sdk verify` looks the header and the archive up by name, so the two binaries being listed costs nothing and protects the download. |
 
 No manifest file is needed: the ABI stamp is **embedded as a byte string inside the archive**, so
 the JS driver finds it with a `Buffer.indexOf` and validates the fields — no linker, no executable,
@@ -255,9 +270,9 @@ What `ondec` links:
 | `rolldown_common` | naming rolldown's `Output` enum (the `rolldown` crate re-exports its options, not its output types) |
 | `clap`, `tempfile` | the interface, staging |
 
-That is a deliberately heavy build tool and a deliberately lean runtime. `ondec` is shipped as a
-release artifact per host triple (`ondec-aarch64-apple-darwin`, `ondec-x86_64-unknown-linux-gnu`, …)
-next to the SDK cells; `cargo install --path crates/ondec` covers people building from source.
+That is a deliberately heavy build tool and a deliberately lean runtime. `ondec` ships inside each
+cell's bundle, built for that host triple; `cargo install --path crates/ondec` covers people building
+from source.
 
 Size is a release-engineering target for the tool, not a design constraint on the app: expected
 well under 25 MB, with a CI gate at 25 MB and a hard failure at 100 MB. None of that budget is
@@ -399,22 +414,26 @@ macOS, so one environment variable moves it), and `$ONDE_SDK_CACHE` overrides th
 <dir>` bypasses the cache entirely; that is the route for an air-gapped machine and for a `onde`
 built from a checkout, which has no matching release.
 
-A local SDK for the host cell is one script away (`make sdk` runs it):
+A local bundle for the host cell is one script away (`make sdk` runs it; `make bundle` also writes
+the release archive):
 
 ```console
 $ ./scripts/build-sdk.sh
-== building libonde.a (release, the profile the SDK ships)
-== verifying the archive's engine identity
+== building the bundle (release: the runtime, the tool and the archive as shipped)
+== verifying the bundle's checksums and engine identity
 archive: dist/sdk/0.1.0/aarch64-apple-darwin/libonde-aarch64-apple-darwin.a
 stamp:   ONDE-ABI:1;qjs=0.17.0;bc=28;endian=le;atom=ef94ec99;
-SDK ready: dist/sdk/0.1.0/aarch64-apple-darwin
+SDK bundle ready: dist/sdk/0.1.0/aarch64-apple-darwin
 
-$ target/release/ondec build app.js --sdk dist/sdk/0.1.0/aarch64-apple-darwin -o app
+$ dist/sdk/0.1.0/aarch64-apple-darwin/ondec build app.js \
+      --sdk dist/sdk/0.1.0/aarch64-apple-darwin -o app
 ```
 
-It writes the same three files a release publishes (header, correctly named archive, `SHA256SUMS`)
-and verifies the archive against the tool it just built, so `--sdk dist/...` and a downloaded SDK
-exercise the same code path. `dist/` is gitignored: an SDK is a build product, not a source file.
+It writes the five files a release bundle carries and verifies the archive against the tool it just
+built, so `--sdk dist/...` and a downloaded bundle exercise the same code path. The three builds are
+separate `cargo` invocations on purpose: cargo unifies features per invocation, and building
+`ln-embed` alongside `ln-cli` would put ln-cli's TLS/crypto/sqlite features into the archive, which
+`ondec` does not link. `dist/` is gitignored: a bundle is a build product, not a source file.
 
 ### 4.2 Download
 

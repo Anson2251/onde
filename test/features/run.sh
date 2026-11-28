@@ -10,10 +10,73 @@
 # With no variables set the script builds the matrix in the normal target directory and restores
 # the default build on exit. With all six paths set it uses those binaries and runs no cargo build,
 # which is how CI avoids rebuilding the same variants in the test stage.
+#
+# `--build <dir>` is the other half of that split: build the variants (release, the profile the
+# suite tests in CI) into `<dir>/onde-<variant>` and exit without asserting, so the test stage can
+# download them. `--only` narrows the set; CI builds the whole matrix on Linux and just `minimal`
+# elsewhere, where `test/features` is skipped.
+#
+#   ./test/features/run.sh --build dist/variants
+#   ./test/features/run.sh --build dist/variants --only net tls
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
+
+build_dir=""
+only=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --build)
+            shift
+            [ $# -gt 0 ] || { echo "features: --build needs a directory" >&2; exit 2; }
+            build_dir="$1"
+            shift
+            ;;
+        --only)
+            shift
+            [ $# -gt 0 ] || { echo "features: --only needs variant names" >&2; exit 2; }
+            only="$1"
+            shift
+            ;;
+        -h | --help)
+            sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            echo "features: unknown argument '$1'" >&2
+            exit 2
+            ;;
+    esac
+done
+
+# Build mode: one binary per variant, named the way the harnesses read them.
+if [ -n "$build_dir" ]; then
+    mkdir -p "$build_dir"
+    build_dir="$(cd "$build_dir" && pwd)"
+    for variant in ${only:-minimal net tls crypto sqlite zlib}; do
+        case "$variant" in
+            minimal) args="" ;;
+            net) args="--features node-net" ;;
+            tls) args="--features node-tls" ;;
+            crypto) args="--features node-crypto" ;;
+            sqlite) args="--features node-sqlite" ;;
+            zlib) args="--features node-zlib" ;;
+            *)
+                echo "features: unknown variant '$variant'" >&2
+                exit 2
+                ;;
+        esac
+        echo "== cargo build --release -p ln-cli --no-default-features $args"
+        # shellcheck disable=SC2086 # the feature flag is the point of the loop
+        cargo build -q --locked --release -p ln-cli --no-default-features $args
+        cp target/release/onde "$build_dir/onde-$variant"
+    done
+    echo "== restoring the default build"
+    cargo build -q --locked --release -p ln-cli
+    echo "feature variants: $build_dir"
+    exit 0
+fi
 default_bin="${ONDE_DEFAULT:-${ONDE:-$root/target/debug/onde}}"
 minimal_bin="${ONDE_MINIMAL:-}"
 net_bin="${ONDE_NET:-}"

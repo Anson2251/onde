@@ -15,7 +15,7 @@ VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' crates/ondec/Cargo.toml |
 # Evaluated only by the targets that use it, after `release` has built ondec.
 TUPLE = $(shell target/release/ondec sdk path | xargs basename)
 
-.PHONY: help build release test test-all lint fmt fix check sdk sdk-stage sdk-verify clean distclean
+.PHONY: help build release test test-all lint fmt fix check sdk bundle variants sdk-stage sdk-verify clean distclean
 
 help: ## print this list
 	@echo onde $(VERSION)
@@ -48,8 +48,14 @@ fix: fmt ## apply rustfmt, oxfmt and safe oxlint fixes
 
 check: lint test ## lint plus the default suites
 
-sdk: release ## SDK for this host cell (onde.h + libonde-<tuple>.a + SHA256SUMS)
+sdk: release ## SDK bundle for this host cell (onde, ondec, onde.h, libonde, SHA256SUMS)
 	./scripts/build-sdk.sh
+
+variants: ## the feature-flag binaries under dist/variants (the set CI tests)
+	./test/features/run.sh --build dist/variants
+
+bundle: release ## the SDK bundle as a release archive (dist/bundle/onde-bundle-<version>-<tuple>.zip)
+	./scripts/build-sdk.sh --zip
 
 # Each run writes one checksum fragment; the release job merges every cell's fragment. A rebuild
 # replaces this cell's fragment instead of appending a second hash for the same file.

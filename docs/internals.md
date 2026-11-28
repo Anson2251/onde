@@ -177,7 +177,9 @@ make test-all                                   # also net, standalone, stress, 
 make lint                                       # fmt check + clippy + oxlint + oxfmt, same as CI
 make fmt                                        # rustfmt + oxfmt in place
 make check                                      # lint + test
-make sdk                                        # host SDK (onde.h, libonde-<tuple>.a)
+make sdk                                        # host SDK bundle (onde, ondec, onde.h, libonde, SHA256SUMS)
+make bundle                                     # the same bundle as dist/bundle/onde-bundle-<version>-<tuple>.zip
+make variants                                   # feature-flag binaries under dist/variants (what CI tests)
 make sdk-stage                                  # flat release assets under dist/release/v<version>/
 ```
 
@@ -286,9 +288,31 @@ stay off tree-wide — measured on `js/` they are dominated by rules that fight 
   which is the mode CI uses.
 - **proc/** is the M5 acceptance set: every case runs under node and under onde; the worker echo
   case runs 20k round-trips by default and 1M with `FULL=1`.
+- **standalone/** drives the *released bundle*: `ondec build` from the artifact, then the app runs
+  with its project directory and the SDK copy deleted. CI hands it `ONDEC` + `ONDE_SDK`, so the test
+  stage never rebuilds the tool or the archive; a developer run stages both from `target/release`.
+- **features/** proves a build can leave out `node-net`, `node-tls`, `node-crypto`, `node-sqlite`
+  or `node-zlib`, and that requiring one names the missing feature. `--build <dir>` is the other
+  half: it builds those variants (release) for the test stage, which is where CI's `ONDE_MINIMAL`
+  and per-feature cells come from.
 - **ffi/** builds a C shared library and a layout oracle with the system compiler, runs the
   `onde:ffi` matrix (there is no Node equivalent, so nothing is diffed), and checks the
   `--no-default-features` and `ffi.load` gates. It needs `libffi-dev` on Linux.
+
+### What CI publishes, and what it tests
+
+The build stage publishes two artifacts per host triple, and nothing else:
+
+- `onde-bundle-<tuple>` — the release bundle, unpacking to `onde-bundle-<version>-<tuple>/` with
+  `onde`, `ondec`, `onde.h`, `libonde-<tuple>.a` and `SHA256SUMS` (layout in
+  [standalone-build.md](standalone-build.md) §2).
+- `onde-variants-<tuple>` — the minimal and per-feature builds `test/features` and
+  `test/ffi` read. Test inputs, never release content.
+
+Every downstream job downloads the bundle and calls `scripts/bundle-env.sh`, which exports `ONDE`,
+`ONDEC`, `ONDE_SDK`, `RUN`, `PERF_LITE` and the variant paths into `$GITHUB_ENV` (and restores the
+executable bits a zip drops). The test stage therefore runs the artifact it shipped: `standalone`
+drives the bundle's `ondec`, and no job rebuilds the runtime or the tool to test them.
 
 ### The reference Node build
 
