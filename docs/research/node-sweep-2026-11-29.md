@@ -51,6 +51,29 @@ them as unexplained.
   dispatcher while its `RefCell` was borrowed (`crates/ln-runtime/src/async_hooks.rs`).
 - `util.getCallSites` was absent, which broke `common.mustNotCall` everywhere (D85).
 
+## Fixes landed after this run
+
+The sweep's failures split into missing surface and wrong behaviour. These are the behaviour bugs
+fixed so far; each is backed by the upstream case that exposed it and by a recorded conformance case
+where one did not already exist.
+
+| Bug | Fix | Evidence |
+|---|---|---|
+| `Buffer(...)` threw "class constructors must be invoked with 'new'" because the export was an ES class | the class keeps its semantics and the export is a `Proxy` whose `apply` trap constructs; the class constructor now implements the legacy rules (number size, `new Buffer(42, 'utf8')` error, ArrayBuffer view, typed-array copy) | `test-buffer-slice`, `test-buffer-new`, `test-buffer-no-negative-allocation`, `test-buffer-zero-fill`, `test-buffer-over-max-length` all fail → pass; `test/conformance/buffer/constructor.js` |
+| `Buffer.prototype._needle` was an own method, so reflection saw an API Node does not have | the helper is a module function | `test-buffer-generic-methods` reaches its second assertion |
+| `indexOf`/`includes` treated `Infinity` as offset 0 | `+Infinity` clamps to length, `-Infinity`/NaN to 0 | `test-buffer-includes` first offset block |
+| `server.listen(callback)` threw `ERR_INVALID_ARG_TYPE` | the function-first form binds port 0 | `test/conformance/net/listen-callback.js`; `test-http-client-response-timeout` gets past the listen call |
+| `execFile(cmd, [.., 42])` rejected a non-string argv entry, and a negative close code stayed `-1` | argv entries are stringified; a negative status reports the libuv name (`EPERM`) | `test-child-process-execfile` gets past both assertions (it still needs `execFileSync`) |
+| `request.destroy()` set `aborted`, suppressing the socket-close `ECONNRESET` | `destroy()` leaves `aborted` alone and tears down; `_onSocketClose` owns the error | `test-client-request-destroy` fails → pass; `test/conformance/http/21-client-abort` stays green |
+
+`guard.txt` now lists the five buffer cases and `test-client-request-destroy` as well: 637 cases.
+
+Still open as bugs (not missing surface, not yet fixed): `OutgoingMessage` does not buffer before a
+socket exists, so `writableLength` is 0 and a bare message throws on `_sendBody`; `res.setTimeout`
+never fires, so a response that never ends hangs; and the async-hooks `init` resource for timers is
+`undefined` instead of the Immediate/Timeout object, with the await trigger chain off by one
+(`2 !== 4` in `test-async-hooks-async-await`).
+
 ## Known limits of this run
 
 - Skip counts are large and partly self-inflicted by honest feature flags: `hasCrypto` is false

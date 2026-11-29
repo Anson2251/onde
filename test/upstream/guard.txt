@@ -636,3 +636,9 @@ test/parallel/test-worker-voluntarily-exit-followed-by-throw.js
 test/parallel/test-worker.js
 test/parallel/test-worker.mjs
 test/parallel/test-zlib-negative-zero.js
+test/parallel/test-buffer-new.js
+test/parallel/test-buffer-no-negative-allocation.js
+test/parallel/test-buffer-over-max-length.js
+test/parallel/test-buffer-slice.js
+test/parallel/test-buffer-zero-fill.js
+test/parallel/test-client-request-destroy.js
