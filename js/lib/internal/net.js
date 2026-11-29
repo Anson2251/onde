@@ -404,6 +404,9 @@ function normalizeListenArgs(args) {
             index += 1;
         }
         callback = takeCallback(args, index);
+    } else if (typeof first === "function") {
+        // `server.listen(callback)` binds port 0 on the unspecified address, like `listen()`.
+        return { options: { port: 0 }, callback: first };
     } else if (typeof first === "string" || first instanceof Uint8Array) {
         callback = takeCallback(args, 1);
         options = { path: first };
