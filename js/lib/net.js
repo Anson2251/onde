@@ -19,7 +19,7 @@
 // `socket._handle` and `socket.fd` do not exist. `cluster`/`SO_REUSEPORT` are out of scope.
 
 const internal = require("./internal/net.js");
-const { coded: codedError, invalidArgType } = require("./internal/errors.js");
+const { coded: codedError, invalidArgType, outOfRange } = require("./internal/errors.js");
 const {
     nextId,
     command,
@@ -1034,6 +1034,36 @@ function isIP(value) {
     return 0;
 }
 
+// `autoSelectFamily` defaults (Node 18+). onde's connect has no Happy Eyeballs: the options are
+// accepted and ignored, and these getters describe the knob Node exposes rather than a behaviour
+// onde implements (D83). Node's defaults are `true` and 500 ms; the timeout setter clamps up to
+// 10 ms and rejects a non-integer or a value below 1, as Node does.
+let defaultAutoSelectFamily = true;
+let defaultAutoSelectFamilyAttemptTimeout = 500;
+
+function getDefaultAutoSelectFamily() {
+    return defaultAutoSelectFamily;
+}
+
+function setDefaultAutoSelectFamily(value) {
+    if (typeof value !== "boolean") throw invalidArgType("value", "boolean", value);
+    defaultAutoSelectFamily = value;
+}
+
+function getDefaultAutoSelectFamilyAttemptTimeout() {
+    return defaultAutoSelectFamilyAttemptTimeout;
+}
+
+function setDefaultAutoSelectFamilyAttemptTimeout(value) {
+    if (typeof value !== "number") {
+        // Node reports `null` as a range error and every other non-number as a type error.
+        if (value === null) throw outOfRange("value", ">= 1", value);
+        throw invalidArgType("value", "number", value);
+    }
+    if (!Number.isInteger(value) || value < 1) throw outOfRange("value", ">= 1", value);
+    defaultAutoSelectFamilyAttemptTimeout = Math.max(value, 10);
+}
+
 module.exports = {
     Socket,
     Server,
@@ -1043,6 +1073,10 @@ module.exports = {
     isIP,
     isIPv4,
     isIPv6,
+    getDefaultAutoSelectFamily,
+    setDefaultAutoSelectFamily,
+    getDefaultAutoSelectFamilyAttemptTimeout,
+    setDefaultAutoSelectFamilyAttemptTimeout,
     // Published for the HTTP surface: the numeric handle behind a `net.Socket` (additive; Node has
     // no such export).
     handleIdOf,

@@ -471,8 +471,36 @@ pub(crate) fn install<'js>(
     // The Node release onde claims compatibility with. Tools gate on `process.version` and refuse
     // to run against an unknown major (npm prints a warning and takes a fallback path), so that
     // field carries this instead of onde's own version. `process.versions.onde` keeps the real one,
-    // and docs/compat.md tracks where the claim is imperfect.
-    host.set("nodeVersion", "v22.14.0")?;
+    // and docs/compat.md tracks where the claim is imperfect. The value follows the pinned Node
+    // release for the M9 sweep (docs/compat-sweep-plan.md): a suite and a claim that disagree
+    // produce version-gated false negatives.
+    host.set("nodeVersion", "v26.13.1")?;
+    // Build profile, read by `process.features.debug` and `process.config.target_defaults`. Node's
+    // harness changes its timeouts on a Debug build, so guessing Release in a debug binary would
+    // make the sweep measure a different test suite.
+    host.set(
+        "profile",
+        if cfg!(debug_assertions) {
+            "Debug"
+        } else {
+            "Release"
+        },
+    )?;
+
+    {
+        // Compile-time module facts: a `--no-default-features` build has no `node:tls`, and the JS
+        // layer cannot tell by looking at a `host` property that is simply absent. Published once
+        // here so `process.features` and `process.config.variables.node_use_ffi` state what the
+        // binary is, not what the default build would have been.
+        let features = js::Object::new(ctx.clone())?;
+        features.set("net", cfg!(feature = "node-net"))?;
+        features.set("tls", cfg!(feature = "node-tls"))?;
+        features.set("crypto", cfg!(feature = "node-crypto"))?;
+        features.set("zlib", cfg!(feature = "node-zlib"))?;
+        features.set("sqlite", cfg!(feature = "node-sqlite"))?;
+        features.set("ffi", cfg!(feature = "ffi"))?;
+        host.set("features", features)?;
+    }
 
     {
         // `env.read` filters here, at the one primitive both `process.env` and `util.getEnv` read,

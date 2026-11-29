@@ -19,8 +19,8 @@ sqlite/       node:sqlite: schema, types, bindings, iterators, limits, backup, c
 divergences/  deliberate differences; expectations recorded from onde
 ```
 
-253 cases total. The Node self-test skips `divergences/` (13 cases) and the one `.nodiff` case,
-so the differential harness compares 239.
+256 cases total. The Node self-test skips `divergences/` (17 cases, one of which also carries a
+`.nodiff` marker), so the differential harness compares 239.
 
 ## Running
 

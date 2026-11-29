@@ -150,7 +150,7 @@ js/
                  worker_threads, internal/worker, readline,
                  readline-promises, async_hooks, test
 test/
-  conformance/   253 cases: scheduler (M1), modules, stdlib,
+  conformance/   256 cases: scheduler (M1), modules, stdlib,
                  fs, stream, zlib, sqlite, net, http, https,
                  child_process, workers, readline, async_hooks, divergences
   js/            stdlib tests (run under node and onde) + Node oracles
@@ -195,7 +195,7 @@ cargo fmt --all -- --check
 pnpx oxlint@1.95.0 --deny-warnings js test     # CI uses `npx --yes` for the same version
 pnpx oxfmt@0.80.0 --check js test              # JS/TS formatting; same npx rule in CI
 
-./test/conformance/run.sh                       # 253/253 corpus cases against target/debug/onde
+./test/conformance/run.sh                       # 256/256 corpus cases against target/debug/onde
 RUN=node ./test/conformance/run.sh              # prove the expectations still describe Node
 ./test/differential.sh                          # node vs onde, same stdout + exit code (239)
 ./test/smoke/run.sh                             # 30 CJS + 10 ESM packages, node vs onde

@@ -15,9 +15,9 @@ once it has been classified; a pass is only a guarantee once it is in the guard 
 
 | ID | Decision | Why |
 |---|---|---|
-| S1 | Pin **node-v26.13.1** | It is what the benchmarks and the recorded expectations already target (README, `test/conformance/README.md`). `process.version`'s `v22.14.0` (D34) is a tooling claim, not the semantic target; see §16. |
+| S1 | Pin **node-v26.13.1** | It is what the benchmarks and the recorded expectations already target (README, `test/conformance/README.md`), and M9 moved `process.version` to the same pin (D34), so the suite and the claim agree. |
 | S2 | Fetch the tarball on demand; never vendor the suite | `test/` is 98 MB and 9,498 files. A version + SHA-256 lock is reproducible without bloating the repo. |
-| S3 | Never edit an upstream file | Shims are installed beside the suite (`test/node_modules/`), so the corpus stays byte-identical to the pinned release. Upstream edits are how a sweep starts lying. |
+| S3 | Never edit an upstream file, with one recorded exception | Shims are installed beside the suite (`test/node_modules/`), so the corpus stays byte-identical to the pinned release. The exception is the `fetch` reference in `test/common/index.js` (§5): an exact-match, hash-guarded patch that is reported in every run. Everything else that needs adaptation is either a shim or a runtime fix. |
 | S4 | Every non-pass lives in a ledger with a reason | "Expected to fail" must be data, reviewed like a test, not a comment in a script. |
 | S5 | `guard.txt` is the gate; the pass count is a report | Prevents a fix from silently regressing an upstream case, and keeps the 600-test target honest. |
 | S6 | The oracle runs lazily: only when onde fails | Doubling 6,300 runs would cost more than it tells us; an onde failure is the only time "does Node pass this too?" changes the classification. |
@@ -47,7 +47,8 @@ the current corpus. It is not a drop-in conformance suite:
   `inspector`, 109 `v8`/`--expose-gc`, 118 `--experimental-vfs` — all non-goals or absent surface.
 - 348 `parallel` files use `spawnSync`/`execSync`, which onde does not implement (D50); 514 spawn
   `process.execPath`.
-- `test/common/index.js` reads `process.config.variables` on load, and onde ships `config = {}`.
+- `test/common/index.js` reads `process.config.variables` on load (now provided, D82), and its
+  bare `fetch` reference needs the one patch in §5.
 - Node's runner passes each file's `// Flags:` header to the binary; onde rejects unknown options.
 
 So the realistic target is a **scored subset**, not 5,400 greens. The number that matters is: how
@@ -97,10 +98,10 @@ A 26.13.1 suite classified against a 24.x oracle is not a measurement.
 
 ## 5. Making `test/common` loadable
 
-Two P0 compat fixes are prerequisites, because `common/index.js` reads both while it is being
+Three P0 compat fixes are prerequisites, because `common/index.js` reads them while it is being
 parsed, before any shim can run:
 
-1. **`process.config`** (`js/lib/process.js`, currently `this.config = {}`). Node's documented
+1. **`process.config`** (`js/lib/process.js`). Node's documented
    object, populated with onde's honest build facts: `variables.v8_enable_i18n_support = 0`
    (no full Intl), `v8_enable_temporal_support = 0`, `v8_enable_sandbox = 0`, `node_shared = 0`,
    `node_use_openssl = 0`, `node_use_ffi = <ffi feature>`, `asan = 0`, `ubsan = 0`,
@@ -108,12 +109,16 @@ parsed, before any shim can run:
    (`icu_gyp_path`, `icu_small`, `shlib_suffix`, `node_use_lief`, `node_shared_openssl`,
    `single_executable_application`, `want_separate_host_toolset`, `v8_use_perfetto`) are present at
    their false/empty values, so a feature probe gets `false`, not `undefined`.
-2. **`process.features`** (currently `{}`). `inspector: false`, `cached_builtins: false`,
+2. **`process.features`**. `inspector: false`, `cached_builtins: false`,
    `openssl_is_boringssl: false`, `debug: <profile>`, `ffi: <feature>`; 17 parallel files (34
    references) gate on `features.inspector` alone.
+3. **`net.get/setDefaultAutoSelectFamily*`** (absent until M9). `common` calls
+   `setDefaultAutoSelectFamilyAttemptTimeout(getDefaultAutoSelectFamilyAttemptTimeout() * 5)` at
+   load. The four functions validate like Node and are otherwise inert (D83).
 
-Both are public API and were missing from `compat.md`; they get a D-number and an asserting case in
-`test/conformance/stdlib/` as part of P0, independent of the sweep.
+The build facts come from one host object (`host.features`, plus `host.profile` for the
+configuration), not from JS guessing at which module compiled in. All three are public-API gaps
+recorded as D82/D83 with asserting cases, independent of the sweep.
 
 With those in place, `common/index.js` loads using only public modules. It reaches
 `internal/test/binding` only when `NODE_TEST_WITH_ASYNC_HOOKS` is set (the runner does not set it),
@@ -127,6 +132,28 @@ and `internal/tty` from `common/assertSnapshot.js`. Two stubs are installed as
 
 Nothing else is shimmed. A test requiring `internal/fs` or `primordials` fails loud and is
 classified `skip-internals`; that is the honest answer, not a gap in the harness.
+
+Two adaptations cannot be shims:
+
+- **`fetch` in `common`.** `test/common/index.js` puts the bare global `fetch` into its
+  `knownGlobals` set. onde has no `fetch` (M11), and an undeclared identifier throws
+  `ReferenceError` before the module finishes loading. After extraction the harness applies one
+  exact-match, idempotent patch:
+
+  ```
+  -  structuredClone,
+  -  fetch,
+  +  structuredClone,
+  +  ...(typeof fetch === "function" ? [fetch] : []),
+   ]);
+  ```
+
+  If the pattern is absent and the patched form is not already present, the run aborts; the
+  adaptation is listed in `summary.md`. This is the only edit to an upstream file (S3).
+- **The global-leak check.** `common` fails every case at exit when `for...in globalThis` sees a
+  value outside `knownGlobals`. onde installs its globals by assignment, so they are enumerable
+  where Node's are not (D84); the harness sets `NODE_TEST_KNOWN_GLOBALS=0`, Node's documented
+  embedder escape hatch, and records the difference. Fixing enumerability is an M9 follow-up.
 
 ## 6. Selection
 
@@ -258,7 +285,7 @@ the behaviour needs pinning in our own words, a hand-written recorded case.
 
 | Phase | Deliverable | Done when |
 |---|---|---|
-| P0 | `process.config`, `process.features`, their D-number and conformance case | `onde -e "require('./target/sweep/node-src/test/common')"` loads |
+| P0 | `process.config`, `process.features`, `net` autoSelectFamily, their D entries and cases | `onde -e "require('./target/sweep/node-src/test/common')"` loads |
 | P1 | lock, fetch, shims, runner, flag map, JSONL/summary/triage | 100-case smoke sample runs and classifies cleanly |
 | P2 | full `parallel` run, ledger filled, triage report | every selected case has a status; clusters opened as `gap` |
 | P3 | `sequential` + `es-module`, oracle mode, `guard.txt` seeded | guard ≥ 100 green cases |
@@ -286,10 +313,9 @@ the behaviour needs pinning in our own words, a hand-written recorded case.
 
 ## 16. Open items
 
-- **D34 / `process.version`.** Tests gated on `process.version` take the 22.14.0 branch under
-  onde and the 26.13.1 branch under Node. The runner records them as `skip-test` with the printed
-  reason; triage labels the cluster `version-gate`. The decision to move the claimed level (and its
-  npm/tooling consequences) is separate and belongs with D34, not this harness.
+- **D34 / `process.version` — settled in M9.** The claim is now `v26.13.1`, the sweep pin, so
+  version-gated tests take the same branch under onde and under the oracle. The npm/tooling
+  consequences of the move belong to D34's record, not to this harness.
 - **`--permission` semantics.** 54 parallel cases exercise Node's model; onde's differs
   deliberately (deny-all default, policy file, mutually exclusive flags). Map what maps, ledger the
   rest as `divergence`.

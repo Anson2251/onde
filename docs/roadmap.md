@@ -624,7 +624,9 @@ flag is a CLI error, not a silent allow.
 ## M9 — 1.0 hardening (2.5 w)
 
 - Full compat sweep against [compat.md](compat.md); every "partial" either finished or
-  documented as a divergence with a test asserting the divergence.
+  documented as a divergence with a test asserting the divergence. The sweep runs Node's own
+  suite, pinned and classified, as specified in
+  [compat-sweep-plan.md](compat-sweep-plan.md); criterion 7's 600-test figure is its scoreboard.
 - Install: `curl | sh`, Homebrew tap, npm wrapper package (`onde` with prebuilt binaries).
 - Docs: module reference generated from the JS stdlib, error-code index, migration notes
   ("coming from Node"), and the permission flags/error code from M8. The `onde:ffi` reference is

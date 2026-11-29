@@ -208,8 +208,61 @@ module.exports = function createProcess(host, EventEmitter, scheduler) {
                 this.versions.sqlite = host.sqlite.version();
             }
             this.release = { name: "node" };
-            this.config = {};
-            this.features = {};
+
+            // Node's build description. onde has no V8 and no configure step, so this is
+            // synthesized from the build the binary actually is: the values describe onde's
+            // engine, not a V8 it does not link (compat D82). Node's own `test/common` reads
+            // `variables` and `target_defaults` while it loads, and a feature probe must get
+            // `false`, not `undefined`.
+            const build = host.features ?? {};
+            const debug = host.profile === "Debug";
+            this.config = {
+                variables: {
+                    asan: 0,
+                    ubsan: 0,
+                    node_shared: false,
+                    node_shared_openssl: false,
+                    // onde's TLS is rustls: there is no OpenSSL to report.
+                    node_use_openssl: false,
+                    node_use_ffi: build.ffi === true,
+                    node_use_lief: false,
+                    // QuickJS has no V8 flags to probe; 0 is the honest answer and makes
+                    // `common.hasIntl` false, which is what onde's Intl support actually is.
+                    v8_enable_i18n_support: 0,
+                    v8_enable_temporal_support: 0,
+                    v8_enable_sandbox: 0,
+                    v8_use_perfetto: 0,
+                    icu_gyp_path: "",
+                    icu_small: false,
+                    shlib_suffix: "",
+                    single_executable_application: false,
+                    want_separate_host_toolset: 0,
+                },
+                target_defaults: {
+                    default_configuration: debug ? "Debug" : "Release",
+                    configurations: { Debug: {}, Release: {} },
+                },
+            };
+            this.features = {
+                inspector: false,
+                debug,
+                // No libuv: timers and I/O are tokio and the host loop.
+                uv: false,
+                ipv6: true,
+                tls_alpn: build.tls === true,
+                tls_sni: build.tls === true,
+                tls_ocsp: false,
+                tls: build.tls === true,
+                openssl_is_boringssl: false,
+                // The bootstrap snapshot is onde's bytecode, not V8's builtin cache.
+                cached_builtins: false,
+                // `require(esm)` is rejected (D16), so the Node 26 feature is not on.
+                require_module: false,
+                dtls: false,
+                quic: false,
+                // onde extension: the module is compiled in by the `ffi` feature.
+                ffi: build.ffi === true,
+            };
             this.mainModule = undefined;
             this.allowedNodeEnvironmentFlags = new Set();
         }

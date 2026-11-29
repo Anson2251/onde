@@ -187,7 +187,7 @@ the release cost of each flag; the numbers are in [Footprint](#footprint).
 | next (1.0) | compatibility sweep and packaging (M9) |
 | planned (1.1, M11) | `fetch`, `WebSocket`, Web Streams (`node:stream/web` + globals), text/compression streams, `Blob`/`File`/`FormData` — [m11-plan.md](docs/m11-plan.md) |
 
-Per-module detail and all 79 deliberate divergences are in [docs/compat.md](docs/compat.md). The
+Per-module detail and all 82 deliberate divergences are in [docs/compat.md](docs/compat.md). The
 full inventory, repo layout and every harness are in [docs/internals.md](docs/internals.md).
 
 ## Footprint

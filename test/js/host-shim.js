@@ -32,6 +32,17 @@ function createHost(overrides = {}) {
         pid: process.pid,
         ppid: process.ppid,
         version: "v" + process.versions.node,
+        // Build facts the real host publishes for `process.config`/`process.features` (D82).
+        // A shim has no compile-time features, so it describes the default build.
+        profile: "Release",
+        features: {
+            net: true,
+            tls: true,
+            crypto: true,
+            zlib: true,
+            sqlite: true,
+            ffi: false,
+        },
 
         env() {
             return { ...process.env };
