@@ -212,6 +212,11 @@ new WebSocket(url, protocols)
 WebSocket.CONNECTING | OPEN | CLOSING | CLOSED
 ```
 
+`node:stream/web` exports the controllers, readers and writers too, not just the three stream
+classes; the module-surface test pins the list against Node. Node also leaks an internal
+`ReadableStreamTee` from that module; onde does not reproduce it, and the surface test records that
+single exception rather than growing a non-standard export.
+
 ## 4. Web Streams
 
 Implemented from the WHATWG Streams Standard, not wrapped over Node streams. The reason is
@@ -539,14 +544,16 @@ The plan budgets review time for these, and each gets a dedicated test case:
 ### 9.1 `ln-zlib`
 
 ```rust
-pub struct Inflater { state: flate2::Decompress, format: Format, max_output: usize, done: bool }
+pub enum Format { Gzip, Zlib, Raw }
+
+pub struct Inflater { state: flate2::Decompress, wrapper: Wrapper, max_output: usize, done: bool }
 impl Inflater {
     pub fn new(format: Format, max_output: usize) -> Self;
     pub fn update(&mut self, input: &[u8]) -> Result<Vec<u8>, NodeError>;
     pub fn finish(&mut self) -> Result<Vec<u8>, NodeError>; // drains, validates trailer
 }
 
-pub struct Deflater { state: flate2::Compress, format: Format, level: Compression, max_output: usize }
+pub struct Deflater { state: flate2::Compress, wrapper: Wrapper, level: Compression, max_output: usize }
 impl Deflater {
     pub fn new(format: Format, level: u32, max_output: usize) -> Self;
     pub fn update(&mut self, input: &[u8], flush: Flush) -> Result<Vec<u8>, NodeError>;
@@ -554,13 +561,28 @@ impl Deflater {
 }
 ```
 
+**gzip framing is ours, because the backend cannot do it.** `ln-zlib` pins flate2 with
+`default-features = false, features = ["rust_backend"]`; `Decompress::new_gzip` and
+`Compress::new_gzip` are gated on flate2's `any_zlib` feature, so they do not exist in this build.
+The plan therefore uses a `Wrapper`:
+
+| Format | Deflate state | Wrapper |
+|---|---|---|
+| `Raw` | `Decompress::new(false)` / `Compress::new(level, false)` | none |
+| `Zlib` | `Decompress::new(true)` / `Compress::new(level, true)` | the zlib header/adler32, via flate2 |
+| `Gzip` | `Decompress::new(false)` / `Compress::new(level, false)` | a gzip state: 10-byte header (with `FEXTRA`/`FNAME`/`FCOMMENT`/`FHCRC` skipped correctly across chunk boundaries), raw DEFLATE body, then CRC32 (via `flate2::Crc`) and ISIZE; the deflater writes a fixed header (MTIME 0, OS 255) and appends the trailer |
+
 - `update` loops on `Decompress::decompress`/`Compress::compress` until the input is consumed or the
   output limit is reached; a full output buffer means "call again", not an error, so the host op
-  returns the chunk and the JS wrapper calls again.
-- `finish` uses `FlushDecompress::Finish` / `FlushCompress::Finish`, verifies the gzip/zlib trailer,
-  and maps a short stream to `Z_BUF_ERROR`.
+  returns the chunk and the JS wrapper calls again. The wrapper state is advanced before and after
+  the DEFLATE state, so a header split across two pushes behaves the same as one push.
+- `finish` uses `FlushDecompress::Finish` / `FlushCompress::Finish`, finalizes the trailer, and maps
+  a short stream to `Z_BUF_ERROR` and a CRC/length mismatch to `Z_DATA_ERROR`.
+- Concatenated gzip members are decoded as a continuation: after a trailer the next header starts a
+  new member. `fetch` may receive them from a proxy; a test covers the boundary.
 - No clock, no I/O, no tokio: the crate stays engine-free and testable with byte fixtures
-  (round trip, truncation, corruption, concatenated gzip members, empty input).
+  (round trip, truncation, corruption, concatenated members, empty input, a split at every header
+  and trailer byte).
 
 ### 9.2 Host ops
 
@@ -662,6 +684,7 @@ suite, a conformance case, and every gap has a divergence with a test. M11 follo
 | `test/js/lib/websocket.test.js` | 70 | Node + onde | handshake, subprotocol, text/binary, fragmentation, ping/pong, close codes, deflate, binaryType, limits |
 | `test/js/lib/web-events.test.js` | 15 | Node + onde | `MessageEvent`/`CloseEvent`/`ErrorEvent` shapes |
 | `test/js/lib/*.oracle.js` | 40 | Node only | recorded shapes and messages: request defaults, header order, redirect manual, abort, error text, FormData encoding, WS handshake offer |
+| `crates/ln-zlib/tests/stream.rs` | 25 | `cargo test` | round trip, truncation, corruption, bad CRC, concatenated gzip members, a split at every header/trailer byte, `maxOutput` overflow |
 
 ### 11.2 Conformance corpus
 
@@ -759,14 +782,14 @@ than a self-test.
 | 3 | Blob/File/FormData and `node:buffer` exports | `blob.js`, `formdata.js`, `buffer.js` | 4 d | WP1 |
 | 4 | Headers, Body, Request, Response | `headers.js`, `body.js`, `request.js`, `response.js` | 5 d | WP1, WP3 |
 | 5 | fetch transport: request, redirects, abort, errors, agents, integrity | `fetch.js`, `internal/web/fetch-url.js` | 6 d | WP4, WP6 |
-| 6 | Streaming zlib: `Inflater`/`Deflater`, host ops, JS wrapper | `ln-zlib`, `host/zlib.rs`, `internal/zlib-stream.js` | 4 d | — |
+| 6 | Streaming zlib: `Inflater`/`Deflater` incl. gzip framing, host ops, JS wrapper | `ln-zlib`, `ln-zlib/tests/stream.rs`, `host/zlib.rs`, `internal/zlib-stream.js` | 5 d | — |
 | 7 | WebSocket handshake and frame codec, UTF-8, close, limits | `internal/ws/handshake.js`, `frame.js`, `websocket.js` | 7 d | WP3 |
 | 8 | permessage-deflate, events, binary data, hardening | `permessage-deflate.js`, `internal/web/events.js` | 3 d | WP7, WP6 |
 | 9 | Globals, features, lazy gate, async-context and permission tests | `bootstrap.js`, `test/perm/*`, `test/features/run.sh` | 2 d | WP4, WP8 |
 | 10 | Tests: JS suites, conformance corpus, interop, bench, soak | `test/**` | 7 d | WP1–WP9 |
 | 11 | Docs: ADR, plan outcome, roadmap, compat, README, internals; milestone review | `docs/**` | 2 d | WP10 |
 
-Total ≈ 53 engineering days ≈ **10–11 eng-weeks** with review, matching the roadmap's 10-week
+Total ≈ 54 engineering days ≈ **10–11 eng-weeks** with review, matching the roadmap's 10-week
 estimate. WP1, WP3, WP6 and WP7 can run in parallel; WP5 and WP10 are the long poles.
 
 ### 13.2 Milestone exit criteria
@@ -799,7 +822,7 @@ estimate. WP1, WP3, WP6 and WP7 can run in parallel; WP5 and WP10 are the long p
 | W2 | Stream state-machine bugs (backpressure, tee, BYOB) | hangs or lost data in fetch bodies | dedicated conformance matrix per §4.2; differential against Node for every case; no timer-based workarounds | any hang in `test/js/lib/stream-web.test.js` |
 | W3 | Redirect/body replay edge cases | wrong method or duplicated body | the §7.2 table is the test matrix; replayable bodies are buffered, streams reject on replay | conformance redirect case fails |
 | W4 | WebSocket close/abort races | flaky tests, stuck sockets | one close path in the state machine; 10 s handshake and 1 s close timeouts; fault-injection fixture modes; fd soak | any flaky close test |
-| W5 | zlib streaming state leaks or unbounded output | memory growth, OOM | per-call `maxOutput`, teardown close, buffered-path caps (D86), soak test | RSS growth in `test/soak` |
+| W5 | zlib streaming state leaks or unbounded output | memory growth, OOM | per-call `maxOutput`, teardown close, buffered-path caps (D86), gzip split-boundary tests, soak test | RSS growth in `test/soak` |
 | W6 | Cold-start regression from eager globals | misses the 15 ms budget | measure in WP9; lazy getter fallback with a recorded divergence | delta > 0.5 ms |
 | W7 | TLS/agent behaviour differs from undici (pool reuse, timeouts) | timing differences, connection leaks | dedicated agents, connection-count tests, fd soak; document timing-only differences in D82 | socket count grows in sequential fetch test |
 | W8 | Compression interop with real servers | failed fetch on `br`/`zstd`-only responses | Node also advertises only gzip/deflate; if a server sends an unadvertised coding, pass the bytes through unchanged and let the caller see `content-encoding` | a real-world host returns `br` without being asked |

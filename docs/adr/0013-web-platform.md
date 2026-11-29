@@ -49,7 +49,9 @@ Three questions decide almost all of the cost:
 2. **Bodies.** Every request and response body is a WHATWG `ReadableStream`. Decompression is a
    stream of `inflate` updates, so a 1 GB gzip download costs bounded memory.
 3. **Streaming zlib.** `ln-zlib` gains `Inflater`/`Deflater` state over flate2's `Decompress`/
-   `Compress`, exposed as synchronous host calls keyed by an id. `node:zlib` keeps its whole-buffer
+   `Compress`, exposed as synchronous host calls keyed by an id. gzip framing (header, CRC32,
+   ISIZE, concatenated members) is implemented in `ln-zlib` because the workspace pins flate2's
+   `rust_backend`, where the gzip constructors are compiled out. `node:zlib` keeps its whole-buffer
    API in M11 (D47 is unchanged); the streaming API is internal to `fetch`, `WebSocket` and
    `CompressionStream`/`DecompressionStream`.
 4. **Extensions.** `permessage-deflate` is offered with `client_no_context_takeover` and
@@ -70,7 +72,7 @@ Three questions decide almost all of the cost:
 - **Reuse.** Fetch and WebSocket inherit DNS, TLS verification, connection pooling, SIGPIPE
   behaviour and the permission model without a second implementation. In particular both obey
   `net.connect` on every hop, including redirects, because they never open a socket themselves.
-- **Cost.** Roughly 6–8k lines of JavaScript and 200–300 lines of Rust, plus fixtures and a
+- **Cost.** Roughly 6–8k lines of JavaScript and 300–450 lines of Rust, plus fixtures and a
   conformance corpus. The build has no new C dependency and no new Cargo feature: the modules ride
   on `node-net`, `node-tls` and `node-zlib`.
 - **Performance.** Streams and frame parsing are interpreted. The plan sets measured gates (cold
