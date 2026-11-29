@@ -1,0 +1,10 @@
+hello
+3 true
+3
+true true
+2 true 1
+010203 true
+ERR_INVALID_ARG_TYPE The "string" argument must be of type string. Received type number (42)
+ERR_INVALID_ARG_TYPE
+false
+exit:0

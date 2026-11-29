@@ -151,6 +151,16 @@ function bytesToString(bytes, start, end, encoding) {
 // Construction helpers
 // ---------------------------------------------------------------------------------------------
 
+function needleOf(buffer, value, encoding) {
+    if (typeof value === "string") return encodeString(value, getEncoding(encoding));
+    if (value instanceof Uint8Array) return value;
+    throw invalidArgType(
+        "value",
+        "must be one of type number or string or an instance of Buffer or Uint8Array",
+        value,
+    );
+}
+
 function checkSize(size) {
     if (typeof size !== "number") throw invalidArgType("size", "of type number", size);
     if (!(size >= 0 && size <= MAX_LENGTH)) {
@@ -263,6 +273,35 @@ function validateInteger(value, name, min, max) {
 // ---------------------------------------------------------------------------------------------
 
 class Buffer extends Uint8Array {
+    // Node's Buffer is callable and `new Buffer(...)` keeps the legacy argument rules: a number is
+    // a size (and a second argument is then the `string` Node complains about), everything else is
+    // `Buffer.from`. A derived constructor may return an object, so the non-number paths delegate
+    // instead of reimplementing the construction rules here.
+    constructor(value, encodingOrOffset, length) {
+        if (typeof value === "number") {
+            if (encodingOrOffset !== undefined) {
+                throw invalidArgType("string", "string", value);
+            }
+            super(checkSize(value));
+            return;
+        }
+        // `new Buffer(arrayBuffer, offset, length)` is a view over the caller's memory, while
+        // `new Buffer(typedArray)` copies. Both are the Uint8Array constructor's own rules.
+        if (value instanceof ArrayBuffer || isSharedArrayBuffer(value)) {
+            super(value, encodingOrOffset, length);
+            return;
+        }
+        if (ArrayBuffer.isView(value)) {
+            const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+            return fromBytes(bytes);
+        }
+        if (typeof value === "string") {
+            return fromBytes(encodeString(value, getInputEncoding(encodingOrOffset)));
+        }
+        if (Array.isArray(value)) return fromArrayLike(value);
+        return Buffer.from(value, encodingOrOffset, length);
+    }
+
     // -------------------------------------------------------------------------------------------
     // Static API
     // -------------------------------------------------------------------------------------------
@@ -613,7 +652,7 @@ class Buffer extends Uint8Array {
         if (typeof value === "number") {
             return indexOfByte(this, value & 0xff, toIndexOffset(byteOffset, this.length));
         }
-        const needle = this._needle(value, encoding);
+        const needle = needleOf(this, value, encoding);
         return indexOfBytes(this, needle, toIndexOffset(byteOffset, this.length));
     }
 
@@ -621,22 +660,12 @@ class Buffer extends Uint8Array {
         if (typeof value === "number") {
             return lastIndexOfByte(this, value & 0xff, toLastIndexOffset(byteOffset, this.length));
         }
-        const needle = this._needle(value, encoding);
+        const needle = needleOf(this, value, encoding);
         return lastIndexOfBytes(this, needle, toLastIndexOffset(byteOffset, this.length));
     }
 
     includes(value, byteOffset, encoding) {
         return this.indexOf(value, byteOffset, encoding) !== -1;
-    }
-
-    _needle(value, encoding) {
-        if (typeof value === "string") return encodeString(value, getEncoding(encoding));
-        if (value instanceof Uint8Array) return value;
-        throw invalidArgType(
-            "value",
-            "must be one of type number or string or an instance of Buffer or Uint8Array",
-            value,
-        );
     }
 
     // -------------------------------------------------------------------------------------------
@@ -1119,7 +1148,9 @@ function toSigned64(value) {
 function toIndexOffset(byteOffset, length) {
     if (byteOffset === undefined) return 0;
     let offset = Math.trunc(Number(byteOffset));
-    if (!Number.isFinite(offset)) offset = 0;
+    // The search starts at the end for +Infinity and at the start for -Infinity/NaN, as in Node.
+    if (offset === Infinity) offset = length;
+    else if (!Number.isFinite(offset)) offset = 0;
     if (offset < 0) offset = Math.max(length + offset, 0);
     return offset;
 }
@@ -1202,9 +1233,22 @@ Buffer.prototype.writeUint32BE = Buffer.prototype.writeUInt32BE;
 
 // The `buffer` module is commonly loaded as `require("buffer")` and then destructured as
 // `{ Buffer }`, but bootstrap may also want the constructor directly. Support both.
-Buffer.Buffer = Buffer;
+// Classes cannot be called, and Node's Buffer can (`Buffer('abc')`). The apply trap is the only
+// difference; construction and every static keep going through the class.
+const BufferProxy = new Proxy(Buffer, {
+    apply(_target, _thisArgument, argumentsList) {
+        return new Buffer(...argumentsList);
+    },
+});
+
+Buffer.Buffer = BufferProxy;
+Object.defineProperty(Buffer.prototype, "constructor", {
+    value: BufferProxy,
+    writable: true,
+    configurable: true,
+});
 Buffer.kMaxLength = MAX_LENGTH;
 Buffer.constants = Object.freeze({ MAX_LENGTH, MAX_STRING_LENGTH: MAX_LENGTH });
 Buffer.poolSize = 65536;
 
-module.exports = Buffer;
+module.exports = BufferProxy;
