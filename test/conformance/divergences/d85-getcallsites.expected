@@ -1,0 +1,8 @@
+true 2
+column,columnNumber,functionName,lineNumber,scriptId,scriptName
+inner
+string number true
+ERR_OUT_OF_RANGE
+ERR_OUT_OF_RANGE
+ERR_INVALID_ARG_TYPE
+exit:0

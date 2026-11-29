@@ -17,7 +17,7 @@ const customInspectSymbol = Symbol.for("nodejs.util.inspect.custom");
 const customPromisifySymbol = Symbol.for("nodejs.util.promisify.custom");
 const customPromisifyArgsSymbol = Symbol.for("nodejs.util.promisify.customArgs");
 
-const { invalidArgType } = require("./internal/errors.js");
+const { invalidArgType, outOfRange } = require("./internal/errors.js");
 
 const ObjectPrototypeToString = Object.prototype.toString;
 const hasOwnProperty = Object.prototype.hasOwnProperty;
@@ -2356,6 +2356,60 @@ const types = {
 };
 
 // ---------------------------------------------------------------------------
+// Call sites
+
+// `util.getCallSites` (Node 22+). QuickJS has no V8 CallSite objects and no script ids, so this
+// parses the engine's stack text into Node's shape. `scriptId` is always "" because there is no id
+// to report (D85); everything else is the frame the engine printed.
+function parseStackFrame(text) {
+    let functionName = "";
+    let location = text;
+    const open = text.lastIndexOf(" (");
+    if (open !== -1 && text.endsWith(")")) {
+        functionName = text.slice(0, open);
+        location = text.slice(open + 2, -1);
+    }
+    const match = /^(.*):(\d+):(\d+)$/.exec(location);
+    if (match === null) return null;
+    if (functionName.startsWith("<") && functionName.endsWith(">")) functionName = "";
+    return {
+        functionName,
+        scriptId: "",
+        scriptName: match[1],
+        lineNumber: Number(match[2]),
+        columnNumber: Number(match[3]),
+        column: Number(match[3]),
+    };
+}
+
+function getCallSites(frameCount = 200) {
+    if (typeof frameCount !== "number") throw invalidArgType("frameCount", "number", frameCount);
+    if (!Number.isInteger(frameCount)) throw outOfRange("frameCount", "an integer", frameCount);
+    if (frameCount < 1 || frameCount > 200) {
+        throw outOfRange("frameCount", ">= 1 && <= 200", frameCount);
+    }
+    const stack = new Error().stack;
+    const sites = [];
+    if (typeof stack !== "string") return sites;
+    let skippedSelf = false;
+    for (const line of stack.split("\n")) {
+        const frame = /^\s+at (.+)$/.exec(line);
+        if (frame === null) continue;
+        const site = parseStackFrame(frame[1]);
+        if (site === null) continue;
+        // The first frame is this function (whatever name the engine gives the method); the
+        // interesting caller is the next one.
+        if (!skippedSelf) {
+            skippedSelf = true;
+            continue;
+        }
+        sites.push(site);
+        if (sites.length === frameCount) break;
+    }
+    return sites;
+}
+
+// ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
 
@@ -2375,6 +2429,7 @@ const util = {
     stripVTControlCharacters,
     toUSVString,
     isDeepStrictEqual,
+    getCallSites,
     types,
     inspectDefaultOptions,
 };
