@@ -323,8 +323,9 @@ The plan budgets review time for these, and each gets a dedicated test case:
 - Internal list of `[lowercased name, value]` preserving insertion order for `get`/`has` dedup;
   iteration returns a **sorted** list (Node's order) with `set-cookie` repeated.
 - Name validation: RFC 9110 token; value validation: no CR/LF/NUL, trimmed OWS, `String` conversion.
-  Errors are `TypeError` with Node-shaped messages (`ERR_INVALID_HTTP_TOKEN`,
-  `ERR_INVALID_HEADER_VALUE` where the code is observable).
+  Errors match Node's `Headers` shape — `TypeError: Headers.append: "<value>" is an invalid header
+  name/value.` with no `code` — recorded in the oracle. The `internal/http.js` validators are not
+  reused: their messages and codes belong to `http`, and Node's `Headers` does not carry them.
 - `append`, `delete`, `get`, `getSetCookie`, `has`, `set`, `forEach(value, name, headers)`,
   `entries`/`keys`/`values`, `[Symbol.iterator]`.
 - Guards are internal: a `Headers` owned by a `Request` rejects invalid names/values the same way;
@@ -813,6 +814,27 @@ estimate. WP1, WP3, WP6 and WP7 can run in parallel; WP5 and WP10 are the long p
     compat rows for every global/module and D82–D86, README status/box, internals inventory.
 11. The M9 corpus conventions are untouched: new cases use the same runner and `.expected` format,
     and `test/run.sh --list` shows the new work under existing suites.
+
+### 13.3 Work-package acceptance
+
+A WP is done when its row below is true, not when its code exists. Each row names the artifact a
+reviewer runs or reads.
+
+| WP | Done when |
+|---|---|
+| 0 | both fixtures start under Node and onde and answer one request/message; `cargo build` passes with the new `builtin_source` arms; the benchmark hooks print a baseline line |
+| 1 | `test/js/lib/stream-web.test.js` green under both runtimes, including six §4.2 cases and BYOB; no unhandled rejection is reported for the suite |
+| 2 | `toWeb`/`fromWeb` round trips both directions; text/compression streams pass; `node:stream` load time is unchanged within the harness noise |
+| 3 | Blob/File/FormData suite green; `node:buffer` exports both; multipart round trip matches the Node oracle's fields |
+| 4 | `Request`/`Response` defaults and null-body statuses match the oracle; `clone()`/`bodyUsed` cases pass; `Headers` validation messages match the recorded Node text (no `code`) |
+| 5 | the redirect matrix, abort, error-cause, integrity, decompression and connection-reuse cases pass; a denied host rejects with the `ERR_ACCESS_DENIED` cause |
+| 6 | `cargo test -p ln-zlib` passes the split-boundary suite; the host inventory names `zlib`; a 10k init/push/close loop shows flat RSS |
+| 7 | echo, fragmentation, ping/pong, close codes, invalid UTF-8 and the 128 MiB/131 072 limits pass against the fixture, under Node and onde |
+| 8 | both deflate modes interoperate; `MessageEvent`/`CloseEvent`/`ErrorEvent` shapes match; `binaryType` cases pass |
+| 9 | the surface test lists every name in §1.1; all four §10.2 build rows pass in `test/features/run.sh`; cold-start delta is recorded |
+| 10 | every suite in §11.1 is green; conformance is recorded from Node and reproduces; interop passes both directions; bench numbers are in §17 |
+| 11 | ADR-0013 is accepted; §17 is filled; the roadmap/compat/README/internals edits from §13.2 item 10 are in the tree |
+
 
 ## 14. Risks
 
