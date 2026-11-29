@@ -11,11 +11,14 @@ OXLINT ?= $(RUN_PKG)
 OXFMT ?= $(RUN_PKG)
 
 SKIP ?=
+# The upstream sweep runs the dev binary by default; `sweep-release` uses the shipped profile.
+ONDE ?= target/debug/onde
+ONDE_RELEASE ?= target/release/onde
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' crates/ondec/Cargo.toml | head -1)
 # Evaluated only by the targets that use it, after `release` has built ondec.
 TUPLE = $(shell target/release/ondec sdk path | xargs basename)
 
-.PHONY: help build release test test-all lint fmt fix check sdk bundle variants sdk-stage sdk-verify clean distclean
+.PHONY: help build release test test-all sweep sweep-release lint fmt fix check sdk bundle variants sdk-stage sdk-verify clean distclean
 
 help: ## print this list
 	@echo onde $(VERSION)
@@ -32,6 +35,20 @@ test: ## default suites; SKIP=ffi,proc skips names
 
 test-all: ## default suites plus net, standalone, stress, soak
 	./test/run.sh --all
+
+sweep: ## upstream Node suite, advisory
+	@test -x "$(ONDE)" || { \
+	  echo "make: '$(ONDE)' is missing; run 'cargo build -p ln-cli' first" >&2; \
+	  exit 1; \
+	}
+	ONDE_SWEEP_MODE=debug node test/upstream/run.mjs --advisory --onde "$(ONDE)"
+
+sweep-release: ## upstream sweep with the 600-pass release gate
+	@test -x "$(ONDE_RELEASE)" || { \
+	  echo "make: '$(ONDE_RELEASE)' is missing; run 'cargo build --release -p ln-cli' first" >&2; \
+	  exit 1; \
+	}
+	ONDE_SWEEP_MODE=release node test/upstream/run.mjs --min-pass 600 --onde "$(ONDE_RELEASE)"
 
 lint: ## rustfmt check, clippy, oxlint, oxfmt (same commands as CI)
 	cargo fmt --all -- --check

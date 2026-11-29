@@ -1,0 +1,114 @@
+[
+  {
+    "glob": "test/parallel/test-vm-*",
+    "class": "unsupported",
+    "reason": "vm is a 1.0 non-goal (compat D6)",
+    "ref": "D6",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-v8-*",
+    "class": "unsupported",
+    "reason": "no v8 module; heap snapshots and flags are V8-only",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-cluster-*",
+    "class": "unsupported",
+    "reason": "cluster is a 1.0 non-goal; workers are the supported path",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-dgram-*",
+    "class": "unsupported",
+    "reason": "dgram is not in 1.0",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-domain-*",
+    "class": "unsupported",
+    "reason": "domain is absent",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-repl-*",
+    "class": "unsupported",
+    "reason": "repl is absent",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-diagnostics-channel-*",
+    "class": "unsupported",
+    "reason": "diagnostics_channel is a 1.1 candidate",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-diagnostic-channel-*",
+    "class": "unsupported",
+    "reason": "diagnostics_channel is a 1.1 candidate",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-http2-*",
+    "class": "unsupported",
+    "reason": "HTTP/2 is not in 1.0",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-inspector-*",
+    "class": "unsupported",
+    "reason": "inspector is a 1.0 non-goal",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-snapshot-*",
+    "class": "unsupported",
+    "reason": "the Node snapshot API is not implemented",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-sea-*",
+    "class": "unsupported",
+    "reason": "Node SEA is not the compiled-app format (ondec is)",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-heapdump-*",
+    "class": "unsupported",
+    "reason": "V8 heap snapshots are absent",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-heapsnapshot-*",
+    "class": "unsupported",
+    "reason": "V8 heap snapshots are absent",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-quic-*",
+    "class": "unsupported",
+    "reason": "QUIC is experimental and absent",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-dtls-*",
+    "class": "unsupported",
+    "reason": "DTLS is experimental and absent",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-29"
+  }
+]

@@ -196,12 +196,12 @@ semantics is the failure mode that makes a sweep report numbers nobody can trust
 |---|---|
 | cwd | `target/sweep/node-src` (Node's own runner uses the repo root; relative `fixtures/` paths depend on it) |
 | `node:test` files | 222 parallel cases use `node:test`; onde does not auto-run them outside `--test` (D71), so the runner adds `--test` when the source imports it |
-| timeout | 60 s per case, SIGKILL after 5 s; the result is status `timeout`, never a crash of the run |
+| timeout | 60 s per case by default, `--timeout MS` overrides (the milestone run uses 20 s), SIGKILL after 5 s; the result is status `timeout`, never a crash of the run |
 | jobs | `--jobs N`, default 4; `sequential` always runs with `jobs=1`; each job gets its own `TEST_THREAD_ID` |
-| retries | one retry on failure; if the retry passes the case is `pass` with `flaky: true` |
+| retries | one retry on `fail`; a retry that passes is `pass` with `flaky: true`. `timeout` is not retried: it already cost the bound |
 | environment | `NODE_TEST_DIR=target/sweep/tmp`, `TEST_THREAD_ID=<job>` (`TEST_SERIAL_ID` for sequential), `TMPDIR` under it, `NODE_OPTIONS` cleared; `test/common/tmpdir.js` derives its `.tmp.<id>` from these, exactly as Node's runner does |
 | oracle | on failure, rerun the same command under the pinned `node`; `oracle: "pass"` means the case is onde-only, `"fail"` means upstream is broken or flaky here |
-| runner input | `ONDE` env or `--onde` names the binary; `make sweep` passes `target/release/onde` and fails if it is absent |
+| runner input | `--onde` (or `$ONDE`) names the binary; `make sweep` uses `ONDE` (default `target/debug/onde`) and `make sweep-release` uses `ONDE_RELEASE` (default `target/release/onde`); both fail if absent |
 
 ## 9. Classification
 
@@ -266,7 +266,8 @@ those are defects in the measurement, not findings about onde. CI runs the sweep
 change, recorded in this file when it happens.
 
 CI job (`.github/workflows/ci.yml`, `schedule` + `workflow_dispatch`): Ubuntu only, cache keyed by
-the lock hash, `cargo build --release -p ln-cli`, then `make sweep ONDE=target/release/onde`.
+the lock hash, `cargo build --release -p ln-cli`, then `make sweep ONDE=target/release/onde`
+(advisory until the gate flips).
 
 ## 12. Workflow
 
