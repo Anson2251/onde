@@ -15,6 +15,7 @@ const { Buffer } = require("./buffer.js");
 const path = require("./path.js");
 const pipes = require("./internal/pipe.js");
 const { invalidArgType, invalidArgValue } = require("./internal/errors.js");
+const { getSystemErrorName } = require("./util.js");
 
 const host = globalThis.__ln_host;
 
@@ -102,12 +103,9 @@ function normalizeSpawnArguments(file, args, options) {
     }
     if (settings === undefined || settings === null) settings = {};
     if (typeof settings !== "object") throw invalidArgType("options", "object", settings);
-    for (const item of argv) {
-        if (typeof item !== "string") {
-            // Node stringifies array entries for the shell path only; for execFile it requires strings.
-            throw invalidArgType("args", "string", item);
-        }
-    }
+    // Node stringifies every entry: `spawn(cmd, [42])` runs with "42". Only the array itself is
+    // type-checked.
+    argv = argv.map((item) => String(item));
 
     const { modes, ipc } = normalizeStdio(settings.stdio, settings._allowIpc === true);
     let program = file;
@@ -425,7 +423,9 @@ function execFile(file, args, options, callback) {
             error.killed = child.killed;
         } else if (code !== 0 || signal !== null) {
             error = new Error(`Command failed: ${command}\n${stderrValue}`);
-            error.code = code;
+            // Node reports a negative exit status as the libuv error name (a synthesised close with
+            // -1 is EPERM), and a positive one as the number.
+            error.code = code < 0 ? getSystemErrorName(code) : code;
             error.killed = child.killed;
             error.signal = signal;
         }
