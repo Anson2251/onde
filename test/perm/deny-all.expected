@@ -28,6 +28,7 @@ net/half-close denied
 net/invalid-args denied
 net/ipv6-loopback pass
 net/large-payload denied
+net/listen-callback denied
 net/listen-error denied
 net/listen-in-use denied
 net/multiple-connections denied
