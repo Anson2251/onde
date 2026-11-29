@@ -28,7 +28,9 @@ v1.0 ships when all of the following hold:
 | 11 | `onde:ffi`: `dlopen` + libffi, declared or inferred calls, structs, callbacks, JSON envelopes; behind the `ffi` build feature and the `ffi.load` capability |
 
 Explicit non-goals for 1.0: N-API/native addons, `vm`, `cluster`, `inspector`,
-`Intl` (beyond what we can afford), the `WebAssembly` global, `fetch` (candidate for 1.1). A wasm
+`Intl` (beyond what we can afford), the `WebAssembly` global, and the web platform
+(`fetch`, `WebSocket`, Web Streams) — that work is M11 on the 1.1 track
+([ADR-0013](adr/0013-web-platform.md)). A wasm
 *engine* is a different question from the browser-shaped global — an engine needs no `WebAssembly`
 object — and [wasm-plan.md](wasm-plan.md) is where that one is argued. N-API/native addons remain a
 non-goal and FFI is not a stepping stone to them ([ADR-0010](adr/0010-ffi-dlopen.md) §2).
@@ -50,10 +52,12 @@ non-goal and FFI is not a stepping stone to them ([ADR-0010](adr/0010-ffi-dlopen
 | M8 | Permissions model | opt-in `--permission` + `--permission-file` + `--allow-*`, allow-lists over fs/net/child_process/env/worker/ffi (ADR-0011) | 4.8 | M7 |
 | M10 | Native interop (FFI) — pre-1.0 | `onde:ffi`: `dlopen`, `libffi`, structs, callbacks, JSON codecs | 4 | M8 |
 | M9 | 1.0 hardening | compat sweep, docs, packaging, release | 2.5 | all, incl. M10 |
+| M11 | Web platform — 1.1 | `fetch`, `WebSocket`, Web Streams, `Blob`/`File`/`FormData` (ADR-0013) | 10 | M4, M7, M8, M9 |
 
 Total for 1.0 ≈ **43 eng-weeks**. One engineer: ~9.5–10 months. Three engineers: ~5 months
 wall-clock with the parallelization in §4. FFI moved into 1.0 because M8's permissions model landed
-first and the feature is inert without a grant.
+first and the feature is inert without a grant. **M11 is post-1.0 (1.1) and adds ≈10 eng-weeks; it is
+not part of the 43.**
 
 ---
 
@@ -636,11 +640,38 @@ flag is a CLI error, not a silent allow.
 
 ---
 
+## M11 — Web platform: fetch and WebSocket (1.1, 10 w)
+
+**Status: planned (2026-11-29).** Target 1.1, after M9. [m11-plan.md](m11-plan.md) is the contract;
+[ADR-0013](adr/0013-web-platform.md) is the decision.
+
+Node ships a browser-shaped web platform as globals; onde ships none of it. M11 adds `fetch`,
+`Headers`, `Request`, `Response`, `FormData`, `Blob`, `File`, the Web Streams classes, the text and
+compression streams, and a `WebSocket` client with subprotocols, fragmentation, ping/pong, a close
+handshake and `permessage-deflate`. The implementation is JavaScript over the existing
+`net`/`tls`/`http`/`https` transport; Rust gains one capability, streaming gzip/deflate state in
+`ln-zlib`, so `Response.body` decodes while it streams instead of buffering the body.
+
+What it deliberately does not add: an undici dispatcher/proxy surface (D82), context-taking
+`permessage-deflate` (D83), async resource ids for fetch/WebSocket (D84, extending D57), clone/transfer
+for `Blob`/`File`/`FormData` (D85), and unbounded internal buffering (D86). Each enters `compat.md`
+with a test when the code lands.
+
+The exit criteria are the eleven in [m11-plan.md](m11-plan.md#132-milestone-exit-criteria):
+differential JS suites, a Node-recorded conformance corpus, permission and feature-matrix tests,
+interop in both directions, cold-start and throughput gates, and the docs.
+
+M11 sits after M9 because 1.0's definition is fixed and the compatibility sweep should not wait for a
+new surface. The transport it needs (M4), the performance envelope (M7) and the permission model (M8)
+are already in place.
+
+---
+
 ## 2. Sequencing
 
 ```
 M0 ── M1 ── M2 ── M3 ─┬─ M4 ──┐
-                      └─ M5 ──┴─ M7 ── M8 ── M10 ── M9
+                      └─ M5 ──┴─ M7 ── M8 ── M10 ── M9 ── M11
                 └─ M6 spike at end of M1, integration after M3
 ```
 
@@ -648,7 +679,8 @@ Critical path: **M1 → M2 → M3 → M4**. M5 and M6 are parallelizable against
 bridge (M3) is stable. M7 needs M4 and M6. M8 (permissions) needs M7 and hands its `ffi.load`
 grant to M10 (FFI), which is off the critical path: it follows M8 and runs parallel to the late M9
 docs, but its own docs land before the release, so M9 closes after it. M8 must still land before
-M9, because the release docs and the compat sweep have to describe the model 1.0 ships.
+M9, because the release docs and the compat sweep have to describe the model 1.0 ships. M11 follows
+M9 and may overlap the late release work, but it never blocks the 1.0 release.
 
 ## 3. First six weeks (concrete)
 
@@ -704,6 +736,8 @@ it is 150 LOC of C plus binding regeneration, and the cost is in the rebase disc
 | [0009](adr/0009-async-context.md) | Async context: host-owned job queue, per-job tags, engine hooks | accepted (M6) |
 | [0010](adr/0010-ffi-dlopen.md) | `dlopen` FFI: `libffi`, optional declarations, decoded structs; gated | accepted (M10, in 1.0) |
 | [0011](adr/0011-permissions.md) | Permissions: opt-in policy file and `--allow-*` flags, allow-lists only, enforced at the host boundary; 1.0 ships it off by default | accepted (M8) |
+| [0012](adr/0012-plugins.md) | Plugin packages: a directory format with no runtime loader, tuckbox as the installer | proposed (M12, 1.2) |
+| [0013](adr/0013-web-platform.md) | The web platform (fetch, WebSocket, Web Streams, Blob/FormData) is JavaScript over the existing transport; one streaming zlib capability; no undici dispatcher surface | proposed (M11, 1.1) |
 
 ## 7. What we are explicitly not doing
 
@@ -711,5 +745,6 @@ it is 150 LOC of C plus binding regeneration, and the cost is in the rebase disc
 - npm-compatible install (`node_modules` resolution yes, package management no).
 - N-API. If it is ever needed, it is a separate project with its own ABI shim. FFI is not a
   stepping stone to it: `onde:ffi` calls C symbols, not `napi_*` entry points.
-- Browser APIs beyond the small set Node also exposes (`fetch`, `WebStreams`, `WebCrypto`
-  are 1.1 candidates).
+- Browser APIs beyond what M11 ships: `EventSource`, `WebSocketStream`, transferable streams,
+  HTTP/2 fetch and the WebCrypto `crypto` global (a separate candidate). The undici
+  dispatcher/proxy surface is excluded too (D82).

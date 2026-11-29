@@ -9,11 +9,13 @@ the plugin layer inside another tool. It speaks Node's module system (`require`,
 7.6 MB binary (3.7 MB with every optional module compiled out).
 
 Status: M0–M8 and M10 (`onde:ffi`) are done; M9, the 1.0 compatibility sweep, packaging and
-publish, is next.
+publish, is next. M11 — `fetch`, `WebSocket`, Web Streams and `Blob`/`File`/`FormData` on the 1.1
+track — is planned, not implemented; [docs/m11-plan.md](docs/m11-plan.md) is the contract and
+[ADR-0013](docs/adr/0013-web-platform.md) the decision.
 
 Contents: [Quick start](#quick-start) · [Permissions](#permissions-opt-in) · [Building](#building) ·
 [What's in the box](#whats-in-the-box) · [Footprint](#footprint) ·
-[Performance](#performance) · [One executable](#one-executable) ·
+[Performance](#performance) · [One executable](#one-small-executable) ·
 [Milestones](#milestones) · [Compatibility](#compatibility) · [Tuckbox](#tuckbox) ·
 [Why](#why) · [Credits](#credits) · [Licensing](#licensing) · [Docs](#where-to-read-next)
 
@@ -182,7 +184,8 @@ the release cost of each flag; the numbers are in [Footprint](#footprint).
 | M7 diagnostics | bootstrap snapshot, `--trace-events`/`--timing`/`--trace-gc`, `--max-old-space-size`, `node:test` |
 | storage (after M7) | `sqlite`/`node:sqlite`: bundled SQLite 3.53.2, `Database`, `Statement`, `Session`/changesets, `SQLTagStore`, user-defined functions/aggregates, authorizer, virtual tables, extensions, `backup`, limits, serialize/deserialize |
 | native interop (M10) | `onde:ffi`: `dlopen` + libffi, declared or inferred calls, structs, callbacks, JSON envelopes; gated by `ffi.load` |
-| next | compatibility sweep and packaging (M9) |
+| next (1.0) | compatibility sweep and packaging (M9) |
+| planned (1.1, M11) | `fetch`, `WebSocket`, Web Streams (`node:stream/web` + globals), text/compression streams, `Blob`/`File`/`FormData` — [m11-plan.md](docs/m11-plan.md) |
 
 Per-module detail and all 79 deliberate divergences are in [docs/compat.md](docs/compat.md). The
 full inventory, repo layout and every harness are in [docs/internals.md](docs/internals.md).

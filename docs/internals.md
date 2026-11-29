@@ -113,6 +113,8 @@ and the execution context. See [ADR-0009](adr/0009-async-context.md) and
 ### Not yet
 
 - **M7:** fast paths for the async-hooks crossing, per-socket resources, async frames on by default
+- **M11 (1.1):** `fetch`, `WebSocket`, Web Streams, `Blob`/`File`/`FormData`, the text and
+  compression streams — planned, [m11-plan.md](m11-plan.md)
 - **Non-goals:** native addons (N-API), `vm`, `cluster`, `inspector`, full `Intl` — see
   [compat.md](compat.md) §3
 

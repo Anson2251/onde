@@ -1,8 +1,8 @@
 # ADR-0012: Plugin packages — a directory format, no runtime loader, tuckbox as the installer
 
 - Status: proposed (2026-11-26; revised 2026-11-27 — loader dropped, then the review's fixes to
-  the compiled-app mechanism, the catalog pin, tuckbox's npm scope and lock integrity). M11 (1.2),
-  after M10 ([FFI](0010-ffi-dlopen.md)).
+  the compiled-app mechanism, the catalog pin, tuckbox's npm scope and lock integrity). M12 (1.2),
+  after M11 ([web platform](0013-web-platform.md)).
 - Date: 2026-11-26, revised 2026-11-27
 - Related: [0010 FFI](0010-ffi-dlopen.md), [0011 permissions](0011-permissions.md),
   [ffi-plan.md](../ffi-plan.md), [tuckbox.md](../tuckbox.md), [standalone-build.md](../standalone-build.md),
@@ -103,7 +103,7 @@ model with nothing left to hook into.
   is the same rule as `--permission` not opening a socket at startup.
 * **Distribution is a git catalog of release assets**, not a registry server and not npm. §7.
 * **tuckbox becomes the installer**, dropping the npm registry client. §8.
-* **M11, after M10.** FFI is 1.1; this is 1.2, and 1.0 is unaffected.
+* **M12, after M11.** FFI is 1.0; the web platform is 1.1; this is 1.2, and 1.0 is unaffected.
 
 ### 3.1 The resolution rule
 
@@ -768,16 +768,15 @@ The test weight moves off the runtime and onto the installer, which is the point
   cannot tell a built-in plugin from an installed one except through `list()`. That is the `#include`
   property, and the price is that a project cannot replace a shipped plugin's id (§3.3).
 * **tuckbox loses its "small npm" framing** and gains a narrower, complete one.
-* **`compat.md` gains two rows.** The last row is D79, D75 is an unused gap left alone rather than
-  filled out of order, so the next free numbers are D80 and D81. `ffi-plan.md`'s claim that FFI takes
-  D67 is stale — D67 is `--max-old-space-size` — so FFI takes D80 and this takes D81 when implemented,
-  and `ffi-plan.md`'s two references move with it.
-* **The roadmap gains an M11 row.** [roadmap.md](../roadmap.md) stops at M10, so §3's "M11 (1.2)" is a
-  new milestone, and the decision log in its §6 needs a row for this ADR.
+* **`compat.md` gains a row.** FFI landed as D81 and M11 reserves D82–D86, so a plugin divergence
+  takes the next free number (D87 at the time of writing) when it is implemented. The earlier claim
+  in this ADR that FFI takes D80 and plugins D81 is superseded by the matrix.
+* **The roadmap gains an M12 row.** [roadmap.md](../roadmap.md) now carries M11 (web platform, 1.1)
+  and M12 (this work, 1.2), and the decision log in its §6 needs a row for this ADR.
 * **One thing gets harder to explain and should be said plainly**: a plugin is not a sandbox, and
   `--permission` cannot confine one beyond the single `ffi.load` grant.
 
-## 12. Work breakdown (M11)
+## 12. Work breakdown (M12)
 
 | WP | Work | Est. |
 |---|---|---|
