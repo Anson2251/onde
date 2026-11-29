@@ -416,21 +416,23 @@ impl AsyncTracker {
             return;
         }
         let result: js::Result<()> = (|| {
-            // Resolve the dispatcher once, then restore the pinned handle per event.
-            let mut slot = self.dispatch.borrow_mut();
-            if slot.is_none() {
-                let found: Option<js::Function> = ctx.globals().get("__ln_async_event")?;
-                let Some(found) = found else {
-                    // Subscribed before the module installed its dispatcher: nothing to tell yet.
-                    return Ok(());
-                };
-                *slot = Some(js::Persistent::save(ctx, found));
-            }
-            let dispatch = slot
-                .as_ref()
-                .expect("just installed")
-                .clone()
-                .restore(ctx)?;
+            // Resolve the dispatcher once, then restore the pinned handle per event. The borrow is
+            // released before the call: a hook can synchronously emit another async event (a close
+            // during destroy does exactly that), and holding a `RefCell` borrow across re-entry
+            // panics the process.
+            let persistent = {
+                let mut slot = self.dispatch.borrow_mut();
+                if slot.is_none() {
+                    let found: Option<js::Function> = ctx.globals().get("__ln_async_event")?;
+                    let Some(found) = found else {
+                        // Subscribed before the module installed its dispatcher: nothing to tell yet.
+                        return Ok(());
+                    };
+                    *slot = Some(js::Persistent::save(ctx, found));
+                }
+                slot.as_ref().expect("just installed").clone()
+            };
+            let dispatch = persistent.restore(ctx)?;
             dispatch.call::<_, ()>((kind, id, trigger, type_name, self.current.get(), resource))?;
             Ok(())
         })();
