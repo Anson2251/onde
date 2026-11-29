@@ -1180,19 +1180,28 @@ class ClientRequest extends OutgoingMessage {
     }
 
     destroy(error) {
-        this._abort(error);
+        // `destroy()` is not `abort()`: it must not set `aborted`, because the socket's close is
+        // what reports ECONNRESET for a request that never got a response (`_onSocketClose`).
         super.destroy(error);
         return this;
     }
 
     _abort(error) {
+        // The deprecated `request.abort()` marks the request aborted, which suppresses the
+        // socket-close error; it reports the dropped connection itself.
         if (this.aborted) return;
         this.aborted = true;
         const hadResponse = this._response !== null;
-        if (this.socket) this.socket.destroy(error || undefined);
+        this._teardown(error);
         if (!hadResponse && error === undefined) {
             this.emit("error", codedError(Error, "ECONNRESET", "socket hang up"));
         }
+    }
+
+    _teardown(error) {
+        if (this._tornDown) return;
+        this._tornDown = true;
+        if (this.socket) this.socket.destroy(error || undefined);
         this._release();
         // Without a socket there will be no socket `'close'` to drive `_emitClose`; the request's
         // close still has to happen exactly once (Node emits it on the next turn of the loop).
@@ -1200,7 +1209,7 @@ class ClientRequest extends OutgoingMessage {
     }
 
     _destroy(error, callback) {
-        this._abort(error);
+        this._teardown(error);
         callback(error || null);
     }
 }
