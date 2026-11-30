@@ -97,6 +97,14 @@ function writeAfterEndError() {
     return codedError(Error, "ERR_STREAM_WRITE_AFTER_END", "write after end");
 }
 
+function alreadyFinishedError() {
+    return codedError(
+        Error,
+        "ERR_STREAM_ALREADY_FINISHED",
+        "Cannot call end after a stream was finished",
+    );
+}
+
 function destroyedError(name) {
     return codedError(
         Error,
@@ -1233,7 +1241,7 @@ function initWritable(stream, options) {
         needDrain: false,
         ending: false,
         finished: false,
-        endCallback: null,
+        endCallbacks: [],
         finalCalled: false,
         emitClose: options.emitClose !== false,
         autoDestroy: options.autoDestroy !== false,
@@ -1287,6 +1295,10 @@ class Writable extends Stream {
         return this._writableState ? this._writableState.length : 0;
     }
 
+    get errored() {
+        return this._writableState ? this._writableState.errored : null;
+    }
+
     get writableCorked() {
         return this._writableState ? this._writableState.corked : 0;
     }
@@ -1321,10 +1333,17 @@ class Writable extends Stream {
             return this;
         }
 
+        // A chunk passed to a second `end()` is a write after end: route it through `write()` so
+        // its callback receives ERR_STREAM_WRITE_AFTER_END. A bare second `end(cb)` still reports
+        // null when the stream is finishing, and ERR_STREAM_ALREADY_FINISHED once it has.
+        if (state.ending && chunk !== undefined && chunk !== null) {
+            this.write(chunk, encoding, cb);
+            return this;
+        }
         if (typeof cb === "function") {
-            if (state.finished) scheduleTick(cb, null);
+            if (state.finished) scheduleTick(cb, alreadyFinishedError());
             else if (state.errored) scheduleTick(cb, state.errored);
-            else state.endCallback = cb;
+            else state.endCallbacks.push(cb);
         }
 
         if (chunk !== undefined && chunk !== null) this.write(chunk, encoding);
@@ -1554,9 +1573,9 @@ function finishStream(stream, state) {
     scheduleTick(function emitFinish() {
         if (state.finished || state.destroyed) return;
         state.finished = true;
-        const endCallback = state.endCallback;
-        state.endCallback = null;
-        if (endCallback) endCallback(null);
+        const endCallbacks = state.endCallbacks;
+        state.endCallbacks = [];
+        for (const endCallback of endCallbacks) endCallback(null);
         stream.emit("finish");
         maybeAutoDestroy(stream);
     });
