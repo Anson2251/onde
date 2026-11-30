@@ -110,5 +110,1418 @@
     "reason": "DTLS is experimental and absent",
     "ref": "docs/compat.md §2",
     "since": "2026-11-29"
+  },
+  {
+    "glob": "test/parallel/test-http-max-headers-count-overflow.js",
+    "class": "divergence",
+    "reason": "onde's parser error codes are ERR_HTTP_* rather than llhttp HPE_* (D42); the assertion previously never ran because a throw in the clientError listener was swallowed",
+    "ref": "D42",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-http-expect-continue-reuse-race.js",
+    "class": "flaky",
+    "reason": "race regression test for Node's own keep-alive bug; passes standalone 5/5 but flaked under an 8-job sweep with 29 concurrent http timeouts",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-abortsignal-any.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-async-hooks-fatal-error.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-async-hooks-stack-overflow-nested-async.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-async-hooks-stack-overflow-try-catch.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-async-hooks-stack-overflow.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-async-wrap-pop-id-during-load.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-bash-completion.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-bench-cli-ack.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-bench-cli-arguments.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-bench-cli-backpressure.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-bench-cli-lifecycle.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-bench-cli-reporters.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-bench-cli.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-benchmark-compare.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-buffer-constructor-node-modules-paths.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-buffer-constructor-node-modules.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-default-env.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawn-argv0.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawn-timeout-clear-on-error.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawnsync-args.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawnsync-env.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawnsync-input.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawnsync-maxbuf.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawnsync-non-string-args.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawnsync-timeout.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawnsync-validation-errors.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-child-process-spawnsync.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-cli-bad-options.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-cli-eval.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-cli-options-negation.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-cli-options-precedence.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-cli-permission-deny-fs.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-cli-permission-multiple-allow.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-cli-print-promise.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-cli-syntax-piped-bad.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-cli-syntax-piped-good.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-common-wpt-backends.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-common-wpt-runner.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-common-wpt-script-modifier.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-api-env.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-api-flush.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-api-options-portable-env.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-api-permission.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-api-portable.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-api-readonly.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-api-success.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-api-tmpdir.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-bad-syntax.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-disable.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-dynamic-import.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-esm.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-existing-directory.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-permission-allowed.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-permission-disallowed.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-portable-esm.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-portable.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-success.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-compile-cache-updated-file.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-coverage-with-inspector-disabled.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-dummy-stdio.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-events-add-abort-listener.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-experimental-shared-value-conveyor.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-external-memory-reasonable-size.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-fastutf8stream-flush-mocks.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-fs-glob.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-fs-readdir-recursive-permission.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-fs-realpath-async-stale-stat-values.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-fs-realpath-pipe.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-fs-utimes-y2K38.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-fs-write-sigxfsz.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-fs-write-stream-eagain.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-http-debug.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-http-max-header-size.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-icu-env.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-is-internal-thread.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-macos-app-sandbox.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-math-random.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-max-old-space-size-percentage.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-module-builtin-experimental.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-module-main-extension-lookup.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-module-print-timing.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-module-run-main-monkey-patch.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-module-unreadable-package-json.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-module-wrap.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-module-wrapper.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-net-connect-custom-lookup-non-string-address.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-net-server-async-dispose.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-node-output-console.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-node-output-errors.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-node-output-eval.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-node-output-sourcemaps.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-node-output-vm.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-os-homedir-no-envvar.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-package-map-cli.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-parse-args.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-performance-nodetiming-uvmetricsinfo.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-allow-fs-vfs-flags.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-audit-addons-does-not-deny.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-audit-fs-does-not-deny.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-audit-fs-lstat-symlink-does-not-deny.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-audit-net-does-not-deny.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-config-file.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-drop-fs-granted-path.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-drop-fs-specific-path.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-has-reference-types.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-net-fetch.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-net-http.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-net-socket-fd.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-net-tcp.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-permission-warning-flags.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-preload-print-process-argv.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-execpath.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-finalization.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-ppid.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-really-exit.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-timeout-blocked.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-timeout-options.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-timeout.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-warnings.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-promise-reject-callback-exception.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-promise-unhandled-flag.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-require-invalid-main-no-exports.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-require-package-map.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-cli-concurrency.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-cli-randomize.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-cli-timeout.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-cli.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-coverage-default-exclusion.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-coverage-isolation-none-api.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-coverage.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-enable-source-maps-issue.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-entry-file.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-error-reporter.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-execution-ordered-bypass.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-exit-code.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-extraneous-async-activity.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-flag-propagation.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-force-exit-failure.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-force-exit-flush.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-global-setup-teardown.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-global-setup-watch-mode.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-import-no-scheme.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-log.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-mock-timers-with-timeout.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-no-isolation-different-cwd.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-no-isolation-filtering.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-no-isolation-hooks.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-no-isolation.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-plan.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-randomize-first-draw.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-reporters.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-run-coverage.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-run-files-undefined.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-run-global-hooks.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-run.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-tag-filter-cli.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-tags-events.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-tags-experimental-warning.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-tags-inheritance.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-tags-validation.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-todo-suite-hook-failure.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-watch-mode-complex.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-runner-worker-id.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-security-revert-unknown.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-setproctitle.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-shadow-realm-preload-module.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-sqlite-aggregate-function.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-sqlite-config.js",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-stack-size-limit.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-startup-large-pages.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-stdin-from-file-spawn.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-stdio-pipe-access.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-throw-error-with-getter-throw-traced.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-throw-undefined-or-null-traced.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-tick-processor-arguments.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-timers-nan-duration-warning.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-timers-negative-duration-warning.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-trace-env-stack.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-trace-env.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-trace-events-fs-async.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-trace-exit-stack-limit.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-uncaught-exception-handler-stack-overflow-on-stack-overflow.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-uncaught-exception-handler-stack-overflow.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-unhandled-exception-rethrow-error.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-unhandled-exception-with-worker-inuse.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-util-getcallsites-sourcemap.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-vfs-flag.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-vfs-load.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-webstream-structured-clone-no-leftovers.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-whatwg-encoding-singlebyte.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-worker-internal-modules.mjs",
+    "class": "divergence",
+    "reason": "require(esm) is rejected (D16); the case requires an ES module from CommonJS",
+    "ref": "D16",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-worker-message-port-transfer-filehandle-fd0.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-worker-message-type-unknown.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-worker-node-options.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-worker-on-process-exit.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-zlib-zip-experimental-warning.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-zlib-zip-interop.js",
+    "class": "divergence",
+    "reason": "needs spawnSync/execSync/execFileSync, deliberately absent (D50)",
+    "ref": "D50",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-getactiveresources-track-active-handles.js",
+    "class": "divergence",
+    "reason": "getActiveResourcesInfo does not name net handles (D86)",
+    "ref": "D86",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-process-getactiveresources-track-active-requests.js",
+    "class": "divergence",
+    "reason": "getActiveResourcesInfo does not name fs requests (D86)",
+    "ref": "D86",
+    "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-worker-cleanexit-with-js.js",
+    "class": "unsupported",
+    "reason": "the workers eval code that requires v8 and vm; both are 1.0 non-goals",
+    "ref": "docs/compat.md §2",
+    "since": "2026-11-30"
   }
 ]

@@ -5,6 +5,7 @@
 #
 # A case listed here that is not `pass` fails a non-advisory sweep.
 # Recorded on macOS arm64 (darwin/arm64); re-seed per platform before making the gate blocking.
+
 test/parallel/test-arm-math-illegal-instruction.js
 test/parallel/test-assert-esm-cjs-message-verify.js
 test/parallel/test-async-hooks-close-during-destroy.js
@@ -41,14 +42,19 @@ test/parallel/test-buffer-fakes.js
 test/parallel/test-buffer-inheritance.js
 test/parallel/test-buffer-isencoding.js
 test/parallel/test-buffer-iterator.js
+test/parallel/test-buffer-new.js
+test/parallel/test-buffer-no-negative-allocation.js
 test/parallel/test-buffer-nopendingdep-map.js
 test/parallel/test-buffer-of-no-deprecation.js
+test/parallel/test-buffer-over-max-length.js
 test/parallel/test-buffer-prototype-inspect.js
 test/parallel/test-buffer-safe-unsafe.js
+test/parallel/test-buffer-slice.js
 test/parallel/test-buffer-slow.js
 test/parallel/test-buffer-swap.js
 test/parallel/test-buffer-tostring.js
 test/parallel/test-buffer-zero-fill-reset.js
+test/parallel/test-buffer-zero-fill.js
 test/parallel/test-child-process-can-write-to-stdout.js
 test/parallel/test-child-process-default-options.js
 test/parallel/test-child-process-detached.js
@@ -66,6 +72,7 @@ test/parallel/test-child-process-stdio-big-write-end.js
 test/parallel/test-child-process-stdio-inherit.js
 test/parallel/test-child-process-stdout-flush-exit.js
 test/parallel/test-cli-eval-event.js
+test/parallel/test-client-request-destroy.js
 test/parallel/test-common-countdown.js
 test/parallel/test-console-assign-undefined.js
 test/parallel/test-console-clear.js
@@ -275,6 +282,7 @@ test/parallel/test-http-client-keep-alive-release-before-finish.js
 test/parallel/test-http-client-race-2.js
 test/parallel/test-http-client-race.js
 test/parallel/test-http-client-res-destroyed.js
+test/parallel/test-http-client-response-timeout.js
 test/parallel/test-http-client-upload-buf.js
 test/parallel/test-http-client-upload.js
 test/parallel/test-http-conn-reset.js
@@ -284,7 +292,6 @@ test/parallel/test-http-decoded-auth.js
 test/parallel/test-http-end-throw-socket-handling.js
 test/parallel/test-http-eof-on-connect.js
 test/parallel/test-http-exceptions.js
-test/parallel/test-http-expect-continue-reuse-race.js
 test/parallel/test-http-expect-continue.js
 test/parallel/test-http-extra-response.js
 test/parallel/test-http-flush-headers.js
@@ -311,14 +318,16 @@ test/parallel/test-http-keep-alive-timeout-race-condition.js
 test/parallel/test-http-listening.js
 test/parallel/test-http-localaddress-bind-error.js
 test/parallel/test-http-many-ended-pipelines.js
-test/parallel/test-http-max-headers-count-overflow.js
 test/parallel/test-http-methods.js
 test/parallel/test-http-odd-hex-write.js
+test/parallel/test-http-outgoing-buffer.js
 test/parallel/test-http-outgoing-destroy.js
 test/parallel/test-http-outgoing-end-cork.js
+test/parallel/test-http-outgoing-end-multiple.js
 test/parallel/test-http-outgoing-finish.js
 test/parallel/test-http-outgoing-first-chunk-singlebyte-encoding.js
 test/parallel/test-http-outgoing-flush-drain.js
+test/parallel/test-http-outgoing-settimeout.js
 test/parallel/test-http-outgoing-write-types.js
 test/parallel/test-http-parser-free.js
 test/parallel/test-http-pause-no-dump.js
@@ -616,7 +625,6 @@ test/parallel/test-whatwg-url-parse-fast-path.js
 test/parallel/test-whatwg-url-searchparams-fast-path.js
 test/parallel/test-worker-beforeexit-throw-exit.js
 test/parallel/test-worker-cjs-workerdata.js
-test/parallel/test-worker-cleanexit-with-js.js
 test/parallel/test-worker-console-listeners.js
 test/parallel/test-worker-dns-terminate.js
 test/parallel/test-worker-esm-exit.js
@@ -636,9 +644,4 @@ test/parallel/test-worker-voluntarily-exit-followed-by-throw.js
 test/parallel/test-worker.js
 test/parallel/test-worker.mjs
 test/parallel/test-zlib-negative-zero.js
-test/parallel/test-buffer-new.js
-test/parallel/test-buffer-no-negative-allocation.js
-test/parallel/test-buffer-over-max-length.js
-test/parallel/test-buffer-slice.js
-test/parallel/test-buffer-zero-fill.js
-test/parallel/test-client-request-destroy.js
+

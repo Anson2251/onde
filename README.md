@@ -174,7 +174,7 @@ the release cost of each flag; the numbers are in [Footprint](#footprint).
 
 | Layer | What's there |
 |---|---|
-| runtime | `console`, `process`, timers, `queueMicrotask`, Node-style uncaught errors |
+| runtime | `console`, `process`, timers and `timers/promises`, `queueMicrotask`, Node-style uncaught errors |
 | modules | CommonJS and native ESM, `node_modules` walking, `exports`/`imports` maps, ESM to CJS interop |
 | M2 stdlib | `path`, `url`, `util`, `events`, `assert`, `buffer`, `string_decoder`, `os`, `console`, `querystring`, `punycode`, `module`, `constants` |
 | M3 I/O | `fs`, `fs/promises`, `stream`, `stream/promises`, `crypto`, `perf_hooks`, `tty`, real stdio |
