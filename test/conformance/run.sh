@@ -61,17 +61,33 @@ CASE_TIMEOUT="${CONFORMANCE_CASE_TIMEOUT:-20}"
 # its own, and 137 when `-k 5` had to send KILL because the case ignored TERM; both mean the bound
 # fired and are reported as a timeout. `-k 5` is what keeps a TERM-ignoring case from pinning the
 # corpus run.
+#
+# stderr is kept beside the stdout file: it is where the runtime reports an uncaught error, so a
+# failing case can print it instead of leaving "exit:1" as the whole story.
 run_case() {
   local runtime="$1" src="$2"
   local out code=0
   out="$(mktemp)"
-  timeout -k 5 "$CASE_TIMEOUT" "$runtime" "$src" >"$out" 2>/dev/null || code=$?
+  timeout -k 5 "$CASE_TIMEOUT" "$runtime" "$src" >"$out" 2>"$out.stderr" || code=$?
   if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
     printf 'killed by the %ss case timeout\n' "$CASE_TIMEOUT" >"$out"
     : >"$out.timedout"
   fi
   printf 'exit:%d\n' "$code" >>"$out"
   printf '%s' "$out"
+}
+
+# The two files one case produced: its stdout and the stderr kept beside it.
+drop_case_output() {
+  rm -f "$1" "$1.stderr"
+}
+
+# Print a failing case's stderr, indented like the diff. Bounded: a runtime that dies in a loop
+# must not bury the summary line that names the case.
+report_stderr() {
+  [ -s "$1.stderr" ] || return 0
+  printf '          stderr:\n'
+  head -40 -- "$1.stderr" | sed 's/^/          /'
 }
 
 for suite in "${suites[@]}"; do
@@ -140,31 +156,34 @@ for suite in "${suites[@]}"; do
 
     if [ -f "$actual.timedout" ]; then
       printf 'TIMEOUT   %s (killed after %ss)\n' "$name" "$CASE_TIMEOUT"
+      report_stderr "$actual"
       fail=$((fail + 1))
       failed_names+=("$name")
-      rm -f "$actual" "$actual.timedout"
+      rm -f "$actual.timedout"
+      drop_case_output "$actual"
       continue
     fi
 
     if [ "${REGEN:-0}" = "1" ]; then
       cp "$actual" "$expected"
       printf 'recorded  %s\n' "$name"
-      rm -f "$actual"
+      drop_case_output "$actual"
     elif [ ! -f "$expected" ]; then
       printf 'MISSING   %s (%s)\n' "$name" "$expected"
       fail=$((fail + 1))
       failed_names+=("$name")
-      rm -f "$actual"
+      drop_case_output "$actual"
     elif diff -u "$expected" "$actual" >/dev/null 2>&1; then
       printf 'ok        %s\n' "$name"
       pass=$((pass + 1))
-      rm -f "$actual"
+      drop_case_output "$actual"
     else
       printf 'FAIL      %s\n' "$name"
       diff -u "$expected" "$actual" | sed 's/^/          /'
+      report_stderr "$actual"
       fail=$((fail + 1))
       failed_names+=("$name")
-      rm -f "$actual"
+      drop_case_output "$actual"
     fi
   done
 done
