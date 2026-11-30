@@ -81,7 +81,7 @@ an event.
 
 | `name` | `args` | notes |
 |---|---|---|
-| `listen` | `host, port, path, backlog, ipv6Only, exclusive, tls` | starts the accept task; a non-null `path` means a Unix socket and ignores `host`/`port` |
+| `listen` | `host, port, path, backlog, ipv6Only, exclusive, tls, allowHalfOpen` | starts the accept task; a non-null `path` means a Unix socket and ignores `host`/`port`. `allowHalfOpen` is `net.Server`'s option (default `false`), carried to every accepted connection: in parsed mode a peer FIN with a response still outstanding finishes the connection unless set, because waiting for an `httpEnd` that will never come holds the loop ref |
 | `connect` | `host, port, path, family, localAddress, localPort, noDelay, keepAliveMs, tls` | starts the connect task; a non-null `path` means a Unix socket; `family` is `0`/`4`/`6` |
 | `read` | `maxChunk` | pull one chunk (≤ 64 KiB); ignored while one is in flight. In parsed mode it resumes a paused body, and `maxChunk` does not apply (the codec blocks at `BODY_BLOCK_BYTES`) |
 | `readStop` | — | stop pulling (`pause()`); in parsed mode it pauses the body stream, so the task stops reading the socket |

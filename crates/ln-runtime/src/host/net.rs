@@ -66,8 +66,8 @@ pub(super) fn install<'js>(
 /// `null`/`undefined` mean "argument omitted" for optional positions. The layouts are the M4
 /// contract (`docs/m4-plan.md` §2.2):
 ///
-/// * `listen`: `[host, port, path, backlog, ipv6Only, exclusive, tls]`, where a non-null `path`
-///   selects a Unix socket and ignores `host`/`port`;
+/// * `listen`: `[host, port, path, backlog, ipv6Only, exclusive, tls, allowHalfOpen]`, where a
+///   non-null `path` selects a Unix socket and ignores `host`/`port`;
 /// * `connect`: `[host, port, path, family, localAddress, localPort, noDelay, keepAliveMs, tls]`.
 pub(crate) fn build_net_command<'js>(
     name: &str,
@@ -85,6 +85,10 @@ pub(crate) fn build_net_command<'js>(
                 backlog,
                 ipv6_only,
                 exclusive,
+                // `net.Server`'s `allowHalfOpen`, which every accepted connection inherits. It is a
+                // server option, not a `listen` option, so `js/lib/net.js` appends it after the
+                // normalized listen arguments; Node's default is false.
+                allow_half_open: optional_bool(args, 7, "allowHalfOpen", false)?,
                 #[cfg(feature = "node-tls")]
                 tls: tls_server_arg(args, 6)?,
             };
@@ -521,6 +525,35 @@ mod tests {
                     assert!(options.tls.is_none());
                 }
                 other => panic!("unexpected command: {other:?}"),
+            }
+        });
+    }
+
+    /// `net.Server`'s `allowHalfOpen` is appended after the normalized listen arguments; omitting
+    /// it means Node's default (`false`), and the accepted connections inherit it.
+    #[test]
+    fn listen_carries_allow_half_open() {
+        with_ctx(|ctx| {
+            for (source, expected) in [
+                (
+                    r#"["127.0.0.1", 0, null, null, null, null, null, null]"#,
+                    false,
+                ),
+                (
+                    r#"["127.0.0.1", 0, null, null, null, null, null, false]"#,
+                    false,
+                ),
+                (
+                    r#"["127.0.0.1", 0, null, null, null, null, null, true]"#,
+                    true,
+                ),
+            ] {
+                match build(&ctx, "listen", source).expect("listen command") {
+                    Command::Listen(ListenTarget::Tcp { options, .. }) => {
+                        assert_eq!(options.allow_half_open, expected, "{source}");
+                    }
+                    other => panic!("unexpected command: {other:?}"),
+                }
             }
         });
     }

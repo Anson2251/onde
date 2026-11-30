@@ -148,13 +148,17 @@ impl Harness {
     }
 
     fn listen_tcp(&mut self) -> (HandleId, u16) {
+        self.listen_tcp_with(ListenOptions::default())
+    }
+
+    fn listen_tcp_with(&mut self, options: ListenOptions) -> (HandleId, u16) {
         let id = self.id();
         self.service.command(
             id,
             Command::Listen(ListenTarget::Tcp {
                 host: "127.0.0.1".into(),
                 port: 0,
-                options: ListenOptions::default(),
+                options,
             }),
         );
         match self.events.next_for(id) {
@@ -813,4 +817,120 @@ fn http_continue_writes_an_interim_response_before_the_final_head() {
             other => panic!("expected the interim response on the wire, got {other:?}"),
         }
     }
+}
+
+/// A client that aborts while the server still owes a response. With Node's default
+/// `allowHalfOpen: false` the peer's FIN ends the connection: the task finishes (so `closed`
+/// releases the handle's loop ref) and the response is no longer deliverable. Before this rule the
+/// task waited for an `httpEnd` the aborted client would never send, and the process stayed alive.
+#[test]
+fn http_peer_fin_with_a_response_outstanding_closes_with_the_default_allow_half_open() {
+    let mut h = Harness::new();
+    let (listener, port) = h.listen_tcp();
+    let client = h.connect_tcp(port);
+    let server = h.accept(listener);
+    h.service.command(
+        server,
+        Command::HttpAttach {
+            role: Role::Server,
+            limits: http_limits(),
+        },
+    );
+
+    h.write(client, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n".to_vec());
+    match h.events.next_for(server) {
+        Event::Http(HttpEvent::Request { method, .. }) => assert_eq!(method, "GET"),
+        other => panic!("expected a parsed request, got {other:?}"),
+    }
+    assert!(
+        matches!(
+            h.events.next_for(server),
+            Event::Http(HttpEvent::MessageEnd { .. })
+        ),
+        "the request is complete, so the server owes a response"
+    );
+
+    // The peer half-closes (FIN) while the response is outstanding: the default closes the task.
+    h.end(client);
+    assert!(
+        !h.expect_closed(server),
+        "an aborted connection closes cleanly, without an error event"
+    );
+
+    // The handle is gone: a late `httpEnd` cannot resurrect it, and nothing else is delivered.
+    h.service
+        .command(server, Command::HttpEnd { keep_alive: false });
+    h.events.assert_quiet(&[server]);
+    h.destroy(client);
+}
+
+/// `allowHalfOpen: true` is the proxy case: the peer sent FIN but may still read, so the connection
+/// stays open and the response written afterwards is delivered, exactly as before the EOF rule.
+#[test]
+fn http_peer_fin_with_a_response_outstanding_stays_open_when_allow_half_open() {
+    let mut h = Harness::new();
+    let (listener, port) = h.listen_tcp_with(ListenOptions {
+        allow_half_open: true,
+        ..ListenOptions::default()
+    });
+    let client = h.connect_tcp(port);
+    let server = h.accept(listener);
+    h.service.command(
+        server,
+        Command::HttpAttach {
+            role: Role::Server,
+            limits: http_limits(),
+        },
+    );
+
+    h.write(client, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n".to_vec());
+    match h.events.next_for(server) {
+        Event::Http(HttpEvent::Request { .. }) => {}
+        other => panic!("expected a parsed request, got {other:?}"),
+    }
+    assert!(
+        matches!(
+            h.events.next_for(server),
+            Event::Http(HttpEvent::MessageEnd { .. })
+        ),
+        "the request is complete, so the server owes a response"
+    );
+
+    // The peer half-closed, but this listener opted in: the connection stays open for `httpEnd`.
+    h.end(client);
+    h.events.assert_quiet(&[server]);
+
+    h.read(client);
+    h.service.command(
+        server,
+        Command::HttpHead {
+            bytes: b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n".to_vec(),
+        },
+    );
+    h.service.command(
+        server,
+        Command::HttpBody {
+            bytes: b"hi".to_vec(),
+        },
+    );
+    h.service
+        .command(server, Command::HttpEnd { keep_alive: false });
+
+    let expected: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi";
+    let mut response = Vec::new();
+    while response.len() < expected.len() {
+        match h.events.next_for(client) {
+            Event::Data { bytes } => response.extend_from_slice(&bytes),
+            Event::Drain | Event::End => {}
+            other => panic!("expected the late response, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        response, expected,
+        "the response after the peer's FIN is delivered"
+    );
+
+    // `keep_alive: false` after the peer's FIN flushes, shuts the write side and closes.
+    assert!(!h.expect_closed(server));
+    h.destroy(client);
 }

@@ -781,7 +781,14 @@ class Server extends EventEmitter {
         setHandleId(this, id);
         internal.register(id, (name, payload) => this._onHandleEvent(name, payload));
         try {
-            command(id, "listen", listenHostArgs(settings, this._tlsOptions));
+            // `allowHalfOpen` is a `Server` option, not a `listen` option, so it rides after the
+            // normalized listen arguments (the host reads it at index 7). The Rust listener gives it
+            // to every accepted connection: in parsed (HTTP) mode a peer FIN with a response still
+            // outstanding must finish the task unless the server opted in, or an aborted client
+            // leaves the loop ref held forever.
+            const listenArgs = listenHostArgs(settings, this._tlsOptions);
+            listenArgs.push(this.allowHalfOpen === true);
+            command(id, "listen", listenArgs);
         } catch (error) {
             internal.release(id);
             this._handleActive = false;

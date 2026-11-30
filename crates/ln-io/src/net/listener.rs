@@ -21,7 +21,7 @@ use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use tokio::net::{lookup_host, TcpListener, UnixListener};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::connection::Connection;
+use super::connection::{AcceptPolicy, Connection};
 use super::error::{from_errno, from_io, from_io_at, from_io_detail};
 use super::registry::Shared;
 // The resolver errors moved with `dns.lookup`, which is an op and no longer lives under `net`.
@@ -83,6 +83,14 @@ pub(crate) async fn run(
     target: ListenTarget,
     mut commands: UnboundedReceiver<Command>,
 ) {
+    // `net.Server`'s `allowHalfOpen`, inherited by every accepted connection. Node's default is
+    // false; in parsed mode that is what lets a peer FIN with a response outstanding finish the
+    // connection instead of waiting for an `httpEnd` that will never come (see `Connection::on_eof`).
+    let allow_half_open = match &target {
+        ListenTarget::Tcp { options, .. } | ListenTarget::Unix { options, .. } => {
+            options.allow_half_open
+        }
+    };
     // The TLS config is built once, before binding: a malformed chain is one server `error`, and
     // every accepted connection then shares the cached config (m4-plan §2.5). A `net`-only build
     // has no `node:tls` to ask for TLS, so it never builds one.
@@ -148,7 +156,10 @@ pub(crate) async fn run(
                                 Connection::accept_tls(
                                     connection_shared,
                                     handle,
-                                    id,
+                                    AcceptPolicy {
+                                        server: id,
+                                        allow_half_open,
+                                    },
                                     stream,
                                     config,
                                     remote,
@@ -158,7 +169,8 @@ pub(crate) async fn run(
                         }
                         continue;
                     }
-                    let connection = Connection::new(shared.clone(), handle, transport);
+                    let connection = Connection::new(shared.clone(), handle, transport)
+                        .with_allow_half_open(allow_half_open);
                     if !shared.spawn_connection(handle, connection) {
                         // An id collision is an allocator bug; refusing to emit
                         // `connection` for a handle nobody can address is the safe answer.

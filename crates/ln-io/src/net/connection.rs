@@ -99,10 +99,24 @@ pub(crate) struct Connection {
     /// Server role: a request was delivered and JS still owes a response, so a peer FIN must not
     /// close the socket before that response is written.
     http_awaiting_outbound: bool,
+    /// The listener's `allowHalfOpen` (`net.Server`, default `false`). Server-role parsed mode only:
+    /// a peer FIN with a response outstanding finishes the connection unless this is set, because
+    /// the response can no longer be delivered and waiting for an `httpEnd` that will never come
+    /// would leak the loop ref. Raw mode ignores it (JS owns half-close there).
+    allow_half_open: bool,
     /// Bytes read past the end of the last parsed message. Parsed mode never hands them to the
     /// codec twice (H6): they wait here, bounded by one read, until the next message starts (fed
     /// to the codec) or until `detach` (handed to JS as `data`).
     http_surplus: Vec<u8>,
+}
+
+/// The listener-side facts a freshly accepted connection inherits: which `net.Server` owns it and
+/// whether that server opted into `allowHalfOpen`. Passed as one value so the accept path stays
+/// readable (and under clippy's argument limit) whether or not TLS is in play.
+#[derive(Clone, Copy)]
+pub(crate) struct AcceptPolicy {
+    pub server: HandleId,
+    pub allow_half_open: bool,
 }
 
 impl Connection {
@@ -130,8 +144,17 @@ impl Connection {
             http_paused: false,
             close_after_response: false,
             http_awaiting_outbound: false,
+            allow_half_open: false,
             http_surplus: Vec::new(),
         }
+    }
+
+    /// Server path: carry the listener's `allowHalfOpen` (Node's default is `false`). Called only
+    /// for accepted connections; a client socket has no half-open policy to apply, because a peer
+    /// FIN ends a client's read side either way.
+    pub(crate) fn with_allow_half_open(mut self, allow_half_open: bool) -> Self {
+        self.allow_half_open = allow_half_open;
+        self
     }
 
     /// The connect half of a handle: resolve, connect, apply socket options, perform the TLS
@@ -180,7 +203,7 @@ impl Connection {
     pub(crate) async fn accept_tls(
         shared: Arc<Shared>,
         id: HandleId,
-        server: HandleId,
+        policy: AcceptPolicy,
         stream: TcpStream,
         config: ServerTls,
         remote: Addr,
@@ -190,12 +213,12 @@ impl Connection {
             Ok(accepted) => {
                 // The server may have been destroyed while the handshake was in flight; a socket
                 // nobody owns must not start a run loop that outlives the process's interest.
-                if !shared.contains(server) {
+                if !shared.contains(policy.server) {
                     shared.unregister(id);
                     return;
                 }
                 shared.emit(
-                    server,
+                    policy.server,
                     Event::Connection {
                         handle: id,
                         remote,
@@ -204,6 +227,7 @@ impl Connection {
                     },
                 );
                 Connection::new(shared, id, accepted.transport)
+                    .with_allow_half_open(policy.allow_half_open)
                     .run(commands)
                     .await;
             }
@@ -512,13 +536,19 @@ impl Connection {
                 self.on_protocol_error(error).await;
                 return;
             }
-            // A peer FIN means the connection cannot be reused. Close now unless JS still owes a
-            // response: a client may half-close after sending its request and still read it.
+            // A peer FIN means the connection cannot be reused. Close now unless the listener opted
+            // into `allowHalfOpen` **and** JS still owes a response: a client may half-close after
+            // sending its request and still read it, but with Node's default (`false`) the peer
+            // ending means the write side ends too, so a response that is still outstanding can no
+            // longer be delivered. Finishing here is what releases the loop ref when a client
+            // aborts: the `httpEnd` the old condition waited for never comes.
             //
             // Parsed mode reports the read side through the codec (`messageEnd`, or `clientError`
             // for a truncated message) and deliberately does not emit the raw `end` event, so JS
             // sees exactly one end-of-message signal; raw mode emits `end` as usual.
-            if !self.finished && !self.http_awaiting_outbound {
+            if !self.finished
+                && eof_finishes_http(self.http_awaiting_outbound, self.allow_half_open)
+            {
                 self.finished = true;
             }
             return;
@@ -854,6 +884,16 @@ impl Connection {
     }
 }
 
+/// Whether a peer FIN finishes a parsed-mode connection.
+///
+/// Only a server that still owes a response *and* whose listener set `allowHalfOpen` may stay open:
+/// the peer can still read the response, so the socket waits for JS's `httpEnd`. Every other case
+/// closes, which is what Node's default `allowHalfOpen: false` means and what keeps an aborted
+/// client from leaking the handle (and its loop ref) for the life of the process.
+fn eof_finishes_http(http_awaiting_outbound: bool, allow_half_open: bool) -> bool {
+    !(http_awaiting_outbound && allow_half_open)
+}
+
 /// Emit `error` then `closed` for a handle that never became visible to JS. Only the TLS accept
 /// path can hand a registered id to something that never became a socket.
 #[cfg(feature = "tls")]
@@ -1120,6 +1160,30 @@ mod tests {
         assert!(String::from_utf8(canned_response(499))
             .expect("utf-8")
             .starts_with("HTTP/1.1 499 "));
+    }
+
+    /// The default `allowHalfOpen: false` closes a connection whose peer FIN arrived while a
+    /// response was outstanding (an aborted client must not keep the process alive). `true` keeps
+    /// it open so the peer can still read that response. Both values are exercised end-to-end in
+    /// `tests/net.rs`; this pins the decision itself.
+    #[test]
+    fn a_peer_fin_finishes_unless_the_listener_allows_half_open() {
+        assert!(
+            eof_finishes_http(true, false),
+            "default closes a pending response"
+        );
+        assert!(
+            eof_finishes_http(false, false),
+            "nothing owed: closes either way"
+        );
+        assert!(
+            eof_finishes_http(false, true),
+            "nothing owed: closes either way"
+        );
+        assert!(
+            !eof_finishes_http(true, true),
+            "half-open keeps the response deliverable"
+        );
     }
 
     #[test]

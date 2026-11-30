@@ -118,6 +118,16 @@ pub struct ListenOptions {
     pub ipv6_only: bool,
     /// Node's `exclusive`: do not share the port with a previous listener.
     pub exclusive: bool,
+    /// `net.Server`'s `allowHalfOpen`, Node's default `false`. It belongs to the listener, not to
+    /// each socket, because JS decides it once when the server is constructed and every accepted
+    /// connection inherits it.
+    ///
+    /// Raw mode is unaffected (JS owns half-close there: the task emits `end` and the socket
+    /// decides whether to end its write side). In parsed mode it is the listener's answer to "the
+    /// peer sent FIN while a response is still outstanding": `false` finishes the connection, since
+    /// the response can no longer be delivered and waiting for an `httpEnd` that will never come
+    /// would leak the loop ref; `true` keeps the socket open so the peer can still read it.
+    pub allow_half_open: bool,
     /// No `tls` field without the feature: see [`ConnectOptions::tls`].
     #[cfg(feature = "tls")]
     pub tls: Option<TlsServerOptions>,
@@ -129,6 +139,7 @@ impl Default for ListenOptions {
             backlog: 511,
             ipv6_only: false,
             exclusive: false,
+            allow_half_open: false,
             #[cfg(feature = "tls")]
             tls: None,
         }
@@ -262,7 +273,9 @@ pub enum Event {
     Data {
         bytes: Vec<u8>,
     },
-    /// The peer closed its write side. `allowHalfOpen` handling belongs to JS.
+    /// The peer closed its write side. Raw mode only: `allowHalfOpen` handling belongs to JS. In
+    /// parsed mode the codec reports end-of-message instead, and the listener's
+    /// [`ListenOptions::allow_half_open`] decides what a FIN with a response outstanding means.
     End,
     /// The write queue is empty (`'drain'`).
     Drain,
@@ -346,6 +359,8 @@ mod tests {
         assert!(ConnectOptions::default().no_delay);
         assert_eq!(ConnectOptions::default().family, IpFamily::Either);
         assert_eq!(ListenOptions::default().backlog, 511);
+        // Node's `net.Server` default: a peer FIN ends the socket's write side too.
+        assert!(!ListenOptions::default().allow_half_open);
         assert_eq!(ConnectOptions::default().keep_alive_ms, None);
     }
 

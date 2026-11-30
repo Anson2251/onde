@@ -53,6 +53,11 @@ class Server extends NetServer {
             settings.maxRequestsPerSocket === undefined ? 0 : settings.maxRequestsPerSocket;
         this.maxHeadersCount =
             settings.maxHeadersCount === undefined ? DEFAULT_MAX_HEADERS : settings.maxHeadersCount;
+        // Node's HTTP server never lets a peer that half-closed keep reading a late response: its
+        // layer destroys the socket when the request ends, so an `allowHalfOpen: true` option is
+        // observably ignored. Force the transport closed on FIN to match that (a post-FIN response
+        // is dropped, not delivered).
+        this.allowHalfOpen = false;
         this.maxHeaderSize =
             settings.maxHeaderSize === undefined ? maxHeaderSize : settings.maxHeaderSize;
         this._closing = false;
