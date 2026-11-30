@@ -415,7 +415,17 @@ class IncomingMessage extends Readable {
     }
 
     setTimeout(msecs, callback) {
-        if (this.socket) this.socket.setTimeout(msecs, callback);
+        // Node attaches the callback to the message and arms the socket's idle timer; the HTTP
+        // layer forwards the socket's `'timeout'` to the message (that is what makes
+        // `res.on('timeout')` work). Passing the callback to the socket would only ever emit on
+        // the socket.
+        if (callback !== undefined) {
+            if (typeof callback !== "function") {
+                throw invalidArgType("callback", "function", callback);
+            }
+            this.on("timeout", callback);
+        }
+        if (this.socket) this.socket.setTimeout(msecs);
         return this;
     }
 
@@ -471,6 +481,10 @@ class OutgoingMessage extends Writable {
         this.connection = null;
         this._handleId = -1;
         this._agent = null;
+        // Body bytes written before the transport can take them. A bare OutgoingMessage has no
+        // socket (Node keeps them here too); a ClientRequest has one but is not attached yet.
+        this.outputData = [];
+        this._flushingOutput = false;
     }
 
     // -- header API -----------------------------------------------------------------------------
@@ -591,7 +605,17 @@ class OutgoingMessage extends Writable {
     }
 
     setTimeout(msecs, callback) {
-        if (this.socket) this.socket.setTimeout(msecs, callback);
+        // Node attaches the callback to the message and arms the socket; the HTTP layer forwards
+        // the socket's `'timeout'` to the request/response. Passing the callback to the socket
+        // would only ever emit on the socket.
+        if (callback !== undefined) {
+            if (typeof callback !== "function") {
+                throw invalidArgType("callback", "function", callback);
+            }
+            this.on("timeout", callback);
+        }
+        if (this.socket) this.socket.setTimeout(msecs);
+        else this.once("socket", (socket) => socket.setTimeout(msecs));
         return this;
     }
 
@@ -610,9 +634,66 @@ class OutgoingMessage extends Writable {
         return this;
     }
 
+    /// Node's OutgoingMessage is not a generic Writable: `destroy(err)` records the error, closes
+    /// the socket if there is one, and otherwise emits only `'close'` on the next turn. It never
+    /// re-emits the error, which is why `destroy(err)` with no `'error'` listener is safe.
+    destroy(error) {
+        if (this.destroyed) return this;
+        const state = this._writableState;
+        if (state !== undefined) {
+            state.destroyed = true;
+            state.errored = error;
+        }
+        if (this.socket) {
+            this.socket.destroy(error);
+        } else {
+            process.nextTick(() => {
+                if (state !== undefined) state.closed = true;
+                this.emit("close");
+            });
+        }
+        return this;
+    }
+
+    /// Node keeps its own byte count here; the Writable state is already the count of bytes that
+    /// were accepted but not handed to the transport, so expose it rather than tally twice.
+    get outputSize() {
+        return this._writableState ? this._writableState.length : 0;
+    }
+
+    /// Whether `_sendBody` can put bytes on the wire right now. The base cannot: a bare
+    /// `OutgoingMessage` has no socket, and a `ClientRequest`'s socket exists before its codec
+    /// cycle is attached.
+    _transportReady() {
+        return this.socket !== null && !this.socket.destroyed;
+    }
+
     _write(chunk, encoding, callback) {
-        this._sendBody(Buffer.from(chunk));
+        const bytes = Buffer.from(chunk);
+        if (!this._transportReady()) {
+            // Keeping the callback pending is what makes `writableLength` and backpressure mean
+            // something: the Writable state counts the bytes until they are actually sent.
+            this.outputData.push({ bytes, callback });
+            return;
+        }
+        this._sendBody(bytes);
         callback();
+    }
+
+    /// Send everything buffered while the transport was not ready, in write order, and release the
+    /// write callbacks that were held. Called when the transport becomes usable.
+    _flushOutput() {
+        if (this._flushingOutput) return;
+        this._flushingOutput = true;
+        try {
+            while (this.outputData.length > 0) {
+                const entry = this.outputData.shift();
+                this._sendBody(entry.bytes);
+                entry.callback();
+            }
+        } finally {
+            this._flushingOutput = false;
+        }
     }
 
     _final(callback) {
@@ -850,7 +931,7 @@ class ClientRequest extends OutgoingMessage {
         this._needsReattach = false;
         this._unsubscribe = null;
         this._timeout = null;
-        this._timeoutCallback = null;
+        this._timeoutForwarder = null;
         this._expectContinue = false;
         this.reusedSocket = false;
         this.aborted = false;
@@ -915,6 +996,10 @@ class ClientRequest extends OutgoingMessage {
             }
         }
         return head;
+    }
+
+    _transportReady() {
+        return this._ready === true;
     }
 
     _sendHead(bytes) {
@@ -1012,13 +1097,17 @@ class ClientRequest extends OutgoingMessage {
         internalNet().command(id, "httpAttach", ["client", maxHeaderSize, DEFAULT_MAX_HEADERS]);
         this._ready = true;
         if (this._timeout !== null && typeof this.socket.setTimeout === "function") {
-            this.socket.setTimeout(this._timeout, this._timeoutCallback);
+            this.socket.setTimeout(this._timeout);
+            this._forwardSocketTimeout();
         }
         const pending = this._pending;
         this._pending = [];
         for (let i = 0; i < pending.length; i += 1) {
             this._sendNow(pending[i].kind, pending[i].payload);
         }
+        // The head is in `_pending`; body bytes that arrived earlier are in `outputData` and go
+        // after it. A `_final` that ran before the attach has only queued the head and end.
+        this._flushOutput();
         // Node flushes the head as soon as the socket is assigned for an `Expect: 100-continue`
         // request: the peer cannot answer the expectation before it has seen the headers, and the
         // caller is waiting for `'continue'` before writing the body. A body-expecting method gets
@@ -1037,6 +1126,13 @@ class ClientRequest extends OutgoingMessage {
             res._handleId = this._handleId;
             res._setResponse(payload);
             res.req = this;
+            // A response timeout is observed as `res.on('timeout')`; the socket is the thing that
+            // actually times out, so forward it for the life of this response.
+            const responseOnTimeout = () => res.emit("timeout");
+            this.socket.on("timeout", responseOnTimeout);
+            const detachTimeout = () => this.socket.removeListener("timeout", responseOnTimeout);
+            res.once("end", detachTimeout);
+            res.once("close", detachTimeout);
             if (payload.status >= 100 && payload.status < 200) {
                 // Interim responses do not become `res`: Node reports 100 Continue on the request and
                 // every other 1xx on `'information'` (ADR-0007 §2.8).
@@ -1142,11 +1238,10 @@ class ClientRequest extends OutgoingMessage {
         if (this._closed) return;
         this._closed = true;
         this._release();
-        if (
-            !this.aborted &&
-            !this._socketErrored &&
-            (this._response === null || !this._response.complete)
-        ) {
+        // Node reports "socket hang up" only when the socket closed before any response existed.
+        // Once a response object exists, a close is the response's business: a request destroyed
+        // while its response is still streaming is not a dropped request.
+        if (!this.aborted && !this._socketErrored && this._response === null) {
             const error = codedError(Error, "ECONNRESET", "socket hang up");
             this.emit("error", error);
         }
@@ -1157,9 +1252,27 @@ class ClientRequest extends OutgoingMessage {
 
     setTimeout(msecs, callback) {
         this._timeout = msecs;
-        this._timeoutCallback = callback;
-        if (this.socket) this.socket.setTimeout(msecs, callback);
+        if (callback !== undefined) {
+            if (typeof callback !== "function") {
+                throw invalidArgType("callback", "function", callback);
+            }
+            this.once("timeout", callback);
+        }
+        if (this.socket && typeof this.socket.setTimeout === "function") {
+            this.socket.setTimeout(msecs);
+            this._forwardSocketTimeout();
+        }
         return this;
+    }
+
+    /// Node's `listenSocketTimeout`: the request re-emits the socket's idle timeout once. Without
+    /// this the socket fires `'timeout'` where nobody is listening for it.
+    _forwardSocketTimeout() {
+        if (this._timeoutForwarder !== null || this.socket === null) return;
+        this._timeoutForwarder = () => {
+            if (!this.destroyed) this.emit("timeout");
+        };
+        this.socket.once("timeout", this._timeoutForwarder);
     }
 
     setNoDelay(noDelay) {
@@ -1509,6 +1622,17 @@ function attachServerSocket(server, socket) {
         // spent and the per-request timers take over (armed by the session's response path).
         socket._lnHeadersDeadline = undefined;
         session = new ServerSession(server, socket, id);
+        // Node's `socketOnTimeout`: the idle timer lives on the socket, but listeners watch the
+        // request, the response and the server. If nobody is listening, the socket is destroyed
+        // (that is what makes `server.timeout` close idle connections).
+        socket.on("timeout", () => {
+            const req = session.req;
+            const res = session.res;
+            const reqTimeout = req !== null && !req.complete && req.emit("timeout", socket);
+            const resTimeout = res !== null && res.emit("timeout", socket);
+            const serverTimeout = server.emit("timeout", socket);
+            if (!reqTimeout && !resTimeout && !serverTimeout) socket.destroy();
+        });
         session.off = off;
         socket._lnSession = session;
         return session;
@@ -1551,11 +1675,14 @@ function attachServerSocket(server, socket) {
         try {
             handleServerEvent(server, ensureSession(), name, payload);
         } catch (error) {
-            // A throw from a user callback must reach `uncaughtException` (the bootstrap sink routes it
-            // the same way); do not let it corrupt the connection state.
-            if (typeof globalThis.__ln_emit_uncaught === "function")
-                globalThis.__ln_emit_uncaught(error);
-            else throw error;
+            // A throw from a user callback must reach `uncaughtException`, and when no listener
+            // takes it it must reach the runtime's default uncaught path (print, exit 1). The
+            // helper returns false in that case; swallowing it left the connection's handler
+            // waiting forever while the process kept running.
+            const delivered =
+                typeof globalThis.__ln_emit_uncaught === "function" &&
+                globalThis.__ln_emit_uncaught(error) === true;
+            if (!delivered) throw error;
         }
     });
 
