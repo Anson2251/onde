@@ -37,6 +37,12 @@ const {
 
 class Server extends NetServer {
     constructor(options, requestListener) {
+        // Node's Server is callable as `http.Server(requestListener)`; the function may arrive in
+        // the options position.
+        if (typeof options === "function") {
+            requestListener = options;
+            options = undefined;
+        }
         super(options);
         const settings = options === undefined || options === null ? {} : options;
         if (typeof settings !== "object") {
@@ -202,14 +208,27 @@ function get(...args) {
 
 // --- exports ---------------------------------------------------------------------------------
 
+// Node's `http.Server` and `http.Agent` are callable without `new` (`http.Server(...)` in older
+// code and in Node's own tests). Construction still goes through the class.
+function callConstructable(Ctor) {
+    return new Proxy(Ctor, {
+        apply(target, _thisArgument, argumentsList) {
+            return Reflect.construct(target, argumentsList);
+        },
+    });
+}
+
+const ServerCallable = callConstructable(Server);
+const AgentCallable = callConstructable(Agent);
+
 module.exports = {
     STATUS_CODES,
     METHODS,
     maxHeaderSize,
-    Agent,
+    Agent: AgentCallable,
     globalAgent,
     ClientRequest,
-    Server,
+    Server: ServerCallable,
     ServerResponse,
     IncomingMessage,
     OutgoingMessage,

@@ -41,6 +41,8 @@ pub const BUILTINS: &[&str] = &[
     "stream/promises",
     "string_decoder",
     "test",
+    "timers",
+    "timers/promises",
     "tls",
     "tty",
     "url",

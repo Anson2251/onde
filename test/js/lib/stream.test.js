@@ -12,6 +12,7 @@ const {
     Duplex,
     Transform,
     PassThrough,
+    duplexPair,
     pipeline,
     finished,
     addAbortSignal,
@@ -19,6 +20,8 @@ const {
     isWritable,
     isDestroyed,
 } = require("../../../js/lib/stream.js");
+
+const util = require("../../../js/lib/util.js");
 
 let passed = 0;
 let failed = 0;
@@ -828,6 +831,206 @@ test("addAbortSignal destroys with ABORT_ERR", async () => {
     await tick(20);
     eq(seen && seen.name, "AbortError", "the error name is AbortError");
     eq(seen && seen.code, "ABORT_ERR", "the error code is ABORT_ERR");
+});
+
+// ---------------------------------------------------------------------------
+// Legacy callable constructors
+
+test("legacy Stream.call(this) initializes EventEmitter state", () => {
+    function LegacyStream() {
+        Stream.call(this);
+        this.owned = true;
+    }
+    util.inherits(LegacyStream, Stream);
+
+    const stream = new LegacyStream();
+    ok(stream instanceof Stream, "the legacy subclass is a Stream");
+    ok(stream.owned, "the subclass constructor still ran");
+    let seen = 0;
+    stream.on("ping", () => {
+        seen += 1;
+    });
+    stream.emit("ping");
+    stream.emit("ping");
+    eq(seen, 2, "on/emit work after Stream.call(this)");
+    eq(stream.listenerCount("ping"), 1, "the listener is registered on this object");
+
+    // Node's `Stream.call(this)` also initializes a bare object with Stream.prototype.
+    const bare = Object.create(Stream.prototype);
+    Stream.call(bare);
+    let bareSeen = 0;
+    bare.on("x", () => {
+        bareSeen += 1;
+    });
+    bare.emit("x");
+    eq(bareSeen, 1, "Stream.call(this) works on an existing prototype object");
+});
+
+test("legacy Readable.call(this) with util.inherits delivers data and end", async () => {
+    function LegacyReadable(opts) {
+        Readable.call(this, opts);
+    }
+    util.inherits(LegacyReadable, Readable);
+
+    let sent = false;
+    const readable = new LegacyReadable({
+        read() {
+            if (sent) return;
+            sent = true;
+            this.push("legacy");
+            this.push(null);
+        },
+    });
+    ok(readable instanceof Readable, "the legacy subclass is a Readable");
+    ok(readable instanceof Stream, "and still a Stream");
+
+    const chunks = [];
+    const ended = new Promise((resolve) => readable.on("end", resolve));
+    readable.on("data", (chunk) => chunks.push(text(chunk)));
+    await ended;
+    deepEq(chunks, ["legacy"], "data flows through the legacy subclass");
+    eq(readable.readableEnded, true, "end is emitted after EOF");
+});
+
+test("legacy Writable.call(this) with util.inherits writes and finishes", async () => {
+    function LegacyWritable(opts) {
+        Writable.call(this, opts);
+    }
+    util.inherits(LegacyWritable, Writable);
+
+    const chunks = [];
+    const writable = new LegacyWritable({
+        write(chunk, encoding, cb) {
+            chunks.push(text(chunk));
+            cb();
+        },
+    });
+    ok(writable instanceof Writable, "the legacy subclass is a Writable");
+
+    const finishedWriting = new Promise((resolve) => writable.on("finish", resolve));
+    writable.write("a");
+    writable.end("b");
+    await finishedWriting;
+    deepEq(chunks, ["a", "b"], "write/end reach _write in order");
+    eq(writable.writableFinished, true, "finish is emitted");
+});
+
+test("legacy Duplex/Transform/PassThrough.call(this) initialize their state", () => {
+    function LegacyDuplex(opts) {
+        Duplex.call(this, opts);
+    }
+    util.inherits(LegacyDuplex, Duplex);
+    const duplex = new LegacyDuplex({
+        read() {},
+        write(chunk, encoding, cb) {
+            cb();
+        },
+    });
+    ok(duplex instanceof Duplex, "the legacy subclass is a Duplex");
+    ok(duplex instanceof Readable && duplex instanceof Writable, "both halves are initialized");
+    ok(duplex._readableState && duplex._writableState, "both states exist");
+    eq(duplex.allowHalfOpen, true, "allowHalfOpen defaults to true like Node");
+
+    function LegacyTransform(opts) {
+        Transform.call(this, opts);
+    }
+    util.inherits(LegacyTransform, Transform);
+    const transform = new LegacyTransform({
+        transform(chunk, encoding, cb) {
+            cb(null, chunk);
+        },
+    });
+    ok(transform instanceof Transform, "the legacy subclass is a Transform");
+    ok(transform._transformState, "_transformState is initialized");
+    eq(typeof transform._transform, "function", "options.transform is installed");
+
+    function LegacyPassThrough(opts) {
+        PassThrough.call(this, opts);
+    }
+    util.inherits(LegacyPassThrough, PassThrough);
+    const passThrough = new LegacyPassThrough();
+    ok(passThrough instanceof PassThrough, "the legacy subclass is a PassThrough");
+    ok(passThrough._transformState, "PassThrough.call(this) initializes transform state");
+});
+
+test("legacy Stream.prototype.pipe connects event-based streams", () => {
+    function LegacyReader() {
+        Stream.call(this);
+        this.readable = true;
+    }
+    util.inherits(LegacyReader, Stream);
+
+    function LegacyWriter() {
+        Stream.call(this);
+        this.writable = true;
+        this.chunks = [];
+        this.ended = false;
+    }
+    util.inherits(LegacyWriter, Stream);
+    LegacyWriter.prototype.write = function write(chunk) {
+        this.chunks.push(text(chunk));
+        return true;
+    };
+    LegacyWriter.prototype.end = function end() {
+        this.ended = true;
+    };
+
+    const reader = new LegacyReader();
+    const writer = new LegacyWriter();
+    let piped = null;
+    writer.on("pipe", (source) => {
+        piped = source;
+    });
+    eq(reader.pipe(writer), writer, "pipe returns the destination");
+    eq(piped, reader, "the pipe event carries the source");
+    reader.emit("data", "one");
+    reader.emit("end");
+    deepEq(writer.chunks, ["one"], "data is forwarded to dest.write");
+    eq(writer.ended, true, "ending the source ends the destination");
+    eq(reader.listenerCount("data"), 0, "the data listener is removed on end");
+    eq(reader.listenerCount("end"), 0, "the end listeners are removed on end");
+});
+
+// ---------------------------------------------------------------------------
+// duplexPair
+
+test("duplexPair round-trip in both directions", async () => {
+    const pair = duplexPair();
+    eq(Array.isArray(pair), true, "duplexPair returns an array");
+    eq(pair.length, 2, "duplexPair returns two sides");
+    ok(pair[0] instanceof Duplex && pair[1] instanceof Duplex, "both sides are Duplexes");
+    ok(pair[0] !== pair[1], "the sides are distinct");
+
+    const [client, server] = pair;
+    const received = [];
+    const ended = new Promise((resolve) => server.on("end", resolve));
+    server.on("data", (chunk) => received.push(text(chunk)));
+    client.write("foo");
+    client.end("bar");
+    await ended;
+    deepEq(received, ["foo", "bar"], "writes surface on the peer, then end after end()");
+
+    const [writer, reader] = duplexPair({ objectMode: true });
+    eq(writer.readableObjectMode, true, "objectMode is honoured on the readable side");
+    eq(writer.writableObjectMode, true, "objectMode is honoured on the writable side");
+    const objects = [];
+    const objectEnd = new Promise((resolve) => reader.on("end", resolve));
+    reader.on("data", (value) => objects.push(value));
+    writer.write({ n: 1 });
+    writer.end([2]);
+    await objectEnd;
+    deepEq(objects, [{ n: 1 }, [2]], "object mode preserves values");
+});
+
+test("duplexPair destroy tears down the peer", async () => {
+    const [left, right] = duplexPair();
+    left.resume();
+    right.resume();
+    const closed = new Promise((resolve) => right.on("close", resolve));
+    left.destroy();
+    await closed;
+    eq(left.destroyed, true, "the destroyed side reports destroyed");
+    eq(right.destroyed, true, "destroy propagates to the peer");
 });
 
 // ---------------------------------------------------------------------------

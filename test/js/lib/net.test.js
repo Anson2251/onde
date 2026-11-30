@@ -115,6 +115,255 @@ throwsCode(
     "listen rejects a non-integer backlog",
 );
 
+// --- BlockList / SocketAddress (Node 26 surface) ----------------------------------------------
+
+eq(typeof net.BlockList, "function", "BlockList is a class");
+eq(typeof net.SocketAddress, "function", "SocketAddress is a class");
+ok(net.BlockList.isBlockList(new net.BlockList()), "isBlockList recognises a list");
+ok(!net.BlockList.isBlockList({}), "isBlockList rejects a plain object");
+
+function blockListTest() {
+    const blockList = new net.BlockList();
+    eq(blockList.size, 0, "a new BlockList has size 0");
+    eq(blockList.rules.length, 0, "a new BlockList has no rules");
+    eq(JSON.stringify(blockList), "[]", "an empty BlockList serializes to []");
+
+    // IPv4 and IPv6 addresses, including the IPv4-mapped IPv6 alias.
+    blockList.addAddress("1.1.1.1");
+    blockList.addAddress("::ffff:1.1.1.2", "ipv6");
+    blockList.addAddress("8592:757c:efae:4e45:fb5d:d62a:0d00:8e17", "ipv6");
+    ok(blockList.check("1.1.1.1"), "a v4 address rule matches its v4 query");
+    ok(blockList.check("::ffff:1.1.1.1", "ipv6"), "a v4 rule matches the mapped v6 query");
+    ok(blockList.check("1.1.1.2"), "a mapped v6 rule matches the v4 query");
+    ok(blockList.check("::ffff:1.1.1.2", "ipv6"), "a mapped v6 rule matches itself");
+    ok(!blockList.check("1.1.1.1", "ipv6"), "a plain v4 string is not a v6 address");
+    ok(blockList.check("8592:757c:efae:4e45:fb5d:d62a:0d00:8e17", "ipv6"), "a v6 rule matches");
+    ok(!blockList.check("8592:757c:efae:4e45:fb5d:d62a:0d00:8e17"), "a v6 address is not v4");
+    ok(!blockList.check("1.2.3.4"), "an unlisted address is not blocked");
+    ok(!blockList.check("::1", "ipv6"), "an unlisted v6 address is not blocked");
+    ok(!blockList.check("not-an-ip"), "an unparseable query is simply not blocked");
+    eq(blockList.size, 3, "size counts every rule");
+    eq(blockList.rules.length, 3, "rules length matches size");
+
+    // A duplicate is one rule, whichever notation was used, and the newest notation wins.
+    const deduped = new net.BlockList();
+    deduped.addAddress("10.0.0.1");
+    deduped.addAddress("::ffff:10.0.0.1", "ipv6");
+    eq(deduped.size, 1, "a mapped duplicate replaces the v4 rule");
+    eq(deduped.rules[0], "Address: IPv6 ::ffff:10.0.0.1", "the newest notation is kept");
+
+    // Ranges, including the mapped-v4 alias.
+    const ranges = new net.BlockList();
+    ranges.addRange("10.0.0.1", "10.0.0.10");
+    ranges.addRange("2001:db8::1", "2001:db8::ff", "ipv6");
+    ok(ranges.check("10.0.0.1"), "a range includes its first address");
+    ok(ranges.check("10.0.0.10"), "a range includes its last address");
+    ok(!ranges.check("10.0.0.0"), "a range excludes the address before it");
+    ok(!ranges.check("10.0.0.11"), "a range excludes the address after it");
+    ok(ranges.check("2001:db8::80", "ipv6"), "a v6 range matches inside");
+    ok(!ranges.check("2001:db8::100", "ipv6"), "a v6 range excludes outside");
+    ok(ranges.check("::ffff:10.0.0.5", "ipv6"), "a v4 range matches the mapped v6 query");
+    ok(!ranges.check("::ffff:10.0.0.11", "ipv6"), "a v4 range rejects the mapped outside");
+    eq(ranges.rules.length, 2, "both ranges are listed");
+
+    // Subnets, including cross-family matches.
+    const subnets = new net.BlockList();
+    subnets.addSubnet("10.0.0.0", 8);
+    subnets.addSubnet("2001:db8::", 32, "ipv6");
+    ok(subnets.check("10.1.2.3"), "a v4 subnet matches inside");
+    ok(!subnets.check("11.0.0.1"), "a v4 subnet rejects outside");
+    ok(subnets.check("2001:db8:ffff::1", "ipv6"), "a v6 subnet matches inside");
+    ok(!subnets.check("2001:db9::1", "ipv6"), "a v6 subnet rejects outside");
+    ok(subnets.check("::ffff:10.0.0.1", "ipv6"), "a v4 subnet matches the mapped query");
+    eq(subnets.rules.length, 2, "both subnets are listed");
+
+    // A non-aligned prefix and the /32 boundary.
+    const boundaries = new net.BlockList();
+    boundaries.addSubnet("10.0.0.0", 27);
+    boundaries.addSubnet("192.168.1.1", 32);
+    ok(boundaries.check("10.0.0.31"), "a /27 covers its last address");
+    ok(!boundaries.check("10.0.0.32"), "a /27 stops after its last address");
+    ok(boundaries.check("192.168.1.1"), "a /32 matches its only address");
+    ok(!boundaries.check("192.168.1.2"), "a /32 rejects the next address");
+    boundaries.clear();
+    eq(boundaries.size, 0, "clear() removes every rule");
+    ok(!boundaries.check("10.0.0.1"), "a cleared list blocks nothing");
+
+    // A v6 subnet written in mapped notation matches both notations of the query.
+    const mappedSubnet = new net.BlockList();
+    mappedSubnet.addSubnet("::ffff:10.0.0.0", 120, "ipv6");
+    ok(mappedSubnet.check("::ffff:10.0.0.5", "ipv6"), "a mapped v6 subnet matches inside");
+    ok(mappedSubnet.check("10.0.0.5"), "a mapped v6 subnet matches the v4 query");
+    ok(!mappedSubnet.check("10.0.1.0"), "a mapped v6 subnet rejects outside");
+
+    // CIDR helpers.
+    const cidrs = new net.BlockList();
+    cidrs.addCIDR("10.0.0.0/8");
+    cidrs.addCIDR("2001:db8::/32");
+    ok(cidrs.check("10.1.2.3"), "addCIDR parses a v4 CIDR");
+    ok(cidrs.check("2001:db8::1", "ipv6"), "addCIDR auto-detects IPv6");
+    cidrs.addCIDRs(["192.168.0.0/16", "172.16.0.0/12"]);
+    eq(cidrs.size, 4, "addCIDRs adds every entry");
+    cidrs.removeCIDR("10.0.0.0/8");
+    ok(!cidrs.check("10.1.2.3"), "removeCIDR removes the subnet");
+
+    // Rule text, and the JSON round-trip (Node's own tests sort `rules`).
+    const json = new net.BlockList();
+    json.addAddress("10.0.0.5");
+    json.addAddress("::", "ipv6");
+    json.addSubnet("192.168.1.0", 24);
+    json.addRange("10.0.0.1", "10.0.0.10");
+    eq(
+        JSON.stringify(json.rules.slice().sort()),
+        JSON.stringify([
+            "Address: IPv4 10.0.0.5",
+            "Address: IPv6 ::",
+            "Range: IPv4 10.0.0.1-10.0.0.10",
+            "Subnet: IPv4 192.168.1.0/24",
+        ]),
+        "rules render Node's text form",
+    );
+    const restored = new net.BlockList();
+    restored.fromJSON(JSON.stringify(json));
+    eq(
+        JSON.stringify(restored.rules.slice().sort()),
+        JSON.stringify(json.rules.slice().sort()),
+        "toJSON/fromJSON round-trips",
+    );
+    ok(restored.check("10.0.0.5"), "a restored list keeps its addresses");
+    ok(restored.check("192.168.1.42"), "a restored list keeps its subnets");
+    ok(restored.check("10.0.0.7"), "a restored list keeps its ranges");
+    eq(restored.size, 4, "a restored list has the same size");
+
+    // removeAddress / removeRange / removeSubnet, and the mapped alias.
+    const removals = new net.BlockList();
+    removals.addAddress("1.1.1.1");
+    removals.addRange("10.0.0.1", "10.0.0.10");
+    removals.addSubnet("192.168.0.0", 16);
+    removals.removeAddress("1.1.1.1");
+    removals.removeRange("10.0.0.1", "10.0.0.10");
+    removals.removeSubnet("192.168.0.0", 16);
+    eq(removals.size, 0, "removeAddress/removeRange/removeSubnet empty the list");
+
+    // PRIVATE_RANGES.
+    ok(Object.isFrozen(net.BlockList.PRIVATE_RANGES), "PRIVATE_RANGES is frozen");
+    const privateList = new net.BlockList();
+    privateList.addCIDRs(net.BlockList.PRIVATE_RANGES);
+    ok(privateList.check("192.168.1.1"), "PRIVATE_RANGES covers RFC 1918");
+    ok(privateList.check("fe80::1", "ipv6"), "PRIVATE_RANGES covers link-local IPv6");
+    ok(!privateList.check("8.8.8.8"), "PRIVATE_RANGES excludes a public address");
+
+    // Validation.
+    throwsCode(() => blockList.addAddress(1), "ERR_INVALID_ARG_TYPE", "addAddress needs a string");
+    throwsCode(
+        () => blockList.addAddress("1.1.1.1", "foo"),
+        "ERR_INVALID_ARG_VALUE",
+        "addAddress validates the family",
+    );
+    throwsCode(
+        () => blockList.addAddress("not-an-ip"),
+        "ERR_INVALID_ADDRESS",
+        "addAddress validates the address",
+    );
+    throwsCode(
+        () => blockList.addRange("1.1.1.2", "1.1.1.1"),
+        "ERR_INVALID_ARG_VALUE",
+        "addRange requires start <= end",
+    );
+    throwsCode(
+        () => blockList.addSubnet("1.1.1.1", 33),
+        "ERR_OUT_OF_RANGE",
+        "addSubnet bounds a v4 prefix",
+    );
+    throwsCode(
+        () => blockList.addSubnet("::", 129, "ipv6"),
+        "ERR_OUT_OF_RANGE",
+        "addSubnet bounds a v6 prefix",
+    );
+    throwsCode(
+        () => blockList.addSubnet("1.1.1.1", "8"),
+        "ERR_INVALID_ARG_TYPE",
+        "addSubnet needs a numeric prefix",
+    );
+    throwsCode(
+        () => blockList.addAddresses("x"),
+        "ERR_INVALID_ARG_TYPE",
+        "addAddresses needs an array",
+    );
+    throwsCode(
+        () => blockList.addCIDR("10.0.0.0"),
+        "ERR_INVALID_ARG_VALUE",
+        "addCIDR needs a prefix length",
+    );
+    throwsCode(() => blockList.check(1), "ERR_INVALID_ARG_TYPE", "check needs a string");
+    throwsCode(
+        () => blockList.fromJSON({}),
+        "ERR_INVALID_ARG_TYPE",
+        "fromJSON needs a string or string[]",
+    );
+
+    // SocketAddress.
+    const address = new net.SocketAddress({ address: "1.2.3.4", port: 80 });
+    eq(address.address, "1.2.3.4", "SocketAddress.address");
+    eq(address.port, 80, "SocketAddress.port");
+    eq(address.family, "ipv4", "SocketAddress.family");
+    eq(address.flowlabel, 0, "an IPv4 SocketAddress has flowlabel 0");
+    eq(
+        JSON.stringify(address.toJSON()),
+        '{"address":"1.2.3.4","port":80,"family":"ipv4","flowlabel":0}',
+        "SocketAddress.toJSON",
+    );
+    const v6Address = new net.SocketAddress({ family: "ipv6", flowlabel: 7 });
+    eq(v6Address.address, "::", "an IPv6 SocketAddress defaults to ::");
+    eq(v6Address.flowlabel, 7, "an IPv6 SocketAddress keeps its flowlabel");
+    ok(net.SocketAddress.isSocketAddress(v6Address), "SocketAddress.isSocketAddress");
+    eq(
+        new net.SocketAddress({ address: "::FFFF:1.2.3.4", family: "ipv6" }).address,
+        "::ffff:1.2.3.4",
+        "a mapped address keeps mixed notation",
+    );
+    ok(
+        blockList.check(new net.SocketAddress({ address: "1.1.1.1" })),
+        "check accepts a SocketAddress",
+    );
+    throwsCode(
+        () => new net.SocketAddress(1),
+        "ERR_INVALID_ARG_TYPE",
+        "SocketAddress needs an options object",
+    );
+    throwsCode(
+        () => new net.SocketAddress({ family: "x" }),
+        "ERR_INVALID_ARG_VALUE",
+        "SocketAddress validates the family",
+    );
+    throwsCode(
+        () => new net.SocketAddress({ address: "not-an-ip" }),
+        "ERR_INVALID_ADDRESS",
+        "SocketAddress validates the address",
+    );
+    throwsCode(
+        () => new net.SocketAddress({ port: -1 }),
+        "ERR_SOCKET_BAD_PORT",
+        "SocketAddress validates the port",
+    );
+    throwsCode(
+        () => new net.SocketAddress({ flowlabel: -1 }),
+        "ERR_OUT_OF_RANGE",
+        "SocketAddress validates the flowlabel",
+    );
+
+    // inspect: Node abbreviates at the depth bound and shows the rules otherwise.
+    eq(
+        require("util").inspect(blockList, { depth: -1 }),
+        "[BlockList]",
+        "inspect abbreviates a BlockList",
+    );
+    ok(
+        require("util").inspect(blockList, { depth: null }).includes("rules: ["),
+        "inspect shows the rules",
+    );
+}
+
 // --- echo server / client, and the event order -----------------------------------------------
 
 async function echoTest() {
@@ -445,6 +694,7 @@ function unrefTest() {
 // --- runner ----------------------------------------------------------------------------------
 
 async function main() {
+    blockListTest();
     await echoTest();
     await halfCloseTest();
     await allowHalfOpenTest();

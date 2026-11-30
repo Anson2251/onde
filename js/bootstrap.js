@@ -218,6 +218,21 @@
         }
     }
 
+    /// Node's `process.getActiveResourcesInfo`: the provider names of the resources that are
+    /// currently keeping the loop alive. The host handles are not JS objects here, so the timer and
+    /// immediate tables are the part this isolate can name; handles and requests are added by
+    /// their own registries when they have a provider name.
+    function activeResources() {
+        const names = [];
+        for (const timer of timerHandles.values()) {
+            if (timer._refed !== false) names.push("Timeout");
+        }
+        for (const immediate of immediateHandles.values()) {
+            if (immediate._refed !== false) names.push("Immediate");
+        }
+        return names;
+    }
+
     class Immediate {
         constructor(id, callbackId) {
             this._id = id;
@@ -293,6 +308,12 @@
                 callbacks.delete(timer._callbackId);
                 timerHandles.delete(id);
             }
+        } else {
+            // The timer already fired (a `clearTimeout` from inside its own callback): the JS
+            // entry is stale until the dispatch frame returns. Drop it now so
+            // `getActiveResourcesInfo()` reflects the clear without touching an async id the
+            // dispatch path already released.
+            timerHandles.delete(id);
         }
     }
 
@@ -689,11 +710,15 @@
         if (entry === undefined) return;
 
         let thisArg;
+        let removeTimerAfter = false;
         if (kind === 0) {
             const timer = timerHandles.get(handleId);
             if (!entry.repeat) {
                 callbacks.delete(callbackId);
-                timerHandles.delete(handleId);
+                // Node keeps a one-shot Timeout in the active-resource list during its own
+                // callback and destroys it afterwards, so `getActiveResourcesInfo()` still counts
+                // it; a `clearTimeout()` inside the callback removes it early.
+                removeTimerAfter = true;
             }
             thisArg = timer;
         } else if (kind === 1) {
@@ -706,22 +731,24 @@
         // The id is captured here: the callback may clear its own timer (or interval), and clearing
         // destroys the resource while this frame is still using it.
         const asyncId = entry.asyncId;
-        if (asyncId === undefined) {
-            entry.fn.apply(thisArg, entry.args);
-            return;
-        }
-        // An interval keeps its resource across firings; a one-shot timer, an immediate and a tick
-        // are destroyed as soon as the callback returns.
-        if (entry.repeat) {
-            const previous = host.asyncEnter(asyncId);
-            try {
-                entry.fn.apply(thisArg, entry.args);
-            } finally {
-                host.asyncLeave(asyncId, previous);
+        const run = () => entry.fn.apply(thisArg, entry.args);
+        try {
+            if (asyncId === undefined) {
+                run();
+            } else if (entry.repeat) {
+                // An interval keeps its resource across firings.
+                const previous = host.asyncEnter(asyncId);
+                try {
+                    run();
+                } finally {
+                    host.asyncLeave(asyncId, previous);
+                }
+            } else {
+                runInAsyncId(asyncId, run);
             }
-            return;
+        } finally {
+            if (removeTimerAfter) timerHandles.delete(handleId);
         }
-        runInAsyncId(asyncId, () => entry.fn.apply(thisArg, entry.args));
     }
 
     function requireCjsNamespace(filename) {
@@ -843,6 +870,7 @@
         __ln_parent_message_error: (message) => {
             if (parentMessageError !== null) parentMessageError(message);
         },
+        __ln_active_resources: activeResources,
         __ln_detach_buffer: (bytes) => host.detachBuffer(bytes),
         __ln_signal: (number) => {
             const target = g.process;

@@ -4,8 +4,10 @@
 //
 // A compact implementation of the Node stream *public* API (docs/compat.md, Tier 1 `stream`
 // row). `readable-stream` internal parity is out of scope: there is no `_readableState`
-// compatibility shim beyond the few fields the public getters expose, no `stream.Duplex.from`,
-// and no legacy `Stream.prototype.pipe`.
+// compatibility shim beyond the few fields the public getters expose and no `stream.Duplex.from`.
+// The legacy callable constructors (`Readable.call(this, opts)` + `util.inherits`) and the
+// event-based `Stream.prototype.pipe` that old libraries rely on are supported through apply
+// traps over the internal classes (see "Legacy constructors" near the exports).
 //
 // Design notes:
 //
@@ -27,7 +29,7 @@
 //     through `stream/promises.pipeline`.
 //   * The default byte-mode high-water mark is 16 KiB (the M3 contract); Node 22+ uses 64 KiB.
 //     Pass `highWaterMark` explicitly when the value is observable.
-//   * `stream.Duplex.from`, `Stream.prototype.pipe`, `writable.destroyed`-era deprecations and
+//   * `stream.Duplex.from`, `writable.destroyed`-era deprecations and
 //     `readable.readableAborted` are intentionally absent.
 
 let EventEmitter;
@@ -222,6 +224,84 @@ Stream.prototype.destroy = function destroy(err) {
     return destroyStream(this, err);
 };
 
+// `Stream.call(this)` initializes EventEmitter state on an existing object (Node's `Stream` is a
+// plain function; the exported value is an apply-trap proxy around this class).
+function initStream(self, options) {
+    EventEmitter.init.call(self, options);
+}
+
+// Node's deprecated `Stream.prototype.pipe`: event-based, never touching `_readableState`, so it
+// also works on objects that only called `Stream.call(this)`. The listener layout is Node's (the
+// upstream test-stream-pipe-cleanup family asserts those exact counts); `prependListener` is
+// looked up per emitter because old code deletes `EventEmitter.prototype.prependListener`.
+function prependListener(emitter, event, listener) {
+    if (typeof emitter.prependListener === "function") emitter.prependListener(event, listener);
+    else emitter.on(event, listener);
+}
+
+Stream.prototype.pipe = function pipe(dest, options) {
+    const source = this;
+
+    function ondata(chunk) {
+        if (dest.writable && dest.write(chunk) === false && source.pause) source.pause();
+    }
+
+    source.on("data", ondata);
+
+    function ondrain() {
+        if (source.readable && source.resume) source.resume();
+    }
+
+    dest.on("drain", ondrain);
+
+    if (!dest._isStdio && (!options || options.end !== false)) {
+        source.on("end", onend);
+        source.on("close", onclose);
+    }
+
+    let didOnEnd = false;
+
+    function onend() {
+        if (didOnEnd) return;
+        didOnEnd = true;
+        dest.end();
+    }
+
+    function onclose() {
+        if (didOnEnd) return;
+        didOnEnd = true;
+        if (typeof dest.destroy === "function") dest.destroy();
+    }
+
+    function onerror(err) {
+        cleanup();
+        if (this.listenerCount("error") === 0) throw err;
+    }
+
+    prependListener(source, "error", onerror);
+    prependListener(dest, "error", onerror);
+
+    function cleanup() {
+        source.removeListener("data", ondata);
+        dest.removeListener("drain", ondrain);
+        source.removeListener("end", onend);
+        source.removeListener("close", onclose);
+        source.removeListener("error", onerror);
+        dest.removeListener("error", onerror);
+        source.removeListener("end", cleanup);
+        source.removeListener("close", cleanup);
+        dest.removeListener("close", cleanup);
+    }
+
+    source.on("end", cleanup);
+    source.on("close", cleanup);
+    dest.on("close", cleanup);
+
+    dest.emit("pipe", source);
+
+    return dest;
+};
+
 // ---------------------------------------------------------------------------------------------
 // Destroy
 // ---------------------------------------------------------------------------------------------
@@ -320,43 +400,49 @@ function maybeAutoDestroy(stream) {
 // Readable
 // ---------------------------------------------------------------------------------------------
 
+// The per-instance half of the constructor, shared by `new Readable()` and the legacy
+// `Readable.call(this, opts)` path.
+function initReadable(self, options) {
+    initStream(self, options);
+    const objectMode = Boolean(options.objectMode);
+    const state = {
+        objectMode,
+        highWaterMark: toHighWaterMark(options, objectMode),
+        defaultEncoding:
+            typeof options.defaultEncoding === "string" ? options.defaultEncoding : "utf8",
+        buffer: [],
+        length: 0,
+        pipes: [],
+        flowing: null,
+        ended: false,
+        endEmitted: false,
+        endScheduled: false,
+        reading: false,
+        sync: true,
+        needReadable: false,
+        readMoreScheduled: false,
+        emittedReadable: false,
+        readableListening: false,
+        emitClose: options.emitClose !== false,
+        autoDestroy: options.autoDestroy !== false,
+        destroyed: false,
+        errored: null,
+        closed: false,
+        closeEmitted: false,
+        decoder: null,
+        encoding: null,
+    };
+    self._readableState = state;
+    if (typeof options.read === "function") self._read = options.read;
+    if (typeof options.destroy === "function") self._destroy = options.destroy;
+    if (options.encoding !== undefined && options.encoding !== null)
+        self.setEncoding(options.encoding);
+}
+
 class Readable extends Stream {
     constructor(opts) {
         super();
-        const options = checkOptions(opts, "options");
-        const objectMode = Boolean(options.objectMode);
-        const state = {
-            objectMode,
-            highWaterMark: toHighWaterMark(options, objectMode),
-            defaultEncoding:
-                typeof options.defaultEncoding === "string" ? options.defaultEncoding : "utf8",
-            buffer: [],
-            length: 0,
-            pipes: [],
-            flowing: null,
-            ended: false,
-            endEmitted: false,
-            endScheduled: false,
-            reading: false,
-            sync: true,
-            needReadable: false,
-            readMoreScheduled: false,
-            emittedReadable: false,
-            readableListening: false,
-            emitClose: options.emitClose !== false,
-            autoDestroy: options.autoDestroy !== false,
-            destroyed: false,
-            errored: null,
-            closed: false,
-            closeEmitted: false,
-            decoder: null,
-            encoding: null,
-        };
-        this._readableState = state;
-        if (typeof options.read === "function") this._read = options.read;
-        if (typeof options.destroy === "function") this._destroy = options.destroy;
-        if (options.encoding !== undefined && options.encoding !== null)
-            this.setEncoding(options.encoding);
+        initReadable(this, checkOptions(opts, "options"));
     }
 
     // -- getters ---------------------------------------------------------------------------------
@@ -593,10 +679,11 @@ function pushChunk(stream, chunk, encoding, fromUnshift) {
         if (state.decoder) value = state.decoder.write(value);
         if (value.length === 0) return true;
     } else if (value instanceof Uint8Array) {
-        if (state.decoder) {
-            value = state.decoder.write(value);
-            if (value.length === 0) return true;
-        }
+        if (state.decoder) value = state.decoder.write(value);
+        // Node drops zero-length chunks instead of buffering them (`push(Buffer.alloc(0))`
+        // returns true and leaves `readableLength` at 0); keeping one in the buffer would stall
+        // `read()` forever because the head chunk contributes no bytes.
+        if (value.length === 0) return true;
     } else {
         throw invalidArgType("chunk", "string, Buffer or Uint8Array", value);
     }
@@ -1226,6 +1313,7 @@ function createAsyncIterator(stream) {
 // ---------------------------------------------------------------------------------------------
 
 function initWritable(stream, options) {
+    initStream(stream, options);
     const objectMode = Boolean(options.objectMode);
     const state = {
         objectMode,
@@ -1585,22 +1673,32 @@ function finishStream(stream, state) {
 // Duplex
 // ---------------------------------------------------------------------------------------------
 
+// The per-instance half of Duplex's constructor: the writable state plus the half-open policy.
+// `initDuplex` is the whole construction sequence for the legacy `Duplex.call(this, opts)` path.
+function initDuplexWritable(stream, options) {
+    initWritable(stream, options);
+    stream.allowHalfOpen = options.allowHalfOpen !== false;
+    if (options.allowHalfOpen === false) {
+        // Node ends the writable side when the readable side ends, not the other way round. The
+        // automatic `end()` is deferred to the next tick (Node's `onend`/`onEndNT` pair): an `'end'`
+        // listener registered by the user runs while the emit is still in progress, and a reply it
+        // writes from there must reach the peer before the writable side is closed.
+        stream.once("end", function onEndHalfOpen() {
+            scheduleTick(onEndHalfOpenNextTick, stream);
+        });
+    }
+}
+
+function initDuplex(self, options) {
+    initReadable(self, options);
+    initDuplexWritable(self, options);
+}
+
 class Duplex extends Readable {
     constructor(opts) {
         const options = checkOptions(opts, "options");
         super(options);
-        initWritable(this, options);
-        this.allowHalfOpen = options.allowHalfOpen !== false;
-        if (options.allowHalfOpen === false) {
-            // Node ends the writable side when the readable side ends, not the other way round. The
-            // automatic `end()` is deferred to the next tick (Node's `onend`/`onEndNT` pair): an `'end'`
-            // listener registered by the user runs while the emit is still in progress, and a reply it
-            // writes from there must reach the peer before the writable side is closed.
-            const stream = this;
-            this.once("end", function onEndHalfOpen() {
-                scheduleTick(onEndHalfOpenNextTick, stream);
-            });
-        }
+        initDuplexWritable(this, options);
     }
 }
 
@@ -1627,22 +1725,32 @@ function onEndHalfOpenNextTick(stream) {
 // Transform / PassThrough
 // ---------------------------------------------------------------------------------------------
 
+// The per-instance half of Transform's constructor, shared with `Transform.call(this, opts)`.
+function initTransformFields(self, options) {
+    if (typeof options.transform === "function") self._transform = options.transform;
+    if (typeof options.flush === "function") self._flush = options.flush;
+    self._transformState = {
+        chunk: null,
+        encoding: null,
+        callback: null,
+        transforming: false,
+        needTransform: false,
+    };
+    // Node's Transform constructor clears the readable "sync" guard: a transform callback that
+    // pushes while the stream is flowing must emit `data` immediately instead of buffering.
+    self._readableState.sync = false;
+}
+
+function initTransform(self, options) {
+    initDuplex(self, options);
+    initTransformFields(self, options);
+}
+
 class Transform extends Duplex {
     constructor(opts) {
         const options = checkOptions(opts, "options");
         super(options);
-        if (typeof options.transform === "function") this._transform = options.transform;
-        if (typeof options.flush === "function") this._flush = options.flush;
-        this._transformState = {
-            chunk: null,
-            encoding: null,
-            callback: null,
-            transforming: false,
-            needTransform: false,
-        };
-        // Node's Transform constructor clears the readable "sync" guard: a transform callback that
-        // pushes while the stream is flowing must emit `data` immediately instead of buffering.
-        this._readableState.sync = false;
+        initTransformFields(this, options);
     }
 
     _read() {
@@ -1735,6 +1843,68 @@ class PassThrough extends Transform {
     _transform(chunk, encoding, cb) {
         cb(null, chunk);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// duplexPair (Node 26)
+//
+// Two Duplex instances connected back to back: a write on either side is pushed into the other
+// side's readable buffer, `end()` on one ends the other's readable side, and `destroy()` tears
+// both down (without forwarding the error, like Node). The write callback is deferred while the
+// peer's buffer is over its high-water mark and resumed from the peer's `_read`.
+// ---------------------------------------------------------------------------------------------
+
+const kOtherSide = Symbol("kOtherSide");
+const kPendingWrite = Symbol("kPendingWrite");
+
+class DuplexPairSide extends Duplex {
+    constructor(options) {
+        super(options);
+        this[kOtherSide] = null;
+        this[kPendingWrite] = null;
+    }
+
+    _read() {
+        // The peer is waiting on backpressure: this side just made room by reading.
+        const other = this[kOtherSide];
+        if (other === null) return;
+        const callback = other[kPendingWrite];
+        if (callback !== null) {
+            other[kPendingWrite] = null;
+            callback();
+        }
+    }
+
+    _write(chunk, encoding, callback) {
+        const other = this[kOtherSide];
+        if (other === null || other.destroyed || other.push(chunk)) {
+            callback();
+        } else {
+            this[kPendingWrite] = callback;
+        }
+    }
+
+    _final(callback) {
+        const other = this[kOtherSide];
+        if (other !== null) other.push(null);
+        callback();
+    }
+
+    _destroy(err, callback) {
+        this[kPendingWrite] = null;
+        const other = this[kOtherSide];
+        if (other !== null && !other.destroyed) other.destroy();
+        callback(err);
+    }
+}
+
+function duplexPair(options) {
+    const opts = checkOptions(options, "options");
+    const side0 = new DuplexPairSide(opts);
+    const side1 = new DuplexPairSide(opts);
+    side0[kOtherSide] = side1;
+    side1[kOtherSide] = side0;
+    return [side0, side1];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2050,20 +2220,85 @@ function isDestroyed(stream) {
 // Exports
 // ---------------------------------------------------------------------------------------------
 
-Stream.Stream = Stream;
-Stream.Readable = Readable;
-Stream.Writable = Writable;
-Stream.Duplex = Duplex;
-Stream.Transform = Transform;
-Stream.PassThrough = PassThrough;
+// Node's stream constructors are plain functions, so old code writes
+//
+//     function MyReadable(opts) { Readable.call(this, opts); }
+//     util.inherits(MyReadable, Readable);
+//
+// The classes above cannot be called. These proxies add exactly Node's apply behavior: when
+// `this` already inherits the constructor's prototype (or, for Writable, already has a writable
+// state), the per-instance state is created on it in place; otherwise a new instance is returned
+// (`Readable()` without `new` works in Node too). Construction still goes through the class, so
+// `new`, subclassing and `instanceof` are untouched.
+function makeCallable(Ctor, init) {
+    return new Proxy(Ctor, {
+        apply(target, thisArg, argumentsList) {
+            if (!(thisArg instanceof target)) return Reflect.construct(target, argumentsList);
+            init(thisArg, checkOptions(argumentsList[0], "options"));
+            return thisArg;
+        },
+    });
+}
+
+const StreamCallable = new Proxy(Stream, {
+    apply(_target, thisArg, argumentsList) {
+        initStream(thisArg, argumentsList[0]);
+        return thisArg;
+    },
+});
+
+const ReadableCallable = makeCallable(Readable, initReadable);
+const WritableCallable = makeCallable(Writable, initWritable);
+const DuplexCallable = makeCallable(Duplex, initDuplex);
+const TransformCallable = makeCallable(Transform, initTransform);
+const PassThroughCallable = makeCallable(PassThrough, initTransform);
+
+// Node makes a constructed duplex `instanceof Writable` even though `Writable` is not in its
+// prototype chain: the writable state is the observable fact. The same hook is what makes
+// `Writable.call(this)` initialize an existing duplex (Node's `Writable[Symbol.hasInstance]`).
+Object.defineProperty(Writable, Symbol.hasInstance, {
+    configurable: true,
+    value: function hasInstance(instance) {
+        if (Function.prototype[Symbol.hasInstance].call(this, instance)) return true;
+        if (this !== Writable && this !== WritableCallable) return false;
+        return Boolean(instance && instance._writableState);
+    },
+});
+
+StreamCallable.Stream = StreamCallable;
+StreamCallable.Readable = ReadableCallable;
+StreamCallable.Writable = WritableCallable;
+StreamCallable.Duplex = DuplexCallable;
+StreamCallable.Transform = TransformCallable;
+StreamCallable.PassThrough = PassThroughCallable;
+
+// Node's exported constructors are also each prototype's `constructor`, so `instance.constructor`
+// keeps pointing at the public function after the proxy wrapping.
+const callableConstructors = [
+    [StreamCallable, Stream.prototype],
+    [ReadableCallable, Readable.prototype],
+    [WritableCallable, Writable.prototype],
+    [DuplexCallable, Duplex.prototype],
+    [TransformCallable, Transform.prototype],
+    [PassThroughCallable, PassThrough.prototype],
+];
+for (let i = 0; i < callableConstructors.length; i += 1) {
+    Object.defineProperty(callableConstructors[i][1], "constructor", {
+        configurable: true,
+        enumerable: false,
+        writable: true,
+        value: callableConstructors[i][0],
+    });
+}
 
 module.exports = {
-    Stream,
-    Readable,
-    Writable,
-    Duplex,
-    Transform,
-    PassThrough,
+    Stream: StreamCallable,
+    Readable: ReadableCallable,
+    Writable: WritableCallable,
+    Duplex: DuplexCallable,
+    Transform: TransformCallable,
+    PassThrough: PassThroughCallable,
+    duplexPair,
     pipeline,
     finished,
     addAbortSignal,

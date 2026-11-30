@@ -103,6 +103,9 @@ pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
         "net" => bundled_js!("lib/net.js"),
         "worker_threads" => bundled_js!("lib/worker_threads.js"),
         "child_process" => bundled_js!("lib/child_process.js"),
+        // The global timer surface and its promise form (the same timer primitives underneath).
+        "timers" => bundled_js!("lib/timers.js"),
+        "timers/promises" => bundled_js!("lib/timers-promises.js"),
         // Both are Node core modules compiled in by default; a `--no-default-features` build drops
         // the arm and `builtinNames` stops advertising the name.
         #[cfg(feature = "node-zlib")]

@@ -84,6 +84,7 @@ const KNOWN_HOST = new Set([
 // Every `__ln_*` global the bootstrap installs. `__ln_host` is here; `__ln_loader` must not be.
 const KNOWN_GLOBALS = new Set([
     "__ln_host",
+    "__ln_active_resources",
     "__ln_async_control",
     "__ln_track_rejection",
     "__ln_make_error",

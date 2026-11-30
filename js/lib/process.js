@@ -418,6 +418,11 @@ module.exports = function createProcess(host, EventEmitter, scheduler) {
             return host.memoryUsage();
         }
 
+        getActiveResourcesInfo() {
+            const active = globalThis.__ln_active_resources;
+            return typeof active === "function" ? active() : [];
+        }
+
         cpuUsage(previous) {
             const current = host.cpuUsage();
             if (previous === undefined) return current;

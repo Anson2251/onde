@@ -548,6 +548,11 @@ function fileEncoding(encoding) {
 
 // --- Stats / Dirent / Dir --------------------------------------------------------------------
 
+const ATIME_OVERRIDE = Symbol("atimeOverride");
+const MTIME_OVERRIDE = Symbol("mtimeOverride");
+const CTIME_OVERRIDE = Symbol("ctimeOverride");
+const BIRTHTIME_OVERRIDE = Symbol("birthtimeOverride");
+
 class Stats {
     constructor(
         dev,
@@ -581,20 +586,45 @@ class Stats {
         this.birthtimeMs = birthtimeMs;
     }
 
+    // Node's legacy Stats object accepts assignments to the Date properties: assigning a Date
+    // moves the matching `*Ms` field, while any other value is stored verbatim and read back as
+    // is (`s.atime = 2; s.atime === 2`). The override is a symbol so it stays out of enumeration.
     get atime() {
-        return new Date(this.atimeMs);
+        return this[ATIME_OVERRIDE] !== undefined ? this[ATIME_OVERRIDE] : new Date(this.atimeMs);
+    }
+
+    set atime(value) {
+        if (value instanceof Date) this.atimeMs = value.getTime();
+        else this[ATIME_OVERRIDE] = value;
     }
 
     get mtime() {
-        return new Date(this.mtimeMs);
+        return this[MTIME_OVERRIDE] !== undefined ? this[MTIME_OVERRIDE] : new Date(this.mtimeMs);
+    }
+
+    set mtime(value) {
+        if (value instanceof Date) this.mtimeMs = value.getTime();
+        else this[MTIME_OVERRIDE] = value;
     }
 
     get ctime() {
-        return new Date(this.ctimeMs);
+        return this[CTIME_OVERRIDE] !== undefined ? this[CTIME_OVERRIDE] : new Date(this.ctimeMs);
+    }
+
+    set ctime(value) {
+        if (value instanceof Date) this.ctimeMs = value.getTime();
+        else this[CTIME_OVERRIDE] = value;
     }
 
     get birthtime() {
-        return new Date(this.birthtimeMs);
+        return this[BIRTHTIME_OVERRIDE] !== undefined
+            ? this[BIRTHTIME_OVERRIDE]
+            : new Date(this.birthtimeMs);
+    }
+
+    set birthtime(value) {
+        if (value instanceof Date) this.birthtimeMs = value.getTime();
+        else this[BIRTHTIME_OVERRIDE] = value;
     }
 
     _checkModeProperty(property) {
@@ -1219,42 +1249,92 @@ function toUnixTimestamp(time) {
 // `'error'` event rather than a constructor throw, like Node.
 const DEFAULT_STREAM_HWM = 64 * 1024;
 
+// Old fs-stream subclasses (graceful-fs, pre-v0.12 shims) monkey-patch a public `open()` on
+// `fs.ReadStream.prototype`/`fs.WriteStream.prototype` and expect the stream to call it while
+// opening. Node's base classes define no `open()`; its `_construct` hook notices the patch and
+// turns the patch's synchronous `open`/`error` emissions into construction completion. Onde has
+// no `_construct`, so for the legacy callable path (`fs.ReadStream.call(this, ...)`) the patched
+// `open()` is started on the next tick and its first `open`/`error` completes the stream:
+// `open` resumes a readable (the patch has set `fd`), `error` destroys it with that error. The
+// default `new fs.ReadStream()` path has no `open()` method, so this is inert there.
+function initLegacyOpen(stream) {
+    if (typeof stream.open !== "function") return;
+    stream._legacyOpen = true;
+    const originalEmit = stream.emit;
+    let settled = false;
+    stream.emit = function legacyOpenEmit(type, value) {
+        if (!settled) {
+            if (type === "open") {
+                settled = true;
+                stream.emit = originalEmit;
+                if (typeof stream.fd === "number") stream._opened = true;
+                process.nextTick(function resumeAfterLegacyOpen() {
+                    if (stream.destroyed) return;
+                    if (typeof stream.read === "function") stream.read(0);
+                });
+            } else if (type === "error") {
+                settled = true;
+                stream.emit = originalEmit;
+                stream.destroy(value);
+                return false;
+            }
+        }
+        return originalEmit.apply(stream, arguments);
+    };
+    process.nextTick(function startLegacyOpen() {
+        if (settled || stream.destroyed) return;
+        stream.open();
+    });
+}
+
+function readableStreamOptions(opts) {
+    return {
+        highWaterMark: opts.highWaterMark,
+        encoding: opts.encoding,
+        emitClose: opts.emitClose !== false,
+    };
+}
+
+// The per-instance half of fs.ReadStream's construction, shared by `new ReadStream()` and the
+// legacy `fs.ReadStream.call(this, ...)` path (see the callable wrappers at the exports).
+function initReadStreamFields(self, path, opts) {
+    self.path = path === undefined ? undefined : String(path);
+    self.fd = opts.fd === undefined || opts.fd === null ? null : opts.fd;
+    self.flags = opts.flags === undefined ? "r" : opts.flags;
+    self.mode = opts.mode === undefined ? 0o666 : parseFileMode(opts.mode, "mode", 0o666);
+    self.start = opts.start === undefined || opts.start === null ? undefined : opts.start;
+    self.end = opts.end === undefined || opts.end === null ? undefined : opts.end;
+    self.pos = self.start === undefined ? 0 : self.start;
+    self.autoClose = opts.autoClose === undefined ? true : Boolean(opts.autoClose);
+    self._handle = opts.handle === undefined ? null : opts.handle;
+    self.bytesRead = 0;
+    self._opened = self.fd !== null;
+    self._opening = false;
+    self._closed = false;
+    if (self.start !== undefined) validateInteger(self.start, "start", 0, Number.MAX_SAFE_INTEGER);
+    if (self.end !== undefined) {
+        validateInteger(self.end, "end", 0, Number.MAX_SAFE_INTEGER);
+        if (self.end < self.pos) throw outOfRange("end", `>= ${self.pos}`, self.end);
+    }
+    if (self.fd === null && self.path === undefined) {
+        throw invalidArgType("path", "string or an instance of Buffer or URL", path);
+    }
+    if (opts.signal !== undefined && opts.signal !== null) addAbortSignal(opts.signal, self);
+    initLegacyOpen(self);
+}
+
 class ReadStream extends Readable {
     constructor(path, options) {
         const opts = options === undefined || options === null ? {} : options;
-        super({
-            highWaterMark: opts.highWaterMark,
-            encoding: opts.encoding,
-            emitClose: opts.emitClose !== false,
-        });
-        this.path = path === undefined ? undefined : String(path);
-        this.fd = opts.fd === undefined || opts.fd === null ? null : opts.fd;
-        this.flags = opts.flags === undefined ? "r" : opts.flags;
-        this.mode = opts.mode === undefined ? 0o666 : parseFileMode(opts.mode, "mode", 0o666);
-        this.start = opts.start === undefined || opts.start === null ? undefined : opts.start;
-        this.end = opts.end === undefined || opts.end === null ? undefined : opts.end;
-        this.pos = this.start === undefined ? 0 : this.start;
-        this.autoClose = opts.autoClose === undefined ? true : Boolean(opts.autoClose);
-        this._handle = opts.handle === undefined ? null : opts.handle;
-        this.bytesRead = 0;
-        this._opened = this.fd !== null;
-        this._opening = false;
-        this._closed = false;
-        if (this.start !== undefined)
-            validateInteger(this.start, "start", 0, Number.MAX_SAFE_INTEGER);
-        if (this.end !== undefined) {
-            validateInteger(this.end, "end", 0, Number.MAX_SAFE_INTEGER);
-            if (this.end < this.pos) throw outOfRange("end", `>= ${this.pos}`, this.end);
-        }
-        if (this.fd === null && this.path === undefined) {
-            throw invalidArgType("path", "string or an instance of Buffer or URL", path);
-        }
-        if (opts.signal !== undefined && opts.signal !== null) addAbortSignal(opts.signal, this);
+        super(readableStreamOptions(opts));
+        initReadStreamFields(this, path, opts);
     }
 
     _open() {
         const self = this;
-        if (this._opened) return Promise.resolve(this.fd);
+        if (this._opened || (this.fd !== null && !this._opening)) {
+            return Promise.resolve(this.fd);
+        }
         if (this._opening) {
             return new Promise((resolve, reject) => {
                 self.once("open", () => resolve(self.fd));
@@ -1280,6 +1360,8 @@ class ReadStream extends Readable {
 
     _read(size) {
         if (this._closed) return;
+        // A legacy patched `open()` is in flight (see initLegacyOpen); it will resume with read(0).
+        if (this._legacyOpen && this.fd === null) return;
         const self = this;
         this._open().then(
             (fd) => {
@@ -1339,29 +1421,42 @@ class ReadStream extends Readable {
     }
 }
 
+function writableStreamOptions(opts) {
+    return { highWaterMark: opts.highWaterMark, emitClose: opts.emitClose !== false };
+}
+
+// The per-instance half of fs.WriteStream's construction, shared with the legacy
+// `fs.WriteStream.call(this, ...)` path (see the callable wrappers at the exports).
+function initWriteStreamFields(self, path, opts) {
+    self.path = path === undefined ? undefined : String(path);
+    self.fd = opts.fd === undefined || opts.fd === null ? null : opts.fd;
+    self.flags = opts.flags === undefined ? "w" : opts.flags;
+    self.mode = opts.mode === undefined ? 0o666 : parseFileMode(opts.mode, "mode", 0o666);
+    self.bytesWritten = 0;
+    self.autoClose = opts.autoClose === undefined ? true : Boolean(opts.autoClose);
+    self._handle = opts.handle === undefined ? null : opts.handle;
+    self._opened = self.fd !== null;
+    self._opening = false;
+    self._closed = false;
+    if (self.fd === null && self.path === undefined) {
+        throw invalidArgType("path", "string or an instance of Buffer or URL", path);
+    }
+    if (opts.signal !== undefined && opts.signal !== null) addAbortSignal(opts.signal, self);
+    initLegacyOpen(self);
+}
+
 class WriteStream extends Writable {
     constructor(path, options) {
         const opts = options === undefined || options === null ? {} : options;
-        super({ highWaterMark: opts.highWaterMark, emitClose: opts.emitClose !== false });
-        this.path = path === undefined ? undefined : String(path);
-        this.fd = opts.fd === undefined || opts.fd === null ? null : opts.fd;
-        this.flags = opts.flags === undefined ? "w" : opts.flags;
-        this.mode = opts.mode === undefined ? 0o666 : parseFileMode(opts.mode, "mode", 0o666);
-        this.bytesWritten = 0;
-        this.autoClose = opts.autoClose === undefined ? true : Boolean(opts.autoClose);
-        this._handle = opts.handle === undefined ? null : opts.handle;
-        this._opened = this.fd !== null;
-        this._opening = false;
-        this._closed = false;
-        if (this.fd === null && this.path === undefined) {
-            throw invalidArgType("path", "string or an instance of Buffer or URL", path);
-        }
-        if (opts.signal !== undefined && opts.signal !== null) addAbortSignal(opts.signal, this);
+        super(writableStreamOptions(opts));
+        initWriteStreamFields(this, path, opts);
     }
 
     _open() {
         const self = this;
-        if (this._opened) return Promise.resolve(this.fd);
+        if (this._opened || (this.fd !== null && !this._opening)) {
+            return Promise.resolve(this.fd);
+        }
         if (this._opening) {
             return new Promise((resolve, reject) => {
                 self.once("open", () => resolve(self.fd));
@@ -1387,6 +1482,13 @@ class WriteStream extends Writable {
 
     _write(chunk, encoding, callback) {
         const self = this;
+        if (this._legacyOpen && this.fd === null) {
+            // A legacy patched `open()` is in flight; write once it has set `fd`.
+            this.once("open", function retryWriteAfterLegacyOpen() {
+                if (!self.destroyed) self._write(chunk, encoding, callback);
+            });
+            return;
+        }
         const bytes = typeof chunk === "string" ? Buffer.from(chunk, encoding) : toBytes(chunk);
         if (bytes === null) {
             callback(invalidArgType("chunk", "string, Buffer, or Uint8Array", chunk));
@@ -1443,6 +1545,41 @@ class WriteStream extends Writable {
     }
 }
 
+// The legacy `fs.ReadStream.call(this, path, opts)` / `fs.WriteStream.call(this, ...)` entry
+// points: initialize the stream base on the caller's object, then the fs fields. The exported
+// constructors below are proxies whose apply trap runs these (Node's fs streams are functions).
+function initReadStream(self, path, options) {
+    const opts = options === undefined || options === null ? {} : options;
+    Readable.call(self, readableStreamOptions(opts));
+    initReadStreamFields(self, path, opts);
+}
+
+function initWriteStream(self, path, options) {
+    const opts = options === undefined || options === null ? {} : options;
+    Writable.call(self, writableStreamOptions(opts));
+    initWriteStreamFields(self, path, opts);
+}
+
+// Node's `fs.ReadStream`/`fs.WriteStream` are callable functions, and old code (graceful-fs,
+// pre-v0.12 shims) subclasses them with `fs.ReadStream.call(this, ...)` plus prototype chaining.
+// The apply trap adds only that call form: `new` still constructs the real class below, so the
+// default paths and `instanceof` are unchanged.
+const ReadStreamCallable = new Proxy(ReadStream, {
+    apply(target, thisArg, argumentsList) {
+        if (!(thisArg instanceof target)) return Reflect.construct(target, argumentsList);
+        initReadStream(thisArg, argumentsList[0], argumentsList[1]);
+        return thisArg;
+    },
+});
+
+const WriteStreamCallable = new Proxy(WriteStream, {
+    apply(target, thisArg, argumentsList) {
+        if (!(thisArg instanceof target)) return Reflect.construct(target, argumentsList);
+        initWriteStream(thisArg, argumentsList[0], argumentsList[1]);
+        return thisArg;
+    },
+});
+
 function createReadStream(path, options) {
     const opts = options === undefined || options === null ? {} : options;
     const streamPath = opts.fd === undefined || opts.fd === null ? toPath(path, "path") : undefined;
@@ -1455,18 +1592,30 @@ function createWriteStream(path, options) {
     return new WriteStream(streamPath, opts);
 }
 
+// Node's `fs.Stats` is callable without `new` (deprecated since v18, DEP0180). Construction is
+// unchanged; the apply trap only adds the warning Node emits for the legacy call.
+const StatsCallable = new Proxy(Stats, {
+    apply(target, _thisArgument, argumentsList) {
+        process.emitWarning("fs.Stats constructor is deprecated.", {
+            type: "DeprecationWarning",
+            code: "DEP0180",
+        });
+        return Reflect.construct(target, argumentsList);
+    },
+});
+
 // --- module exports --------------------------------------------------------------------------
 
 module.exports = {
     // classes
-    Stats,
+    Stats: StatsCallable,
     Dirent,
     Dir,
     FileHandle,
-    ReadStream,
-    WriteStream,
-    FileReadStream: ReadStream,
-    FileWriteStream: WriteStream,
+    ReadStream: ReadStreamCallable,
+    WriteStream: WriteStreamCallable,
+    FileReadStream: ReadStreamCallable,
+    FileWriteStream: WriteStreamCallable,
 
     // the single call path
     sync,
