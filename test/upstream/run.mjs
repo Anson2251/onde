@@ -956,17 +956,18 @@ function buildSelection(opts, ledgers, casesBySuite) {
         } catch (error) {
           // A case can chmod itself (test-fs-lchmod does) and die before restoring the mode. The
           // pinned tree ships every case readable, so restore that rather than fail the run.
+          let readError = error;
           if (error.code === "EACCES") {
             try {
               fs.chmodSync(path.join(NODE_SRC, casePath), 0o644);
               source = fs.readFileSync(path.join(NODE_SRC, casePath), "utf8");
             } catch (retryError) {
-              error = retryError;
+              readError = retryError;
             }
           }
           if (source === undefined) {
             record.status = "harness";
-            record.reason = `cannot read case: ${error.message}`;
+            record.reason = `cannot read case: ${readError.message}`;
             record.signature = "harness: cannot read case";
             records.push(record);
             if (records.length >= limit) return records;
@@ -1071,14 +1072,6 @@ function runProcess(binary, args, environment) {
       });
     });
   });
-}
-
-function firstLine(text) {
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (trimmed) return trimmed;
-  }
-  return null;
 }
 
 // onde's spec reporter prints a decorative "✖ path" line before the actual
@@ -1384,7 +1377,6 @@ function tableRow(values) {
 function writeSummary({
   reportDir,
   opts,
-  lock,
   oracleVersion,
   ondeVersion,
   adaptations,
@@ -1710,7 +1702,6 @@ async function main() {
   writeSummary({
     reportDir,
     opts,
-    lock,
     oracleVersion,
     ondeVersion: ondeVersion(opts.onde),
     adaptations,

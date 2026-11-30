@@ -234,7 +234,7 @@ function initStream(self, options) {
 // also works on objects that only called `Stream.call(this)`. The listener layout is Node's (the
 // upstream test-stream-pipe-cleanup family asserts those exact counts); `prependListener` is
 // looked up per emitter because old code deletes `EventEmitter.prototype.prependListener`.
-function prependListener(emitter, event, listener) {
+function prependListenerCompat(emitter, event, listener) {
     if (typeof emitter.prependListener === "function") emitter.prependListener(event, listener);
     else emitter.on(event, listener);
 }
@@ -278,8 +278,8 @@ Stream.prototype.pipe = function pipe(dest, options) {
         if (this.listenerCount("error") === 0) throw err;
     }
 
-    prependListener(source, "error", onerror);
-    prependListener(dest, "error", onerror);
+    prependListenerCompat(source, "error", onerror);
+    prependListenerCompat(dest, "error", onerror);
 
     function cleanup() {
         source.removeListener("data", ondata);

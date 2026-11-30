@@ -90,7 +90,7 @@ function timerPromise(value, signal, ref, schedule, clear) {
             if (typeof handle.unref === "function") handle.unref();
         }
         if (signal !== undefined) {
-            onAbort = function onAbort() {
+            onAbort = function () {
                 clear(handle);
                 signal.removeEventListener("abort", onAbort);
                 reject(abortError(signal.reason));
@@ -165,7 +165,7 @@ async function* setInterval(delay, value, options = kEmptyObject) {
         }, delay);
         if (ref === false && typeof interval.unref === "function") interval.unref();
         if (signal !== undefined) {
-            onCancel = function onCancel() {
+            onCancel = function () {
                 globalThis.clearInterval(interval);
                 if (waiting !== null) {
                     const settle = waiting;
@@ -176,7 +176,10 @@ async function* setInterval(delay, value, options = kEmptyObject) {
             signal.addEventListener("abort", onCancel, { once: true });
         }
 
-        while (signal === undefined || !signal.aborted) {
+        // `aborted` is flipped by the signal's own abort listener, so it is deliberately not
+        // modified here; the check at the top of each pass is what ends the generator.
+        for (;;) {
+            if (signal !== undefined && signal.aborted) break;
             if (notYielded === 0) {
                 await new Promise((resolve, reject) => {
                     waiting = { resolve, reject };
