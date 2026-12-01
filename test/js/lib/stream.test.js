@@ -1062,6 +1062,29 @@ test("predicates and destroy getters", async () => {
     eq(w.closed, true, "close follows destroy on the writable side");
 });
 
+test("'finish' waits for the _final callback", async () => {
+    // The write-completion path calls back into finishMaybe on a tick. If that second pass finishes
+    // the stream while `_final` is still in flight, `'finish'` arrives before the final step (a
+    // socket flush, an fs close) has run and auto-destroy can close the wrong side first.
+    const order = [];
+    const writable = new Writable({
+        write(chunk, encoding, cb) {
+            cb();
+        },
+        final(cb) {
+            order.push("final");
+            setTimeout(() => {
+                order.push("final-done");
+                cb();
+            }, 5);
+        },
+    });
+    writable.on("finish", () => order.push("finish"));
+    writable.end("x");
+    await tick(30);
+    eq(order.join(","), "final,final-done,finish", "'finish' follows the _final callback");
+});
+
 // ---------------------------------------------------------------------------
 // runner
 
