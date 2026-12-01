@@ -21,12 +21,15 @@ use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use tokio::net::{lookup_host, TcpListener, UnixListener};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::connection::{AcceptPolicy, Connection};
+use super::connection::Connection;
 use super::error::{from_errno, from_io, from_io_at, from_io_detail};
 use super::registry::Shared;
 // The resolver errors moved with `dns.lookup`, which is an op and no longer lives under `net`.
 use crate::dns::{not_found, resolve_error};
-// TLS is rustls-only: a `net`-only build never builds a config and never names the module.
+// TLS is rustls-only: a `net`-only build never builds a config and never names the module. The
+// TLS accept path is the only consumer of `AcceptPolicy`, so it moves with the feature too.
+#[cfg(feature = "tls")]
+use super::connection::AcceptPolicy;
 #[cfg(feature = "tls")]
 use super::tls::{self, ServerTls};
 use super::transport::Transport;
