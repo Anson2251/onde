@@ -1249,6 +1249,26 @@ function toUnixTimestamp(time) {
 // `'error'` event rather than a constructor throw, like Node.
 const DEFAULT_STREAM_HWM = 64 * 1024;
 
+// Close a stream's descriptor exactly once, retiring the owning `FileHandle` before the syscall.
+//
+// `FileHandle.createReadStream`/`createWriteStream` hand the stream the handle's fd, so an explicit
+// `handle.close()` can race the stream's own close. `FileHandle.close()` idempotence is the closed
+// flag, which therefore has to flip when the close is *committed*, not when the host op resolves:
+// with the flag set afterwards, a `handle.close()` (or a `handle.stat()`) in that window reaches
+// the host with an already-closed fd — the second close fails EBADF and, unawaited, surfaces as an
+// unhandled rejection.
+function closeStreamDescriptor(stream, callback) {
+    const fd = stream.fd;
+    stream._closed = true;
+    stream.fd = null;
+    if (stream._handle !== null) stream._handle._markClosed();
+    trackClose(fd);
+    promise("close", [fd]).then(
+        () => callback(null),
+        (error) => callback(error),
+    );
+}
+
 // Old fs-stream subclasses (graceful-fs, pre-v0.12 shims) monkey-patch a public `open()` on
 // `fs.ReadStream.prototype`/`fs.WriteStream.prototype` and expect the stream to call it while
 // opening. Node's base classes define no `open()`; its `_construct` hook notices the patch and
@@ -1401,22 +1421,15 @@ class ReadStream extends Readable {
     }
 
     _destroy(error, callback) {
-        const self = this;
-        const finish = (next) => {
-            self._closed = true;
-            self.fd = null;
-            if (self._handle !== null) self._handle._markClosed();
-            callback(next);
-        };
         if (!this.autoClose || !this._opened || this.fd === null) {
-            finish(error);
+            // `autoClose: false` leaves the descriptor to its FileHandle (or to the caller).
+            this._closed = true;
+            this.fd = null;
+            callback(error);
             return;
         }
-        const fd = this.fd;
-        trackClose(fd);
-        promise("close", [fd]).then(
-            () => finish(error),
-            (closeError) => finish(error === null || error === undefined ? closeError : error),
+        closeStreamDescriptor(this, (closeError) =>
+            callback(error === null || error === undefined ? closeError : error),
         );
     }
 }
@@ -1509,38 +1522,25 @@ class WriteStream extends Writable {
     }
 
     _final(callback) {
-        const self = this;
         if (!this.autoClose || !this._opened || this.fd === null) {
             callback();
             return;
         }
-        const fd = this.fd;
-        trackClose(fd);
-        promise("close", [fd]).then(
-            () => {
-                self._closed = true;
-                self.fd = null;
-                if (self._handle !== null) self._handle._markClosed();
-                callback();
-            },
-            (error) => callback(normalizeError(error)),
+        closeStreamDescriptor(this, (closeError) =>
+            closeError === null ? callback() : callback(normalizeError(closeError)),
         );
     }
 
     _destroy(error, callback) {
-        const self = this;
         if (!this.autoClose || !this._opened || this.fd === null) {
+            // `autoClose: false` leaves the descriptor to its FileHandle (or to the caller).
+            this._closed = true;
+            this.fd = null;
             callback(error);
             return;
         }
-        const fd = this.fd;
-        trackClose(fd);
-        promise("close", [fd]).then(
-            () => {
-                self._closed = true;
-                callback(error);
-            },
-            (closeError) => callback(error === null || error === undefined ? closeError : error),
+        closeStreamDescriptor(this, (closeError) =>
+            callback(error === null || error === undefined ? closeError : error),
         );
     }
 }

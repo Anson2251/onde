@@ -389,6 +389,63 @@ async function handleChecks() {
     await writeHandle.close();
 }
 
+// A FileHandle-backed stream shares its descriptor with the handle. Two invariants keep the close
+// safe: destroying the stream retires the handle *before* the syscall resolves (so a racing
+// `handle.close()` is a no-op instead of a second close on the same fd), and `autoClose: false`
+// must never retire a handle it did not close.
+async function handleStreamCloseChecks() {
+    const destroyed = await fsp.open(file, "r");
+    const destroyedStream = destroyed.createReadStream({ start: 0, end: 0 });
+    destroyedStream.destroy();
+    eq(destroyed.fd, -1, "destroying a read stream retires the handle immediately");
+    eq(
+        await destroyed.close(),
+        undefined,
+        "closing the handle a destroyed stream retired resolves",
+    );
+    eq(await destroyed.close(), undefined, "the retired handle stays idempotent");
+
+    const destroyedWrite = await fsp.open(path.join(scratch, "destroyed-write.txt"), "w");
+    destroyedWrite.createWriteStream().destroy();
+    eq(destroyedWrite.fd, -1, "destroying a write stream retires the handle immediately");
+    eq(
+        await destroyedWrite.close(),
+        undefined,
+        "closing the handle a destroyed write stream retired resolves",
+    );
+
+    const keptFile = path.join(scratch, "kept-read.txt");
+    await fsp.writeFile(keptFile, "0123456789");
+    const kept = await fsp.open(keptFile, "r");
+    const keptText = await new Promise((resolve, reject) => {
+        const stream = kept.createReadStream({ start: 0, end: 1, autoClose: false });
+        let text = "";
+        stream.on("data", (chunk) => (text += chunk));
+        stream.on("end", () => resolve(text));
+        stream.on("error", reject);
+    });
+    eq(keptText, "01", "an autoClose:false handle stream still reads");
+    eq(typeof kept.fd, "number", "autoClose:false leaves the read FileHandle open");
+    eq((await kept.stat()).isFile(), true, "the kept read handle is still usable");
+    await kept.close();
+    eq(kept.fd, -1, "the kept read handle closes on request");
+
+    const keptWrite = await fsp.open(path.join(scratch, "kept-write.txt"), "w");
+    await new Promise((resolve, reject) => {
+        const stream = keptWrite.createWriteStream({ autoClose: false });
+        stream.on("error", reject);
+        stream.on("close", resolve);
+        stream.end("kept");
+    });
+    eq(typeof keptWrite.fd, "number", "autoClose:false leaves the write FileHandle open");
+    await keptWrite.close();
+    eq(
+        await fsp.readFile(path.join(scratch, "kept-write.txt"), "utf8"),
+        "kept",
+        "the kept write handle wrote through the stream",
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // errors, abort, watch
 
@@ -523,6 +580,7 @@ function finish() {
     await fileChecks();
     await directoryChecks();
     await handleChecks();
+    await handleStreamCloseChecks();
     await errorChecks();
     await parityChecks();
 })()
