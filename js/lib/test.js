@@ -247,6 +247,8 @@ function addHook(kind, fn) {
 }
 test.test = test;
 test.describe = describe;
+// Node's `suite` is an alias of `describe` (it is what most of the newer upstream tests use).
+test.suite = describe;
 test.it = test;
 test.before = (fn) => addHook("before", fn);
 test.after = (fn) => addHook("after", fn);
