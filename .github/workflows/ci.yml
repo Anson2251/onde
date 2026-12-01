@@ -156,6 +156,41 @@ jobs:
         # artifact shipped (minimal everywhere, the feature cells on Linux). Restores the
         # executable bits a zip drops.
         run: ./scripts/bundle-env.sh dist/bundle >> "$GITHUB_ENV"
+      # TEMPORARY (diagnose/conformance-stderr): the corpus flaked on macOS on different cases in
+      # different runs, so repeat the reported ones and print the runtime's own stderr when a case
+      # finally fails. Removed before the fix lands.
+      - name: repeat the flaky conformance cases (macOS only)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          repeat_case() {
+            local name="$1" rounds="$2" i code want out err
+            want="$(sed -n 's/^exit:\([0-9]*\)$/\1/p' "test/conformance/$name.expected")"
+            for i in $(seq 1 "$rounds"); do
+              out="$(mktemp)"
+              err="$(mktemp)"
+              code=0
+              "$ONDE" "test/conformance/$name.js" >"$out" 2>"$err" || code=$?
+              if [ "$code" -ne "$want" ] || ! diff -q "$out" <(sed '/^exit:/d' "test/conformance/$name.expected") >/dev/null; then
+                failed=$((failed + 1))
+                echo "::error::$name failed on iteration $i (exit $code, want $want)"
+                echo "--- stdout (got) ---"
+                head -20 "$out"
+                echo "--- stderr ---"
+                head -40 "$err"
+                rm -f "$out" "$err"
+                return
+              fi
+              rm -f "$out" "$err"
+            done
+            echo "$name: $rounds/$rounds ok"
+          }
+          repeat_case fs/filehandle 150
+          repeat_case net/allowhalfopen-false-reply 40
+          repeat_case net/drain-backpressure 40
+          exit "$failed"
       - name: suites
         shell: bash
         # One entry, one summary. The suites this job does not own are skipped by name:
