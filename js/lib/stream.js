@@ -1631,7 +1631,12 @@ function finishMaybe(stream, state) {
     if (!state || state.destroyed || state.finished) return;
     if (!state.ending || state.writing || state.buffer.length > 0 || state.errored) return;
 
-    if (typeof stream._final === "function" && !state.finalCalled) {
+    if (typeof stream._final === "function") {
+        // A second pass can arrive while `_final` is still running (a readable-end or write
+        // callback re-enters here); the stream finishes from `onfinal`, never early. Falling
+        // through would emit `'finish'` — and with it auto-destroy — before the final step, the
+        // flush or handle close, has run.
+        if (state.finalCalled) return;
         state.finalCalled = true;
         state.sync = true;
         let called = false;
