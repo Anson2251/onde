@@ -22,6 +22,7 @@ net/drain-backpressure denied
 net/echo denied
 net/econnrefused denied
 net/econnreset denied
+net/end-big-reply denied
 net/end-twice denied
 net/end-with-data-twice denied
 net/half-close denied

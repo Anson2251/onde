@@ -72,6 +72,10 @@ const MAX_CHUNK = 64 * 1024;
 const DEFAULT_HIGH_WATER_MARK = 16 * 1024;
 const TIMEOUT_MAX = 2147483647;
 
+// Internal: the host's write queue emptied. Unlike the public `'drain'`, this fires after `end()`
+// too, which is what `_final` needs (see there).
+const kHostFlushed = Symbol("onde.net.hostFlushed");
+
 // `process.nextTick` exists once bootstrap has run; a checkout of this file before it is loaded
 // should still work, so fall back to the microtask queue.
 const scheduleTick =
@@ -281,6 +285,9 @@ class Socket extends Duplex {
             case "drain": {
                 this._pendingWriteBytes = 0;
                 this._touchIdle();
+                // The queue emptied at the host. Reported even after `end()`, because `_final`
+                // waits for it before letting the writable report `'finish'`.
+                this.emit(kHostFlushed);
                 if (this._needDrain && !this._writeEnded && !this.writableEnded) {
                     this._needDrain = false;
                     this.emit("drain");
@@ -492,7 +499,23 @@ class Socket extends Duplex {
                 this._send("read", [MAX_CHUNK]);
             }
         }
-        cb();
+        // `'finish'` is what lets auto-destroy close the handle, and `destroy` discards whatever the
+        // host has not written yet. A reply queued from an `'end'` handler can still be in that
+        // queue, so report the writable finished only once the host reports it flushed.
+        if (this._pendingWriteBytes <= 0 || this._handleClosed) {
+            cb();
+            return;
+        }
+        let settled = false;
+        const done = () => {
+            if (settled) return;
+            settled = true;
+            this.removeListener(kHostFlushed, done);
+            this.removeListener("close", done);
+            cb();
+        };
+        this.once(kHostFlushed, done);
+        this.once("close", done);
     }
 
     _destroy(err, cb) {
