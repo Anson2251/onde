@@ -834,7 +834,8 @@ mod tests {
         assert_eq!(bridge.pending(), 1);
         assert_eq!(driver.borrow().refs(), 1);
 
-        let completions = reactor.wait(Some(Duration::from_secs(10)));
+        let mut sources = ln_sched::Sources::new();
+        let completions = reactor.wait(Some(Duration::from_secs(10)), &mut sources);
         assert_eq!(completions, vec![Completion(7)]);
 
         let done = bridge.take(7).expect("completion parked");

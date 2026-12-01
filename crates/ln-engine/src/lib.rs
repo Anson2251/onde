@@ -985,6 +985,12 @@ pub(crate) fn internal_error(message: String) -> CaughtError {
 }
 
 /// Convert a `js::Error` into owned data, consuming a pending exception when there is one.
+/// Convert a rquickjs error to the runtime's owned shape. Public for host modules that invoke
+/// JavaScript outside the scheduler (a loop source's `drain`).
+pub fn caught_from_js_error<'js>(ctx: &Ctx<'js>, error: js::Error) -> CaughtError {
+    caught_from_error(ctx, error)
+}
+
 fn caught_from_error<'js>(ctx: &Ctx<'js>, error: js::Error) -> CaughtError {
     match error {
         js::Error::Exception => {

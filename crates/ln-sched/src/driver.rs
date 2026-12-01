@@ -8,18 +8,35 @@
 //! A timer or immediate scheduled while its own phase is running is picked up next turn.
 
 use std::collections::VecDeque;
+use std::os::raw::c_int;
 use std::time::{Duration, Instant};
 
+use crate::source::{SourceId, Sources, WakerPipe, WakerWriter};
 use crate::timer::{TimerFire, TimerId, TimerQueue, MIN_TIMEOUT};
 
 /// An opaque completion delivered by the reactor (owned Rust payload, never a JS value).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Completion(pub u64);
 
-/// The blocking point of the loop. Real builds use [`Sleeper`]; tests use [`FakeReactor`].
+/// The blocking point of the loop. Real builds use [`ChannelReactor`]; tests use [`FakeReactor`].
+///
+/// `sources` are the registered loop sources (ADR-0014). The reactor's actual deadline is the
+/// earliest of `timeout` and every source's own timeout; poll sources join the wait as
+/// descriptors, and a blocking source owns it.
 pub trait Reactor {
-    /// Block until a completion is available or `timeout` elapses. `None` blocks indefinitely.
-    fn wait(&mut self, timeout: Option<Duration>) -> Vec<Completion>;
+    /// Block until a completion is available, a source has events, or the deadline elapses.
+    /// `None` blocks until one of the first two.
+    fn wait(&mut self, timeout: Option<Duration>, sources: &mut Sources) -> Vec<Completion>;
+}
+
+/// The earlier of two optional deadlines.
+fn min_timeout(left: Option<Duration>, right: Option<Duration>) -> Option<Duration> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (Some(left), None) => Some(left),
+        (None, Some(right)) => Some(right),
+        (None, None) => None,
+    }
 }
 
 /// The production reactor for M1: there are no I/O completions yet, so it only sleeps.
@@ -27,7 +44,7 @@ pub trait Reactor {
 pub struct Sleeper;
 
 impl Reactor for Sleeper {
-    fn wait(&mut self, timeout: Option<Duration>) -> Vec<Completion> {
+    fn wait(&mut self, timeout: Option<Duration>, _sources: &mut Sources) -> Vec<Completion> {
         if let Some(timeout) = timeout {
             std::thread::sleep(timeout);
         }
@@ -40,12 +57,27 @@ impl Reactor for Sleeper {
 #[derive(Debug, Clone)]
 pub struct CompletionSender {
     sender: std::sync::mpsc::Sender<Completion>,
+    /// Wakes a blocking source, which cannot see the channel. ADR-0014 §2.3.
+    waker: Option<WakerWriter>,
 }
 
 impl CompletionSender {
     /// Wake the loop with an owned completion. Returns false when the isolate has shut down.
+    ///
+    /// The channel send wakes a reactor blocked in `recv`; the waker additionally interrupts a
+    /// source that owns the block, which is the only way a completion reaches a foreign run loop.
     pub fn send(&self, completion: Completion) -> bool {
-        self.sender.send(completion).is_ok()
+        let sent = self.sender.send(completion).is_ok();
+        self.wake();
+        sent
+    }
+
+    /// Wake the loop without a completion. Used by `onde:loop.wake()` and by sources that have
+    /// queued work of their own.
+    pub fn wake(&self) {
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
     }
 }
 
@@ -56,32 +88,111 @@ pub struct ChannelReactor {
     /// Keeping a sender alive means `recv_timeout` blocks instead of reporting a disconnect when
     /// no external work has registered a sender yet.
     _keepalive: CompletionSender,
+    /// The self-pipe a blocking source watches; the runtime's writer end lives in every sender.
+    waker: WakerPipe,
 }
 
 impl ChannelReactor {
     pub fn new() -> (Self, CompletionSender) {
+        let waker = WakerPipe::new().expect("loop waker pipe");
         let (sender, receiver) = std::sync::mpsc::channel();
         let keepalive = CompletionSender {
             sender: sender.clone(),
+            waker: Some(waker.writer()),
         };
         (
             ChannelReactor {
                 receiver,
                 _keepalive: keepalive.clone(),
+                waker,
             },
             keepalive,
         )
     }
+
+    /// Poll the waker and every pollable source; return the sources that are ready.
+    #[cfg(unix)]
+    fn poll(&mut self, pollable: &[(SourceId, c_int)], deadline: Option<Duration>) -> Vec<SourceId> {
+        let mut descriptors: Vec<libc::pollfd> = Vec::with_capacity(pollable.len() + 1);
+        descriptors.push(libc::pollfd {
+            fd: self.waker.read_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        for (_, fd) in pollable {
+            descriptors.push(libc::pollfd {
+                fd: *fd,
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+
+        let timeout = match deadline {
+            None => -1,
+            Some(deadline) => deadline.as_millis().min(c_int::MAX as u128) as c_int,
+        };
+        let ready = unsafe {
+            libc::poll(
+                descriptors.as_mut_ptr(),
+                descriptors.len() as libc::nfds_t,
+                timeout,
+            )
+        };
+        if ready <= 0 {
+            return Vec::new();
+        }
+
+        pollable
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| descriptors[index + 1].revents != 0)
+            .map(|(_, (id, _))| *id)
+            .collect()
+    }
+
+    /// Other platforms have no descriptor path yet; a poll source simply never reports readiness.
+    #[cfg(not(unix))]
+    fn poll(&mut self, _pollable: &[(SourceId, c_int)], _deadline: Option<Duration>) -> Vec<SourceId> {
+        Vec::new()
+    }
 }
 
 impl Reactor for ChannelReactor {
-    fn wait(&mut self, timeout: Option<Duration>) -> Vec<Completion> {
-        let received = match timeout {
-            None => self.receiver.recv().ok(),
-            Some(timeout) if timeout.is_zero() => self.receiver.try_recv().ok(),
-            Some(timeout) => self.receiver.recv_timeout(timeout).ok(),
-        };
-        received.into_iter().collect()
+    fn wait(&mut self, timeout: Option<Duration>, sources: &mut Sources) -> Vec<Completion> {
+        let deadline = min_timeout(timeout, sources.timeout());
+        let mut ready: Vec<SourceId> = Vec::new();
+
+        if let Some((id, source)) = sources.blocking_mut() {
+            // The source owns the block. The waker is how a completion cuts it short.
+            if source.wait(deadline, &self.waker.waker()) {
+                ready.push(id);
+            }
+        } else {
+            let pollable = sources.pollable();
+            if pollable.is_empty() {
+                let received = match deadline {
+                    None => self.receiver.recv().ok(),
+                    Some(deadline) if deadline.is_zero() => self.receiver.try_recv().ok(),
+                    Some(deadline) => self.receiver.recv_timeout(deadline).ok(),
+                };
+                // Nothing waits on the waker in this path, but senders still write to it. Drain it
+                // so a long-running process cannot fill the pipe.
+                self.waker.drain();
+                return received.into_iter().collect();
+            }
+            ready.extend(self.poll(&pollable, deadline));
+        }
+
+        self.waker.drain();
+        let mut completions = Vec::new();
+        while let Ok(completion) = self.receiver.try_recv() {
+            completions.push(completion);
+        }
+        // A source's id is a completion id: the runtime turns it into a drain turn.
+        for id in ready {
+            completions.push(Completion(id));
+        }
+        completions
     }
 }
 
@@ -109,7 +220,7 @@ impl FakeReactor {
 }
 
 impl Reactor for FakeReactor {
-    fn wait(&mut self, timeout: Option<Duration>) -> Vec<Completion> {
+    fn wait(&mut self, timeout: Option<Duration>, _sources: &mut Sources) -> Vec<Completion> {
         self.waits.push(timeout);
         self.script
             .pop_front()
@@ -411,6 +522,140 @@ impl Driver {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    mod loop_sources {
+        use super::*;
+        use crate::source::{Mode, Source, Waker};
+        use std::cell::RefCell;
+        use std::os::raw::c_int;
+        use std::rc::Rc;
+
+        struct Recording {
+            waits: Rc<RefCell<Vec<Option<Duration>>>>,
+            deadline: Option<Duration>,
+            event: bool,
+        }
+
+        impl Source for Recording {
+            fn timeout(&self) -> Option<Duration> {
+                self.deadline
+            }
+
+            fn wait(&mut self, timeout: Option<Duration>, _waker: &Waker) -> bool {
+                self.waits.borrow_mut().push(timeout);
+                self.event
+            }
+
+            fn drain(&mut self, _budget: usize) -> Result<(), crate::ErrorInfo> {
+                Ok(())
+            }
+        }
+
+        #[test]
+        fn a_blocking_source_owns_the_wait_and_gets_the_shorter_deadline() {
+            let waits = Rc::new(RefCell::new(Vec::new()));
+            let mut sources = Sources::new();
+            sources
+                .add(
+                    7,
+                    Mode::Block,
+                    Box::new(Recording {
+                        waits: waits.clone(),
+                        deadline: Some(Duration::from_millis(40)),
+                        event: true,
+                    }),
+                )
+                .expect("register");
+
+            let (mut reactor, _sender) = ChannelReactor::new();
+            let completions = reactor.wait(Some(Duration::from_secs(5)), &mut sources);
+
+            assert_eq!(
+                waits.borrow().as_slice(),
+                &[Some(Duration::from_millis(40))]
+            );
+            assert_eq!(completions, vec![Completion(7)]);
+        }
+
+        struct WakerSource;
+
+        impl Source for WakerSource {
+            fn wait(&mut self, timeout: Option<Duration>, waker: &Waker) -> bool {
+                let mut descriptor = libc::pollfd {
+                    fd: waker.fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let milliseconds = timeout
+                    .map(|timeout| timeout.as_millis().min(i32::MAX as u128) as c_int)
+                    .unwrap_or(-1);
+                unsafe { libc::poll(&mut descriptor, 1, milliseconds) > 0 }
+            }
+
+            fn drain(&mut self, _budget: usize) -> Result<(), crate::ErrorInfo> {
+                Ok(())
+            }
+        }
+
+        #[test]
+        fn a_completion_wakes_a_blocking_source() {
+            let (mut reactor, sender) = ChannelReactor::new();
+            let mut sources = Sources::new();
+            sources
+                .add(3, Mode::Block, Box::new(WakerSource))
+                .expect("register");
+
+            let handle = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                sender.send(Completion(99));
+            });
+            let started = Instant::now();
+            let completions = reactor.wait(None, &mut sources);
+            handle.join().expect("sender thread");
+
+            assert!(started.elapsed() < Duration::from_secs(2));
+            assert!(completions.contains(&Completion(99)));
+            assert!(completions.contains(&Completion(3)));
+        }
+
+        struct FdSource {
+            fd: c_int,
+        }
+
+        impl Source for FdSource {
+            fn poll_fds(&self) -> Vec<c_int> {
+                vec![self.fd]
+            }
+
+            fn drain(&mut self, _budget: usize) -> Result<(), crate::ErrorInfo> {
+                Ok(())
+            }
+        }
+
+        #[test]
+        fn a_poll_source_reports_readiness() {
+            let mut fds = [0 as c_int; 2];
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            let byte = [1u8];
+            unsafe {
+                libc::write(fds[1], byte.as_ptr() as *const libc::c_void, 1);
+            }
+
+            let mut sources = Sources::new();
+            sources
+                .add(5, Mode::Poll, Box::new(FdSource { fd: fds[0] }))
+                .expect("register");
+            let (mut reactor, _sender) = ChannelReactor::new();
+            let completions = reactor.wait(Some(Duration::from_millis(500)), &mut sources);
+            assert_eq!(completions, vec![Completion(5)]);
+
+            unsafe {
+                libc::close(fds[0]);
+                libc::close(fds[1]);
+            }
+        }
+    }
+
     #[test]
     fn the_completion_channel_wakes_a_blocked_loop() {
         let (reactor, sender) = ChannelReactor::new();
@@ -421,7 +666,8 @@ mod tests {
             sender.send(Completion(42));
         });
 
-        let completions = reactor.wait(Some(Duration::from_secs(2)));
+        let mut sources = Sources::new();
+        let completions = reactor.wait(Some(Duration::from_secs(2)), &mut sources);
         handle.join().expect("sender thread");
         assert_eq!(completions, vec![Completion(42)]);
     }

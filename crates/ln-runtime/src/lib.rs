@@ -34,8 +34,15 @@ use ln_perm::Policy;
 pub use ln_sched::Budget;
 use ln_sched::{
     ChannelReactor, Checkpoint, CompletionSender, Driver, ErrorInfo, Event, HandleOutcome, Origin,
-    PromiseKey, Reactor, Scheduler, SinkMailbox, Turn,
+    PromiseKey, Reactor, Scheduler, SinkMailbox, Sources, Turn,
 };
+
+/// Completion ids in this range belong to loop sources (ADR-0014); the id is the source id, so a
+/// source's drain turn is routed exactly like a completion. The range is bounded on purpose: the
+/// reserved ids at the top of the u64 space (IPC, signals) are outside it, and routing must not
+/// swallow them.
+const SOURCE_COMPLETION_BASE: u64 = 1 << 40;
+const SOURCE_COMPLETION_LIMIT: u64 = 1 << 41;
 
 mod args;
 mod async_hooks;
@@ -441,6 +448,11 @@ pub struct Isolate {
     state: Rc<RuntimeState>,
     stop: Rc<Cell<bool>>,
     reactor: Box<dyn Reactor>,
+    /// Registered loop sources (ADR-0014). Empty unless a native event loop joined the loop. Behind
+    /// a cell because the reactor borrows it for the wait, while a drain runs as a macrotask.
+    sources: Rc<RefCell<Sources>>,
+    /// The module-facing half of the same registry: ids, refs and the drain functions.
+    loop_sources: Rc<host::loop_sources::LoopState>,
     dispatcher: Option<Dispatcher>,
     modules: Rc<ModuleRuntime>,
     /// The async-op bridge: pool, result slots and abort flags.
@@ -525,6 +537,8 @@ impl Isolate {
         sched.set_budget(config.inheritable.budget);
 
         let driver = Rc::new(RefCell::new(Driver::new()));
+        // Loop sources (ADR-0014): empty unless a native event loop joins the reactor.
+        let sources = Rc::new(RefCell::new(ln_sched::Sources::new()));
         let bridge = Rc::new(RefCell::new(Bridge::default()));
         let exit = Rc::new(ExitState::default());
         let state = Rc::new(RuntimeState::default());
@@ -603,6 +617,12 @@ impl Isolate {
         #[cfg(feature = "ffi")]
         let ffi = host::ffi::FfiState::new(config.diagnostics.trace_ffi.or_env());
         let async_hooks = AsyncTracker::new();
+        let loop_sources = Rc::new(host::loop_sources::LoopState::new(
+            sources.clone(),
+            driver.clone(),
+            sender.clone(),
+            engine.clone(),
+        ));
         // A worker gets no diagnostics of its own: one trace file per process is the contract, and
         // a worker's turns would need a lane in the main isolate's file (m7-plan §3.4).
         let diagnostics = match role {
@@ -630,6 +650,8 @@ impl Isolate {
             // The completion channel is the only wakeup the loop knows about; the op, handle and
             // worker sinks all send through it.
             reactor: Box::new(reactor),
+            sources,
+            loop_sources,
             dispatcher: None,
             modules,
             ops,
@@ -680,6 +702,7 @@ impl Isolate {
 
     fn install(&self, config: &Config) -> Result<(), Failure> {
         let host_state = HostState {
+            loop_sources: self.loop_sources.clone(),
             engine: self.engine.clone(),
             driver: self.driver.clone(),
             bridge: self.bridge.clone(),
@@ -1245,7 +1268,13 @@ impl Isolate {
                     break;
                 }
                 Turn::Wait(timeout) => {
-                    let completions = self.reactor.wait(timeout);
+                    // Take the registry out for the duration of the wait: the reactor calls into a
+                    // source, and a source's `wait` that registers or unregisters must not find the
+                    // cell already borrowed. Anything it changes lands in the shared registry and
+                    // is merged back below.
+                    let mut sources = std::mem::take(&mut *self.sources.borrow_mut());
+                    let completions = self.reactor.wait(timeout, &mut sources);
+                    self.sources.borrow_mut().absorb(sources);
                     for completion in completions {
                         self.driver.borrow_mut().push_completion(completion);
                     }
@@ -1263,6 +1292,23 @@ impl Isolate {
     /// The order is load-bearing: reserved ids first, then ops, network handles, processes and
     /// workers. Every table draws from the one allocator, so an id can only match one family.
     fn handle_completion(&mut self, id: u64) -> Result<(), Failure> {
+        // A loop source reported events: drain it as a normal completion turn (ADR-0014 §2.4).
+        // This is the only place a source's queued events reach JavaScript, and it runs as a job so
+        // an exception is attributed and checkpointed like any other callback.
+        if (SOURCE_COMPLETION_BASE..SOURCE_COMPLETION_LIMIT).contains(&id) {
+            let sources = Rc::clone(&self.sources);
+            self.sched
+                .run_macrotask("loop", Origin::Completion, move |_| {
+                    // A stale completion for a source unregistered in the meantime is a no-op.
+                    match sources.borrow_mut().drain(id, 32) {
+                        Some(result) => result,
+                        None => Ok(()),
+                    }
+                });
+            self.checkpoint_all()?;
+            return Ok(());
+        }
+
         // The forked child's IPC channel has one reserved id.
         if id == proc::IPC_COMPLETION_ID {
             let events = self.ipc.take();
@@ -1506,6 +1552,9 @@ impl Isolate {
         // H4 for every family: no handle or worker event after this point, and every held loop ref
         // is released before the engine (a field of `Isolate`) is freed. Idempotent with `Drop`.
         self.release_worker_self_ref();
+        // Sources hold JS functions and may point into a plugin's dylib: drop them before the ffi
+        // state closes, and before the engine that owns their persistents.
+        self.sources.borrow_mut().clear();
         self.signals.shutdown();
         self.procs.shutdown();
         self.ipc.shutdown();
@@ -1720,6 +1769,9 @@ impl Drop for Isolate {
         // engine field is dropped, so no event can be dispatched into a freed context (H4).
         // `finish` normally did this already; `shutdown` is idempotent.
         self.release_worker_self_ref();
+        // Sources hold JS functions and may point into a plugin's dylib: drop them before the ffi
+        // state closes, and before the engine that owns their persistents.
+        self.sources.borrow_mut().clear();
         self.signals.shutdown();
         self.procs.shutdown();
         self.ipc.shutdown();
@@ -2098,6 +2150,16 @@ pub(crate) fn platform() -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loop_source_ids_do_not_shadow_reserved_completion_ids() {
+        // ADR-0014 reserves a bounded range for loop sources. The IPC and signal completions use
+        // the top of the u64 space, so an unbounded `id >= base` test would swallow them — the
+        // regression this range exists to prevent.
+        assert!(crate::proc::IPC_COMPLETION_ID >= crate::SOURCE_COMPLETION_LIMIT);
+        assert!(crate::signals::SIGNAL_COMPLETION_ID >= crate::SOURCE_COMPLETION_LIMIT);
+        assert!(crate::SOURCE_COMPLETION_BASE < crate::SOURCE_COMPLETION_LIMIT);
+    }
+
     use super::*;
 
     #[test]

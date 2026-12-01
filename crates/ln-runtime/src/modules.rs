@@ -115,6 +115,8 @@ pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
         // The `onde:` namespace is deliberately not in `BUILTINS`: bare `ffi` must not resolve.
         #[cfg(feature = "ffi")]
         "onde:ffi" => bundled_js!("lib/ffi.js"),
+        // Loop sources (ADR-0014) are plain JS over `__ln_host.loop`; no Cargo feature needed.
+        "onde:loop" => bundled_js!("lib/loop.js"),
         "internal/loader" | "loader" => bundled_js!("lib/loader.js"),
         "internal/errors" => bundled_js!("lib/internal/errors.js"),
         "internal/bytes" => bundled_js!("lib/internal/bytes.js"),

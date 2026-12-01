@@ -8,3 +8,6 @@ description = "Reference microtask/tick scheduler for onde (engine-free)"
 publish = false
 
 [dependencies]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

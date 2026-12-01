@@ -1303,6 +1303,9 @@ dependencies = [
 [[package]]
 name = "ln-sched"
 version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "ln-sqlite"

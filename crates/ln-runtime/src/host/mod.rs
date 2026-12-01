@@ -52,6 +52,7 @@ mod crypto;
 mod dns;
 #[cfg(feature = "ffi")]
 pub(crate) mod ffi;
+pub(crate) mod loop_sources;
 mod fs;
 #[cfg(feature = "node-net")]
 mod net;
@@ -107,6 +108,8 @@ pub(crate) struct HostState {
     /// `onde:ffi` handles, closures and the type registry.
     #[cfg(feature = "ffi")]
     pub ffi: Rc<ffi::FfiState>,
+    /// Loop sources: the registry a native event loop registers through `onde:loop` (ADR-0014).
+    pub loop_sources: Rc<loop_sources::LoopState>,
     /// async_hooks ids and the execution context (M6).
     pub async_hooks: Rc<crate::async_hooks::AsyncTracker>,
     /// True when `--async-stack-traces` started tracking before the bootstrap ran, so the
@@ -863,6 +866,7 @@ pub(crate) fn install<'js>(
 
     #[cfg(feature = "ffi")]
     ffi::install(ctx, &host, state)?;
+    loop_sources::install(ctx, &host, state)?;
     text::install(ctx, &host, state)?;
     buffer::install(ctx, &host, state)?;
 

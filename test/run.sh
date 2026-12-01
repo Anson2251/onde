@@ -13,7 +13,7 @@ set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-default_suites="rust js conformance differential ffi perm proc async programs smoke node-test diag features"
+default_suites="rust js conformance differential ffi loop perm proc async programs smoke node-test diag features"
 optin_suites="net standalone stress soak"
 known_suites="$default_suites $optin_suites"
 
@@ -66,6 +66,7 @@ suite_desc() {
     conformance) echo "./test/conformance/run.sh" ;;
     differential) echo "./test/differential.sh" ;;
     ffi)         echo "./test/ffi/run.sh" ;;
+    loop)        echo "./test/loop/run.sh" ;;
     perm)        echo "./test/perm/run.sh" ;;
     proc)        echo "./test/proc/run.sh" ;;
     async)       echo "./test/async/run.sh" ;;
@@ -136,6 +137,7 @@ run_suite() {
     conformance) ./test/conformance/run.sh ;;
     differential) ./test/differential.sh ;;
     ffi)         ./test/ffi/run.sh ;;
+    loop)        ./test/loop/run.sh ;;
     perm)        ./test/perm/run.sh ;;
     proc)        ./test/proc/run.sh ;;
     async)       ./test/async/run.sh ;;

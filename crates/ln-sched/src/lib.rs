@@ -33,6 +33,7 @@
 //!   draining the rest of the queue.
 
 pub mod driver;
+pub mod source;
 pub mod timer;
 
 use std::cell::{Cell, RefCell};
@@ -44,6 +45,7 @@ pub use driver::{
     ChannelReactor, Completion, CompletionSender, Driver, FakeReactor, ImmediateId, Reactor,
     Sleeper, Turn,
 };
+pub use source::{Mode, Source, SourceError, SourceId, Sources, Waker};
 pub use timer::{TimerId, TimerQueue};
 
 /// Identifier for a queued job. Stable for the lifetime of the job, used in diagnostics and in
