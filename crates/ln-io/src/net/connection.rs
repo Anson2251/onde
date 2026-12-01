@@ -113,6 +113,7 @@ pub(crate) struct Connection {
 /// The listener-side facts a freshly accepted connection inherits: which `net.Server` owns it and
 /// whether that server opted into `allowHalfOpen`. Passed as one value so the accept path stays
 /// readable (and under clippy's argument limit) whether or not TLS is in play.
+#[cfg(feature = "tls")]
 #[derive(Clone, Copy)]
 pub(crate) struct AcceptPolicy {
     pub server: HandleId,
