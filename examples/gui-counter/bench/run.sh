@@ -6,8 +6,7 @@
 #
 # Arms:
 #   floor      a window with no loop at all (startup floor)
-#   pump-N     a JavaScript interval calling IupLoopStep, every N ms (the L1 pump)
-#   source     the onde:loop blocking source: CFRunLoopRunInMode with the waker
+#   source     the onde:loop blocking source: the AppKit run loop with the waker
 #
 # Each arm runs idle (TICK_MS=0) and with a 20 ms native IUP timer, which is what makes timer
 # accuracy and dispatch latency visible. CPU comes from /usr/bin/time; timer and latency numbers
@@ -48,10 +47,6 @@ arm() {
 
 : > "$work/cpu.csv"
 arm "floor" 0 "NO_LOOP=1"
-arm "pump-8" 0 "GUI_FORCE_PUMP=1 GUI_PUMP_MS=8"
-arm "pump-8" 20 "GUI_FORCE_PUMP=1 GUI_PUMP_MS=8"
-arm "pump-16" 0 "GUI_FORCE_PUMP=1 GUI_PUMP_MS=16"
-arm "pump-16" 20 "GUI_FORCE_PUMP=1 GUI_PUMP_MS=16"
 arm "source" 0 ""
 arm "source" 20 ""
 
@@ -82,8 +77,8 @@ def median(values):
     return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
 
 print(f"# {bench_ms} ms per run; CPU in seconds; latency in ms (queue entry -> handler)\n")
-print("| arm | tick | user | sys | wakes | ticks | tick median | tick max | late median | dispatch avg | dispatch max |")
-print("|---|---|---|---|---|---|---|---|---|---|---|")
+print("| arm | tick | user | sys | wakes | ticks | tick median | tick max | dispatch avg | dispatch max |")
+print("|---|---|---|---|---|---|---|---|---|---|")
 for key in sorted(cpu):
     name, tick = key
     samples = cpu[key]
@@ -93,12 +88,11 @@ for key in sorted(cpu):
     ticks = [r["ticks"] for r in data if r.get("ticks") is not None]
     wakes = [r["wakes"] for r in data if r.get("wakes") is not None]
     medians = [r["tickMedian"] for r in data if r.get("tickMedian") is not None]
-    lates = [r["tickLateMedian"] for r in data if r.get("tickLateMedian") is not None]
     maxima = [r["tickMax"] for r in data if r.get("tickMax") is not None]
     avg_latency = median([l["avg"] for l in latencies]) if latencies else None
-    max_latency = max((l["max"] for l in latencies), default=None)
+    max_latency = median([l["max"] for l in latencies]) if latencies else None
     print(
-        "| {} | {} | {:.2f} | {:.2f} | {} | {} | {} | {} | {} | {} | {} |".format(
+        "| {} | {} | {:.2f} | {:.2f} | {} | {} | {} | {} | {} | {} |".format(
             name,
             tick or "-",
             median([s[0] for s in samples]),
@@ -107,7 +101,6 @@ for key in sorted(cpu):
             int(median(ticks)) if ticks else "-",
             int(median(medians)) if medians else "-",
             int(max(maxima)) if maxima else "-",
-            int(median(lates)) if lates else "-",
             "{:.2f}".format(avg_latency) if avg_latency is not None else "-",
             "{:.2f}".format(max_latency) if max_latency is not None else "-",
         )

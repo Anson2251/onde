@@ -250,9 +250,3 @@ void gui_latency_reset(void)
     g_latency_max = 0.0;
 }
 
-/* One non-blocking loop step: the fallback pump when `onde:loop` is not available. */
-int gui_step(void)
-{
-    g_wait_count += 1;
-    return IupLoopStep();
-}

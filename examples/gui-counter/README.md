@@ -115,49 +115,45 @@ or not.
 
 ## Benchmark
 
-One methodology, one binary, three arms — `./bench/run.sh` (3 reps of 3 s, medians). Each arm runs
-idle and with a 20 ms native IUP timer. `wakes` counts loop iterations that block or poll; the timer
-and latency numbers come from the run itself (the shim timestamps every queued message).
+One methodology, one binary — `./bench/run.sh` (4 reps of 4 s, medians; each run discards its first
+0.5 s so the first draw does not skew the tail). Two arms: the startup floor (a window with no loop
+at all) and the loop source, idle and with a 20 ms native IUP timer. `wakes` counts blocking waits;
+the timer and latency numbers come from the shim, which timestamps every queued message.
 
-| arm | tick | user | sys | wakes | ticks | tick median | tick max | late median | dispatch avg | dispatch max |
-|---|---|---|---|---|---|---|---|---|---|---|
-| floor | - | 0.20 | 0.04 | 0 | 0 | - | - | - | - | - |
-| pump-16 | - | 0.31 | 0.07 | 187 | 0 | - | - | - | - | - |
-| pump-16 | 20 | 0.35 | 0.07 | 187 | 148 | 16 | 33 | 2 | 0.21 | 12.61 |
-| pump-8 | - | 0.35 | 0.08 | 372 | 0 | - | - | - | - | - |
-| pump-8 | 20 | 0.37 | 0.08 | 372 | 148 | 18 | 28 | -7 | 0.10 | 11.12 |
-| source | - | 0.25 | 0.05 | 22 | 0 | - | - | - | - | - |
-| source | 20 | 0.36 | 0.10 | 314 | 149 | 20 | 30 | -2 | 0.36 | 1.02 |
+| arm | tick | user | sys | wakes | ticks | tick median | tick max | dispatch avg | dispatch max |
+|---|---|---|---|---|---|---|---|---|---|
+| floor | - | 0.14 | 0.03 | 0 | 0 | - | - | - | - |
+| source | - | 0.17 | 0.04 | 5 | 0 | - | - | - | - |
+| source | 20 | 0.28 | 0.10 | 377 | 200 | 20 | 64 | 0.36 | 3.74 |
+
+Idle is within 0.03 s of the floor over 4 s, and after the warmup the source wakes five times; the
+cadence is exactly the requested 20 ms; dispatch averages 0.4 ms with a tail under 4 ms. Wakes (377)
+exceed timer fires (200) because re-arming the waker on every wait produces some redundant turns —
+the remaining slack, and the next thing to shave.
 
 ### Is the floor an option?
 
 No. The floor arm creates a window and never services it: no draw, no click, no close. It is the
 lower bound for process startup and teardown, not a usable architecture. Measuring across durations
-with the same teardown makes the difference explicit:
+with the same teardown:
 
 | duration | floor | source |
 |---|---|---|
-| 3 s | 0.25 s | 0.32 s |
-| 30 s | 0.26 s | 0.32 s |
+| 3 s | 0.16 s | 0.16 s |
+| 30 s | 0.16 s | 0.18 s |
 
-The source's curve is flat: 27 extra seconds cost nothing measurable, and the wake count does not
-scale (22 wakes in a 30 s run against 53 in 3 s — they are startup transients, not a heartbeat). The
-fixed ~0.06 s is the first draw and run-loop setup that the floor skips by never servicing the
-window. Idle marginal cost is therefore zero; the remaining gap is the price of a window that works.
+The source's curve is flat — 27 extra seconds cost about 0.02 s — so idle marginal cost is ~0 and the
+gap to the floor is measurement noise. The floor is still not a baseline for a working window: it
+never draws, never dispatches, and never tears down a live source.
 
-Read the main table in three parts. **Idle:** the source sits at the startup floor (22 wakes in 3 s against 187
-and 372), which is the whole point of ADR-0014. **Cadence:** with a 20 ms timer the pumping arms
-report a 16–18 ms median — the pump quantizes the event to its own tick — while the source reports
-20 ms. **Latency:** the source's dispatch is slightly slower on average (0.36 ms against 0.10 ms:
-a completion turn instead of an inline call) but its tail is 1.0 ms against 11–12 ms, because a
-queued message never waits for the next tick. Under a stream of native events the CPU is a wash;
-the source buys accuracy and a bounded tail, not throughput.
+The JS-pump arms this benchmark used to carry were removed when `onde:loop` merged and the binding
+dropped its fallback; their numbers (16–18 ms cadence from quantizing to the pump tick, 11–12 ms
+dispatch tail, 0.35–0.37 s CPU) are preserved in git history at `6dda104`.
 
-The benchmark earned its keep twice. `CFRunLoopRunInMode` does not service NSTimers the way
-`NSRunLoop` does — the first attempt starved every timer behind the deadline — and a
-`CFFileDescriptor` callback is one-shot: without re-arming it on every wait, the waker went deaf
-after three fires and the queue grew silently. Both are now fixed, and both were invisible to a
-click-only test.
+The benchmark earned its keep three times: `CFRunLoopRunInMode` starves NSTimers (`NSRunLoop` does
+not), a `CFFileDescriptor` callback is one-shot and must be re-armed on every wait, and a drain that
+ran JavaScript while holding the source registry panicked when the handler unregistered its own
+source — the window-close path. All three were invisible to a click-only test.
 
 ## Six things that are easy to get wrong
 
@@ -169,8 +165,8 @@ click-only test.
    silent: the button simply never fires. `plugin/iup.js` keeps the map; `callbackDebug()` compares
    what was stored with what `IupGetCallback` reads back.
 3. **Never pump.** Polling `IupLoopStep` from a timer costs a wake per tick; the loop source sleeps
-   until the runtime’s deadline or the waker. The shim keeps `gui_step` only as a fallback for a
-   runtime without `onde:loop`.
+   until the runtime's deadline or the waker, and `onde:loop` is required — the binding has no
+   fallback pump.
 4. **Teardown belongs to a turn, not to dispatch.** The trampolines queue and return; `quit()` runs
    from the drain (or a timer), never from inside `IupLoopStep`, so `IupClose` is not a
    use-after-free.

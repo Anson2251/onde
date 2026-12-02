@@ -3,15 +3,16 @@
 // A minimal IUP binding for onde, loaded through `onde:ffi`.
 //
 // This is a prototype of the plugin shape ADR-0012 describes: a dylib and a glue, no runtime
-// support, no C module. It is deliberately small — four widget constructors, attributes,
-// callbacks, a pump and a quit path — but it encodes the rules the spike found the hard way:
+// support, no C module. It is deliberately small — a handful of widget constructors, attributes,
+// callbacks and a quit path — but it encodes the rules the prototype found the hard way:
 //
 //   1. `IupSetAttribute` keeps the caller's pointer; a string that came from JavaScript is a
 //      temporary. This module never declares that symbol, so it cannot be called by accident;
 //      every write goes through `IupStoreAttribute`, which copies.
-//   2. `IupLoopStep` never blocks: one pump tick per JS interval, never a blocking main loop.
-//   3. A callback runs inside IUP's own dispatch. Tearing the toolkit down from there is a
-//      use-after-free, so `quit()` defers to the next turn when it is called from a callback.
+//   2. The loop belongs to the runtime. `run()` registers one source with `onde:loop`; the AppKit
+//      run loop owns the thread's sleep, and native callbacks only queue (see the shim).
+//   3. A queued message reaches JavaScript as a drain turn, so `quit()` from a handler is not a
+//      teardown inside IUP's dispatch.
 //   4. `ffi.Callback` objects are leaked unless closed, so every one is registered and closed on
 //      destroy or quit.
 
@@ -52,14 +53,12 @@ const lib = ffi.dlopen(LIB_PATH, {
     IupHide:            { args: [IH], ret: ffi.voidType },
     IupDestroy:         { args: [IH], ret: ffi.voidType },
 
-    IupLoopStep:        { args: [], ret: ffi.i32 },
 });
 
 const shim = ffi.dlopen(SHIM_PATH, {
     gui_dispatch: { args: [IH], ret: ffi.voidType },
     gui_on:       { args: [IH, ffi.cstring, ffi.i32], ret: ffi.i32 },
     gui_forget:   { args: [IH], ret: ffi.voidType },
-    gui_step:     { args: [], ret: ffi.i32 },
     gui_wait_until: { args: [ffi.i32, ffi.i32, ffi.i32], ret: ffi.i32 },
     gui_drain:    { args: [], ret: ffi.voidType },
     gui_latency:  { args: [], ret: ffi.cstring },
@@ -71,14 +70,12 @@ const shim = ffi.dlopen(SHIM_PATH, {
 const state = {
     opened: false,
     running: false,
-    stepping: false,
-    pump: null,
     dialogs: new Set(),
     byHandle: new Map(),   // address string -> Element
     callbacks: new Set(),  // every live ffi.Callback
     messages: new Map(),   // message id -> variant, filled by Element.on(msg)
     dispatchCallback: null,
-    iterations: 0,
+    inDispatch: false,
     source: null,
     resolve: null,
 };
@@ -434,8 +431,9 @@ function close() {
 }
 
 function quit(code) {
-    if (state.stepping) {
-        // Called from inside an IUP callback: tear down on the next turn instead.
+    if (state.inDispatch) {
+        // Called from a handler: closing the dispatcher now would close a callback whose trampoline
+        // is still on the stack. Tear down on the next turn, once the drain has returned.
         setImmediate(() => quit(code));
         return;
     }
@@ -444,10 +442,6 @@ function quit(code) {
     if (state.source) {
         state.source.unregister();
         state.source = null;
-    }
-    if (state.pump) {
-        state.pump();
-        state.pump = null;
     }
     for (const el of [...state.dialogs]) {
         try {
@@ -484,11 +478,14 @@ function setDispatch(handler) {
 
     const callback = new ffi.Callback((_target, name, id) => {
         const msg = state.messages.get(id);
+        state.inDispatch = true;
         try {
             const result = handler(msg === undefined ? id : msg, name);
             if (typeof result === "number") return result;
         } catch (error) {
             setImmediate(() => { throw error; });
+        } finally {
+            state.inDispatch = false;
         }
         return name === "CLOSE_CB" ? IUP_CLOSE : IUP_DEFAULT;
     }, { args: [IH, ffi.cstring, ffi.i32], ret: ffi.i32 });
@@ -497,55 +494,20 @@ function setDispatch(handler) {
     shim.symbols.gui_dispatch(callback.ptr);
 }
 
-function callbackDebug(el, name) {
-    const stored = el.refs.get(name);
-    const registered = lib.symbols.IupGetCallback(el.handle, name);
-    return {
-        name,
-        stored: stored ? stored.ptr.hex : null,
-        registered: registered ? registered.hex : null,
-        match: Boolean(stored && registered && stored.ptr.address === registered.address),
-    };
-}
-
-function run(options) {
-    const opts = options || {};
+/// Start the loop. `onde:loop` gives the AppKit run loop the deadline and the waker descriptor;
+/// the runtime calls `wait` between turns and drains the queue as a normal turn, so there is no
+/// JavaScript timer in this path and an idle window costs nothing.
+function run() {
     open();
     if (state.running) return Promise.resolve(0);
     state.running = true;
 
-    // ADR-0014: the Cocoa run loop owns the thread's sleep. `onde:loop` gives it the deadline and the
-    // waker; the runtime calls `wait` between turns and drains the queue as a normal turn. There is no
-    // JavaScript timer in this path, so an idle window costs nothing.
-    let loopModule = null;
-    try {
-        loopModule = require("onde:loop");
-    } catch {
-        loopModule = null;
-    }
-
-    const forcePump = process.env.GUI_FORCE_PUMP === "1";
-    if (!forcePump && loopModule !== null && typeof shim.symbols.gui_wait_until === "function") {
-        state.source = loopModule.register({
-            // The host wants a boolean: whether the queue holds something to drain.
-            wait: (ms, waker, signal) => shim.symbols.gui_wait_until(ms, waker, signal) !== 0,
-            drain: () => shim.symbols.gui_drain(),
-        });
-        state.pump = () => { state.running = false; };
-    } else {
-        // Fallback for a runtime without `onde:loop`; `GUI_FORCE_PUMP` selects it for benchmarks.
-        const interval = Number(process.env.GUI_PUMP_MS || opts.interval || 8);
-        const timer = setInterval(() => {
-            state.stepping = true;
-            try {
-                shim.symbols.gui_step();
-                shim.symbols.gui_drain();
-            } finally {
-                state.stepping = false;
-            }
-        }, interval);
-        state.pump = () => { clearInterval(timer); state.running = false; };
-    }
+    const loop = require("onde:loop");
+    state.source = loop.register({
+        // The host wants a boolean: whether the queue holds something to drain.
+        wait: (ms, waker, signal) => shim.symbols.gui_wait_until(ms, waker, signal) !== 0,
+        drain: () => shim.symbols.gui_drain(),
+    });
 
     return new Promise((resolve) => {
         state.resolve = resolve;
@@ -567,14 +529,13 @@ module.exports = {
     quit,
     setAttribute,
     getAttribute,
-    callbackDebug,
-    stats: () => ({ iterations: state.iterations }),
-    /// Dispatch latency (queue entry -> handler turn), as measured by the shim.
-    latency: () => JSON.parse(shim.symbols.gui_latency()),
-    resetLatency: () => shim.symbols.gui_latency_reset(),
-    /// Number of blocking waits so far: the wake count of the loop-source arm.
-    wakes: () => Number(shim.symbols.gui_wait_count()),
-    resetWakes: () => shim.symbols.gui_wait_reset(),
+    /// What the shim measures about the loop: dispatch latency and blocking-wait count.
+    diagnostics: {
+        latency: () => JSON.parse(shim.symbols.gui_latency()),
+        resetLatency: () => shim.symbols.gui_latency_reset(),
+        wakes: () => Number(shim.symbols.gui_wait_count()),
+        resetWakes: () => shim.symbols.gui_wait_reset(),
+    },
     dispatch: setDispatch,
     enum: makeEnum,
     Align,

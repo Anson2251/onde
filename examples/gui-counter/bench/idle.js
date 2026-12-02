@@ -4,7 +4,6 @@
 // environment variable so a single file covers the floor, the pump and the loop source.
 //
 //   BENCH_MS=3000 TICK_MS=20 ./target/debug/onde examples/gui-counter/bench/idle.js
-//   GUI_FORCE_PUMP=1 GUI_PUMP_MS=8 TICK_MS=20 ...
 //   NO_LOOP=1 ...                         # window only: the startup floor
 
 const gui = require("../plugin/iup.js");
@@ -24,24 +23,22 @@ gui.dispatch((msg) => {
 
 if (tickMs > 0) gui.timer(tickMs, Msg.Tick);
 gui.show(window);
-gui.resetLatency();
-gui.resetWakes();
+// Discard the first half second: first draw and mapping would otherwise dominate the latency tail.
+setTimeout(() => {
+    gui.diagnostics.resetLatency();
+    gui.diagnostics.resetWakes();
+}, 500);
 
 const finish = () => {
     const gaps = ticks.slice(1).map((t, i) => t - ticks[i]).sort((a, b) => a - b);
-    // Lateness against the timer's ideal schedule, anchored at the first tick so startup is not
-    // counted as lateness: what a native event pays before its handler.
-    const baseline = ticks.length ? ticks[0] : 0;
-    const lateness = ticks.map((t, i) => t - baseline - i * tickMs).sort((a, b) => a - b);
     console.log(JSON.stringify({
-        arm: noLoop ? "floor" : (process.env.GUI_FORCE_PUMP === "1" ? `pump-${process.env.GUI_PUMP_MS || 8}` : "source"),
+        arm: noLoop ? "floor" : "source",
         tickMs,
         ticks: ticks.length,
         tickMedian: gaps.length ? gaps[Math.floor(gaps.length / 2)] : null,
         tickMax: gaps.length ? gaps[gaps.length - 1] : null,
-        tickLateMedian: lateness.length ? lateness[Math.floor(lateness.length / 2)] : null,
-        latency: gui.latency(),
-        wakes: gui.wakes(),
+        latency: gui.diagnostics.latency(),
+        wakes: gui.diagnostics.wakes(),
     }));
 };
 
