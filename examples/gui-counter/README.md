@@ -153,9 +153,10 @@ dispatch tail, 0.35–0.37 s CPU) are preserved in git history at `6dda104`.
 The benchmark earned its keep three times: `CFRunLoopRunInMode` starves NSTimers (`NSRunLoop` does
 not), a `CFFileDescriptor` callback is one-shot and must be re-armed on every wait, and a drain that
 ran JavaScript while holding the source registry panicked when the handler unregistered its own
-source — the window-close path. All three were invisible to a click-only test.
+source — the window-close path. All three were invisible to a click-only test. A fourth came from
+rapid clicking, which is a benchmark of a different kind: see item 6.
 
-## Six things that are easy to get wrong
+## Seven things that are easy to get wrong
 
 1. **`IupSetAttribute` does not copy its value.** From JavaScript the string is a temporary, so the
    attribute dangles. This module does not even declare the symbol; every write goes through
@@ -172,7 +173,12 @@ source — the window-close path. All three were invisible to a click-only test.
    use-after-free.
 5. **Callbacks leak unless closed.** `ffi.Callback` has no finalizer; the glue closes each one on
    destroy and on quit.
-6. **A `TITLE` write resets a label's cell style.** The Cocoa driver replaces attributed text with a
+6. **Events queue while JavaScript runs.** A click that arrives during a drain sits in `NSApp`'s
+   queue, and the run loop's event source does not signal for it — so without a flush before
+   sleeping, delivery stalls until an unrelated wake and then arrives in a burst. This is what
+   rapid clicking exposed: multi-second gaps between trampolines while every drain was 2–6 ms.
+   `gui_wait_until` now calls `IupFlush()` before blocking and after the run loop returns.
+7. **A `TITLE` write resets a label's cell style.** The Cocoa driver replaces attributed text with a
    plain string, dropping the font and paragraph style; and IUP skips a setter whose value is
    unchanged, so re-setting the same `FONT` does nothing. The binding clears then re-applies `FONT`
    and `ALIGNMENT` after every `TITLE` write, which restores both. Size the font to the space the

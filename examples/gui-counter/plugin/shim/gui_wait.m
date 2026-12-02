@@ -71,6 +71,14 @@ int gui_wait_until(int ms, int waker_fd, int signal_fd)
                 CFFileDescriptorEnableCallBacks(g_waker, kCFFileDescriptorReadCallBack);
         }
 
+        /* Dispatch anything already queued before sleeping. A click that arrives while JavaScript
+           is running sits in NSApp's queue; the run loop's event source may not signal for it, so
+           without this flush the click waits for an unrelated wake — the multi-second gaps the
+           timestamped run showed, with bursts afterwards. */
+        IupFlush();
+        if (gui_queue_count() > 0)
+            return 1;
+
         /* NSRunLoop, not CFRunLoopRunInMode: the latter does not service NSTimers the way the
            AppKit run loop does, so IUP's timers starved while clicks (sources) worked. */
         NSDate* deadline = (ms < 0)
@@ -79,10 +87,8 @@ int gui_wait_until(int ms, int waker_fd, int signal_fd)
         CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
         [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:deadline];
 
-        /* The run loop serviced a source or a timer; let IUP turn at most one queued NSEvent into a
-           callback, which the shim enqueues. */
-        if (getenv("GUI_NO_STEP") == NULL)
-            IupLoopStep();
+        /* The run loop serviced a source or a timer; dispatch what it left queued. */
+        IupFlush();
 
         if (getenv("GUI_WAIT_DEBUG") != NULL)
         {

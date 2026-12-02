@@ -135,6 +135,8 @@ int gui_queue_count(void)
 /* Deliver the queue. Called from JavaScript as a loop turn, never from inside a trampoline. */
 void gui_drain(void)
 {
+    if (getenv("GUI_WAIT_DEBUG") != NULL && g_pending_count > 0)
+        fprintf(stderr, "[drain] t=%.1f items=%d\n", gui_now_ms(), g_pending_count);
     while (g_pending_count > 0)
     {
         GuiPending pending = g_pending[0];
@@ -156,7 +158,7 @@ static int gui_offer(Ihandle* element, const char* callback, int fallback)
     if (entry)
         gui_enqueue(entry->msg, entry->callback);
     if (getenv("GUI_WAIT_DEBUG") != NULL)
-        fprintf(stderr, "[trampoline] %p %s queued=%d\n", (void*)element, callback, gui_queue_count());
+        fprintf(stderr, "[trampoline] t=%.1f %s queued=%d\n", gui_now_ms(), callback, gui_queue_count());
     return fallback;
 }
 
