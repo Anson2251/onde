@@ -1300,6 +1300,7 @@ dependencies = [
  "oxc_span 0.48.2",
  "serde_json",
  "tempfile",
+ "xxhash-rust",
  "zstd",
 ]
 

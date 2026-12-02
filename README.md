@@ -280,6 +280,20 @@ Median 4.6x. QuickJS has no JIT and no generational nursery, so allocation-heavy
 most. For a CLI, a build step or a request handler with light logic that is decent; for a bundler,
 a minifier or a 10 MB JSON transform it is the wrong runtime.
 
+### Startup
+
+A large CommonJS entry is parsed before any of it runs, and that parse is most of a CLI's startup.
+`ONDE_COMPILE_CACHE=<dir>` keeps the resulting QuickJS bytecode and reuses it on the next run: the
+source is hashed (xxh3-128) and parsed only on a miss. Entries are keyed by the file's path and
+content and by the engine build, so a different onde binary simply misses; writes are serialized
+with an advisory lock, so several onde processes can share one directory. The directory is
+executable content, so it must be one this user owns with no group or world access — otherwise the
+cache is ignored.
+
+Measured on the 2.5 MB Diogenes bundle, `onde cli.cjs --help` takes about 470 ms cold and 197 ms
+warm (10.1 MiB of bytecode, 4.2x the source). Files under 4 KiB are not worth an entry, and a
+compiled app does not need any of this: `ondec` turns the parse into a build step.
+
 ## One small executable
 
 `ondec` packages an app as a single program: it bundles the sources with rolldown, compiles every

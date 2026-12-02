@@ -28,11 +28,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use ln_engine::{cjs_wrapper, js};
+use ln_engine::js;
 use ln_modules::url as file_url;
 use ln_modules::{Kind, Resolution};
 use ln_perm::{Capability, Request};
 
+use crate::compile_cache::CompileCache;
 #[cfg(feature = "node-net")]
 use crate::handles::HandleBridge;
 use crate::host_error::{
@@ -52,8 +53,8 @@ mod crypto;
 mod dns;
 #[cfg(feature = "ffi")]
 pub(crate) mod ffi;
-pub(crate) mod loop_sources;
 mod fs;
+pub(crate) mod loop_sources;
 #[cfg(feature = "node-net")]
 mod net;
 mod proc;
@@ -76,6 +77,8 @@ pub(crate) struct HostState {
     pub stop: Rc<Cell<bool>>,
     pub start: Instant,
     pub modules: Rc<ModuleRuntime>,
+    /// The file-level bytecode cache (`ONDE_COMPILE_CACHE`), if enabled and usable.
+    pub compile_cache: Option<Rc<CompileCache>>,
     /// The async-op bridge: shared result slots, abort flags and the offload pool.
     pub ops: Rc<OpBridge>,
     /// The isolate's permission policy. Host calls that are not an `Op` gate through it.
@@ -798,25 +801,22 @@ pub(crate) fn install<'js>(
         )?,
     )?;
 
+    let compile_cache = state.compile_cache.clone();
     loader.set(
         "evalCjs",
         js::Function::new(
             ctx.clone(),
-            |ctx: js::Ctx<'js>,
-             filename: String,
-             source: String,
-             exports: js::Value<'js>,
-             require: js::Value<'js>,
-             module: js::Value<'js>,
-             dirname: String|
-             -> js::Result<()> {
+            move |ctx: js::Ctx<'js>,
+                  filename: String,
+                  source: String,
+                  exports: js::Value<'js>,
+                  require: js::Value<'js>,
+                  module: js::Value<'js>,
+                  dirname: String|
+                  -> js::Result<()> {
                 let result: js::Result<()> = (|| {
-                    let mut options = js::context::EvalOptions::default();
-                    options.global = true;
-                    options.strict = false;
-                    options.filename = Some(filename.clone());
                     let function: js::Function =
-                        ctx.eval_with_options(cjs_wrapper(&source), options)?;
+                        eval_cjs(&ctx, compile_cache.as_deref(), &filename, &source)?;
                     // Node calls the wrapper with `this === module.exports`; arguments are
                     // appended after the receiver, so use the explicit Args builder.
                     let mut args = js::function::Args::new(ctx.clone(), 5);
@@ -902,6 +902,37 @@ pub(crate) fn install<'js>(
     ctx.globals().set("__ln_loader", loader)?;
     ctx.globals().set("__ln_host", host)?;
     Ok(())
+}
+
+/// Compile or fetch the CommonJS wrapper for one file.
+///
+/// The cache is consulted first; a hit is only a hit if this engine can instantiate the entry,
+/// so a corrupt or foreign blob falls back to compiling the source and is then replaced. A miss
+/// compiles once and publishes the result — the bytecode written is the bytecode just evaluated,
+/// because `cjs_function` splits compilation from the call rather than parsing twice.
+fn eval_cjs<'js>(
+    ctx: &js::Ctx<'js>,
+    cache: Option<&CompileCache>,
+    filename: &str,
+    source: &str,
+) -> js::Result<js::Function<'js>> {
+    if let Some(bytes) = cache.and_then(|cache| cache.get(filename, source)) {
+        match ln_engine::compile::cjs_function_from_bytecode(ctx, &bytes) {
+            Ok(function) => return Ok(function),
+            // The entry is not readable by this engine after all (a stale writer, a truncated
+            // file, a format change). Drop the exception and take the source path; the miss
+            // rewrites the entry below.
+            Err(_) => {
+                let _ = ctx.catch();
+            }
+        }
+    }
+
+    let (function, bytecode) = ln_engine::compile::cjs_function(ctx, source, filename)?;
+    if let Some(cache) = cache {
+        cache.put(filename, source, &bytecode);
+    }
+    Ok(function)
 }
 
 /// The keys `__ln_loader` must carry (ADR-0011 §5.4.1). Kept next to the install so the debug

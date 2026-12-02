@@ -47,6 +47,7 @@ const SOURCE_COMPLETION_LIMIT: u64 = 1 << 41;
 mod args;
 mod async_hooks;
 mod bootstrap;
+mod compile_cache;
 #[cfg(feature = "node-net")]
 mod handles;
 mod host;
@@ -63,6 +64,7 @@ mod workers;
 pub use report::render_uncaught;
 
 use async_hooks::AsyncTracker;
+use compile_cache::CompileCache;
 #[cfg(feature = "node-net")]
 use handles::HandleBridge;
 use host::HostState;
@@ -455,6 +457,9 @@ pub struct Isolate {
     loop_sources: Rc<host::loop_sources::LoopState>,
     dispatcher: Option<Dispatcher>,
     modules: Rc<ModuleRuntime>,
+    /// The file-level bytecode cache (`ONDE_COMPILE_CACHE`), shared by every isolate this
+    /// process starts. `None` when disabled, unusable, or the variable is unset.
+    compile_cache: Option<Rc<CompileCache>>,
     /// The async-op bridge: pool, result slots and abort flags.
     ops: Rc<OpBridge>,
     /// The policy every gate asks (ADR-0011). Cloned into the pool and host state.
@@ -553,6 +558,7 @@ impl Isolate {
             std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             permit.clone(),
         );
+        let compile_cache = CompileCache::from_env().map(Rc::new);
         // Compiled mode is decided here, before any module can load: the loader reads this flag
         // on every resolution, and a payload that fails the engine check must stop the process
         // before the bootstrap (or anything else) can ask for a module.
@@ -654,6 +660,7 @@ impl Isolate {
             loop_sources,
             dispatcher: None,
             modules,
+            compile_cache,
             ops,
             permit: permit.clone(),
             #[cfg(feature = "node-net")]
@@ -710,6 +717,7 @@ impl Isolate {
             stop: self.stop.clone(),
             start: self.start,
             modules: self.modules.clone(),
+            compile_cache: self.compile_cache.clone(),
             workers: self.workers.clone(),
             signals: self.signals.clone(),
             procs: self.procs.clone(),

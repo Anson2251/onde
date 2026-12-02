@@ -47,7 +47,16 @@ fn main() {
     println!("empty runtime+context: {}\n", us(base));
     println!(
         "{:<26} {:>9} {:>9} {:>7} {:>7} {:>10} {:>9} {:>10} {:>10} {:>7}",
-        "file", "source", "sha256", "xxh3", "blake3", "cjs parse", "fill", "hit(copy)", "hit(rom)", "bc/src"
+        "file",
+        "source",
+        "sha256",
+        "xxh3",
+        "blake3",
+        "cjs parse",
+        "fill",
+        "hit(copy)",
+        "hit(rom)",
+        "bc/src"
     );
 
     for path in paths {

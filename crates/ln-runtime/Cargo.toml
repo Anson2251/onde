@@ -43,6 +43,10 @@ ln-payload = { path = "../ln-payload" }
 zstd = { version = "0.13", optional = true }
 # `memchr`-class byte search for Buffer.indexOf/lastIndexOf (already in the graph).
 memchr = "2"
+# The compile cache's content key. xxh3-128 runs at memory speed (16 GB/s here, against 140 MB/s
+# for the sha2 crate), which is what keeps hashing off the startup profile; 64 bits would be
+# collidable, and a collision in a shared cache directory is a wrong-code bug.
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 # The standard base64 encoder/decoder; already in the graph through the TLS/payload stack. The
 # Node-lenient sanitizer in front of the decoder stays local (see host/codec.rs), because Node's
 # decode is not RFC 4648.

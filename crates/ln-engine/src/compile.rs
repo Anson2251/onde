@@ -264,3 +264,98 @@ impl js::loader::Loader for StubLoader {
         js::Module::declare(ctx.clone(), name, "export {};")
     }
 }
+
+// --- the runtime's CommonJS path ---------------------------------------------------------------
+
+/// Compile the CommonJS wrapper in the running context, returning the function and the bytecode
+/// that reproduces it.
+///
+/// This is `evalCjs` with compilation split from the call, so a caller can keep the bytecode for a
+/// later load. The flags are the ones `Ctx::eval_with_options` uses for that host function
+/// (`JS_EVAL_TYPE_GLOBAL`, sloppy mode) and the text is [`crate::cjs_wrapper`], so the bytecode is
+/// what the source path compiles. A syntax error leaves the engine's exception pending: the
+/// caller's `CatchResultExt` renders it exactly as it renders the source path today.
+pub fn cjs_function<'js>(
+    ctx: &js::Ctx<'js>,
+    source: &str,
+    filename: &str,
+) -> js::Result<(js::Function<'js>, Vec<u8>)> {
+    let wrapped = CString::new(crate::cjs_wrapper(source))?;
+    let name = CString::new(filename)?;
+    let raw = ctx.as_raw().as_ptr();
+
+    // SAFETY: `ctx` is live; both C strings outlive the call and `JS_Eval` copies the source it
+    // keeps. `COMPILE_ONLY` is what stops the wrapper from running here.
+    let object = unsafe {
+        js::qjs::JS_Eval(
+            raw,
+            wrapped.as_ptr(),
+            wrapped.as_bytes().len() as _,
+            name.as_ptr(),
+            (js::qjs::JS_EVAL_TYPE_GLOBAL | js::qjs::JS_EVAL_FLAG_COMPILE_ONLY) as i32,
+        )
+    };
+    if unsafe { js::qjs::JS_IsException(object) } {
+        return Err(js::Error::Exception);
+    }
+
+    // SAFETY: `object` is a live function-bytecode value owned by this context, the one input
+    // `JS_WRITE_OBJ_BYTECODE` accepts; the writer only reads it.
+    let mut len: js::qjs::size_t = 0;
+    let buffer = unsafe {
+        js::qjs::JS_WriteObject(raw, &mut len, object, js::qjs::JS_WRITE_OBJ_BYTECODE as i32)
+    };
+    if buffer.is_null() {
+        // The write raised; free the compiled function before reporting.
+        unsafe { js::qjs::JS_FreeValue(raw, object) };
+        return Err(js::Error::Exception);
+    }
+    // SAFETY: the engine allocated `len` bytes; copy them out, then release the buffer with the
+    // matching allocator.
+    let bytes = unsafe { std::slice::from_raw_parts(buffer, len as usize) }.to_vec();
+    unsafe { js::qjs::js_free(raw, buffer.cast()) };
+
+    // SAFETY: `JS_EvalFunction` takes ownership of the bytecode object on every path (it frees
+    // it), so it must not be wrapped in a `Value` and must not be freed here.
+    let value = unsafe { js::qjs::JS_EvalFunction(raw, object) };
+    if unsafe { js::qjs::JS_IsException(value) } {
+        return Err(js::Error::Exception);
+    }
+    // SAFETY: `value` is a fresh owned value from this context; the wrapper evaluates to the
+    // function expression, so it is callable.
+    let value = unsafe { js::Value::from_raw(ctx.clone(), value) };
+    Ok((js::Function::from_value(value)?, bytes))
+}
+
+/// Instantiate a CommonJS wrapper from bytecode produced by [`cjs_function`].
+///
+/// The bytes must be a script this engine build wrote: `JS_ReadObject` validates the stream's
+/// version and checksum but otherwise trusts it (quickjs.h warns that a hostile stream can
+/// corrupt the engine), so a cache entry is only as trustworthy as the directory holding it.
+pub fn cjs_function_from_bytecode<'js>(
+    ctx: &js::Ctx<'js>,
+    bytes: &[u8],
+) -> js::Result<js::Function<'js>> {
+    let raw = ctx.as_raw().as_ptr();
+    // SAFETY: `bytes` outlives the call; the reader bounds-checks the stream and raises on a bad
+    // version or checksum instead of reading out of bounds.
+    let object = unsafe {
+        js::qjs::JS_ReadObject(
+            raw,
+            bytes.as_ptr(),
+            bytes.len() as _,
+            js::qjs::JS_READ_OBJ_BYTECODE as i32,
+        )
+    };
+    if unsafe { js::qjs::JS_IsException(object) } {
+        return Err(js::Error::Exception);
+    }
+    // SAFETY: as in `cjs_function`, `JS_EvalFunction` consumes the object on every path.
+    let value = unsafe { js::qjs::JS_EvalFunction(raw, object) };
+    if unsafe { js::qjs::JS_IsException(value) } {
+        return Err(js::Error::Exception);
+    }
+    // SAFETY: `value` is a fresh owned value from this context.
+    let value = unsafe { js::Value::from_raw(ctx.clone(), value) };
+    js::Function::from_value(value)
+}

@@ -35,6 +35,10 @@ are in the [README](../README.md); per-module compatibility and every deliberate
 - ESM↔CJS interop: `default = module.exports` plus statically scanned named exports; builtins are
   importable as `node:path` or `path`
 - `--check` compiles the entry without running it, with Node-shaped file/line/column/caret
+- The optional compile cache (`ONDE_COMPILE_CACHE`): CommonJS sources over 4 KiB are keyed by
+  `xxh3-128(path, source)` and by the engine stamp, published under a `0700` per-user directory
+  behind an advisory write lock, and read back with `JS_ReadObject` + `JS_EvalFunction`; a damaged
+  or foreign entry is a miss, never an error
 
 ### Tier 0 stdlib — M2
 
