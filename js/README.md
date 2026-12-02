@@ -44,8 +44,10 @@ js/
     ffi.js            onde:ffi: types, Ptr, Struct, Callback, JSON codecs
     stream-web.js     stream/web: the WHATWG classes from the vendored polyfill
     internal/web/streams.js  adapter + re-vendor export check
+    diagnostics_channel.js  channels + tracingChannel (vendored dc-browser)
   vendor/
     web-streams-polyfill/  the pinned MIT WHATWG stream classes (byte-identical) [M11]
+    dc-browser/            the pinned MIT diagnostics_channel build (byte-identical)
 ```
 
 `ffi.js` is the one module under the `onde:` namespace rather than `node:`. It is registered by

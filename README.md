@@ -420,9 +420,11 @@ lifecycle scripts, `.bin` links, peer and native dependencies, and the full scop
 [docs/tuckbox.md](docs/tuckbox.md).
 
 The real npm gets further than a demo usually does: `onde "$(command -v npm)" --help` prints npm
-11.20's help with no version warning. A command that walks the tree, `npm ls`, stops at
-`node:diagnostics_channel`, which [docs/compat.md](docs/compat.md) lists as a 1.1 candidate. That
-is the honest line: the CLI loads and runs, the module it needs for real work is not there yet.
+11.20's help with no version warning. A command that walks the tree, `npm ls`, now gets past
+`node:diagnostics_channel` (landed 2026-12-01) and stops in minipass on
+`class Minipass extends require('stream')`: Node's `require('stream')` is the legacy `Stream`
+constructor, onde's is an object of classes. That is the honest line: the CLI loads and runs, and
+the next gap is the stream module's export shape.
 
 ## Why
 
@@ -474,9 +476,9 @@ reach the source, which for this repository is a URL.
 under `js/` and the `tuckbox` demo. Take them anywhere, including into closed-source products, as
 long as the copyright notice travels with them. The `js/` files are embedded into the binary at
 build time, so a shipped `onde` is a mixed work: MPL-2.0 for the Rust crates, MIT for the
-JavaScript. `js/vendor/web-streams-polyfill/` holds one third-party file, the pinned MIT
-`web-streams-polyfill` 4.5.1 build, unmodified; its notice is in the file and in the `LICENSE`
-beside it, so the split is unchanged.
+JavaScript. `js/vendor/` holds two third-party builds, both MIT and unmodified: the pinned
+`web-streams-polyfill` 4.5.1 and `dc-browser` 1.0.4. Their notices are in the files and in the
+`LICENSE` beside each, so the split is unchanged.
 
 The full texts are [LICENSE](LICENSE) (MPL-2.0, canonical copy from mozilla.org) and
 [LICENSE-MIT](LICENSE-MIT).
@@ -486,7 +488,7 @@ In practice:
 - Embedding onde in a closed-source product is allowed; your own code stays yours.
 - Forking onde and shipping a closed-source distribution is not.
 - Every third-party dependency of this tree is permissive or MPL-2.0 (`deny.toml` covers the Rust
-  graph; the one vendored JavaScript file is MIT), so
+  graph; the two vendored JavaScript builds are MIT), so
   the MPL-2.0 crates combine cleanly with all of them, and downstream projects under MIT, Apache-2.0
   or GPL can depend on these crates without adopting MPL-2.0 for their own files.
 

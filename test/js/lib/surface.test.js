@@ -79,6 +79,19 @@ try {
 }
 check("D92 message text", streamMessage, "TypeError: First parameter is not an object.");
 
+// --- diagnostics_channel: the classic surface, and the Node 26 names it does not have (D94) ----
+
+const diagnostics = require("diagnostics_channel");
+check("diagnostics_channel exports channel", typeof diagnostics.channel, "function");
+check("diagnostics_channel exports tracingChannel", typeof diagnostics.tracingChannel, "function");
+check("boundedChannel is absent (D94)", diagnostics.boundedChannel, undefined);
+check("BoundedChannel is absent (D94)", diagnostics.BoundedChannel, undefined);
+check(
+    "Channel#withStoreScope is absent (D94)",
+    diagnostics.Channel.prototype.withStoreScope,
+    undefined,
+);
+
 delete globalThis.ReadableStream;
 check("delete removes the stream global", typeof globalThis.ReadableStream, "undefined");
 

@@ -87,6 +87,7 @@ pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
         "test" => bundled_js!("lib/test.js"),
         "buffer" => bundled_js!("lib/buffer.js"),
         "constants" => bundled_js!("lib/constants.js"),
+        "diagnostics_channel" => bundled_js!("lib/diagnostics_channel.js"),
         #[cfg(feature = "node-crypto")]
         "crypto" => bundled_js!("lib/crypto.js"),
         #[cfg(feature = "node-net")]
@@ -130,6 +131,7 @@ pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
         "vendor/web-streams-polyfill/ponyfill" => {
             bundled_js!("vendor/web-streams-polyfill/ponyfill.js")
         }
+        "vendor/dc-browser" => bundled_js!("vendor/dc-browser/index.js"),
         "internal/process" | "process" => bundled_js!("lib/process.js"),
         "internal/globals" | "globals" => bundled_js!("lib/globals.js"),
         "internal/textcodec" | "textcodec" => bundled_js!("lib/textcodec.js"),

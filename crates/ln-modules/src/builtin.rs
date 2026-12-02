@@ -18,6 +18,7 @@ pub const BUILTINS: &[&str] = &[
     "console",
     "constants",
     "crypto",
+    "diagnostics_channel",
     "dns",
     "events",
     "fs",
