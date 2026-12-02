@@ -20,3 +20,12 @@ rquickjs = { version = "0.14", features = ["loader"] }
 libc = "0.2"
 # The ABI stamp: the identity of the engine build, shared with `ondec` and the archive.
 ln-abi = { path = "../ln-abi" }
+
+[dev-dependencies]
+# Measurement harness only (examples/bytecode_cost.rs): what a content-keyed cache pays to hash,
+# against what the parser and `JS_ReadObject` cost for the same source.
+sha2 = "0.10"
+# The fast non-cryptographic candidate for the same key (xxh3-128).
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+# The other fast candidate already in the workspace lockfile.
+blake3 = "1"

@@ -1201,9 +1201,12 @@ dependencies = [
 name = "ln-engine"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "libc",
  "ln-abi",
  "rquickjs",
+ "sha2",
+ "xxhash-rust",
 ]
 
 [[package]]
