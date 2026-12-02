@@ -206,28 +206,36 @@ pub fn bundle(options: &Options) -> Result<Bundle, String> {
 
 /// Make a bundled CommonJS entry run.
 ///
-/// A CJS program typically ends with `if (require.main === module) main()`. After bundling to ESM
-/// there is no `module`, so that comparison is false and the program exits silently — verified
-/// with Node running the same bundle, so this is the conversion, not onde. In a compiled app the
-/// entry *is* the main module, so the honest answer is `true`; only the entry chunk is touched,
-/// and only for the exact guard expression inside an `if`.
+/// A CJS program typically ends with `if (require.main === module) main()` — or, after
+/// minification, `require.main===module&&main()`. After bundling to ESM there is no `module`, so
+/// that comparison is false and the program exits silently — verified with Node running the same
+/// bundle, so this is the conversion, not onde. In a compiled app the entry *is* the main module, so
+/// the honest answer is `true`; only the entry chunk is touched, and every spelling of the guard is
+/// replaced wherever it appears (the comparison is true in the entry by definition).
+///
+/// The `__require` spellings are listed first: `require.main === module` is a substring of
+/// `__require.main === module`, and replacing the short one first would leave `__true` behind.
+/// `require.main === void 0`, which library code uses to detect a bundled main, is left alone.
 fn rewrite_cjs_main_guard(code: &str) -> (String, bool) {
-    const GUARDS: [&str; 3] = [
+    const GUARDS: [&str; 8] = [
         "__require.main === module",
+        "__require.main===module",
+        "module === __require.main",
+        "module===__require.main",
         "require.main === module",
+        "require.main===module",
         "module === require.main",
+        "module===require.main",
     ];
+    let mut out = code.to_owned();
+    let mut changed = false;
     for guard in GUARDS {
-        let needle = format!("if ({guard})");
-        if let Some(index) = code.find(&needle) {
-            let mut out = String::with_capacity(code.len());
-            out.push_str(&code[..index]);
-            out.push_str("if (true)");
-            out.push_str(&code[index + needle.len()..]);
-            return (out, true);
+        if out.contains(guard) {
+            out = out.replace(guard, "true");
+            changed = true;
         }
     }
-    (code.to_owned(), false)
+    (out, changed)
 }
 
 fn is_module_filename(filename: &str) -> bool {
@@ -381,6 +389,52 @@ mod tests {
         assert!(
             chunk.code.contains("if (true)"),
             "the entry guard must be rewritten: {}",
+            chunk.code
+        );
+        assert!(
+            bundle.warnings.iter().any(|w| w.contains("require.main")),
+            "the rewrite is reported: {:?}",
+            bundle.warnings
+        );
+    }
+
+    #[test]
+    fn a_minified_commonjs_entry_guard_is_rewritten_as_an_expression() {
+        // The shape a rolldown bundle emits for `if (require.main === module) main()`: no spaces
+        // and no `if`. It used to slip through and the compiled app exited silently.
+        let dir = fixture(&[
+            ("package.json", r#"{"name":"cli","type":"commonjs"}"#),
+            (
+                "cli.cjs",
+                "function main() { console.log('ran'); }\n\
+                 require.main===module&&main();\n\
+                 require.main===void 0;\n",
+            ),
+        ]);
+        let bundle = bundle(&Options {
+            entries: vec![dir.path().join("cli.cjs")],
+            ..Default::default()
+        })
+        .expect("bundles");
+        let chunk = &bundle.chunks[0];
+        assert!(
+            !chunk.code.contains("require.main===module"),
+            "the minified guard must be rewritten: {}",
+            chunk.code
+        );
+        assert!(
+            chunk.code.contains("true"),
+            "the guard becomes true: {}",
+            chunk.code
+        );
+        assert!(
+            chunk.code.contains("__require.main"),
+            "the bundled-main probe must survive: {}",
+            chunk.code
+        );
+        assert!(
+            !chunk.code.contains("__true"),
+            "the __require spelling must not be split by the shorter guard: {}",
             chunk.code
         );
         assert!(

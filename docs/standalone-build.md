@@ -959,15 +959,19 @@ The CJS behaviours that cannot survive hoisting are documented rather than paper
 onde's loader.
 
 One of those is not rare, and it is worth naming precisely because it produces a **silent**
-failure. A CJS CLI usually ends with `if (require.main === module) main()`. After conversion to ESM
-there is no `module`, so `__require.main === module` is false and the program exits 0 having done
-nothing — verified with Node running the same bundle, so this is the CJS→ESM conversion, not onde.
-`ondec` therefore rewrites that exact guard in the **entry chunk only** to `true` and prints a
-warning; a compiled entry is the main module, so that is the honest value. Two things follow:
+failure. A CJS CLI usually ends with `if (require.main === module) main()`, and a minifier turns it
+into the expression `require.main===module&&main()`; a rolldown bundle of Diogenes' CLI uses exactly
+that shape. After conversion to ESM there is no `module`, so the comparison is false and the program
+exits 0 having done nothing — verified with Node running the same bundle, so this is the CJS→ESM
+conversion, not onde. `ondec` therefore replaces every spelling of the comparison in the **entry
+chunk only** with `true` and prints a warning; a compiled entry is the main module, so that is the
+honest value. Two things follow:
 
 - the rewrite is a bridge, not the design. It is a text substitution on generated code, scoped to
-  the entry and to the three spellings of the guard (`__require.main === module`,
-  `require.main === module`, `module === require.main`).
+  the entry; it covers every occurrence of `__require.main === module`, `require.main === module`
+  and `module === require.main` (spaced or minified) anywhere in the entry chunk, not just inside
+  `if (...)`, because the expression form is what bundles actually emit. `require.main === void 0`,
+  the bundled-main probe library code uses, is left alone.
 - the principled fix is a **CJS payload kind**: bundle a CJS entry as CJS, store it as such, and
   run it through the runtime's existing CommonJS loader (which sets `require.main` properly).
   That reverses "always ESM" for the entry only, and is the right follow-up if CJS CLIs keep
