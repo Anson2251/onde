@@ -644,20 +644,26 @@ flag is a CLI error, not a silent allow.
 
 ## M11 — Web platform: fetch and WebSocket (1.1, 10 w)
 
-**Status: planned (2026-11-29).** Target 1.1, after M9. [m11-plan.md](m11-plan.md) is the contract;
-[ADR-0013](adr/0013-web-platform.md) is the decision.
+**Status: in progress (2026-12-01): WP1 landed.** Target 1.1, after M9.
+[m11-plan.md](m11-plan.md) is the contract; [ADR-0013](adr/0013-web-platform.md) is the decision.
+`node:stream/web` and the five lazy global stream classes are in the tree; everything else is still
+planned.
 
 Node ships a browser-shaped web platform as globals; onde ships none of it. M11 adds `fetch`,
 `Headers`, `Request`, `Response`, `FormData`, `Blob`, `File`, the Web Streams classes, the text and
 compression streams, and a `WebSocket` client with subprotocols, fragmentation, ping/pong, a close
 handshake and `permessage-deflate`. The implementation is JavaScript over the existing
 `net`/`tls`/`http`/`https` transport; Rust gains one capability, streaming gzip/deflate state in
-`ln-zlib`, so `Response.body` decodes while it streams instead of buffering the body.
+`ln-zlib`, so `Response.body` decodes while it streams instead of buffering the body. The Web Streams
+state machines are the pinned `web-streams-polyfill` 4.5.1 build (MIT, vendored unchanged), not
+hand-written; the [spike](research/web-streams-polyfill-2026-12-01.md) shows byte-identical behavior
+on Node and onde, and the globals are lazy accessors because the build costs ≈3 ms to load (D93).
 
-What it deliberately does not add: an undici dispatcher/proxy surface (D82), context-taking
-`permessage-deflate` (D83), async resource ids for fetch/WebSocket (D84, extending D57), clone/transfer
-for `Blob`/`File`/`FormData` (D85), and unbounded internal buffering (D86). Each enters `compat.md`
-with a test when the code lands.
+What it deliberately does not add: an undici dispatcher/proxy surface (D87), context-taking
+`permessage-deflate` (D88), async resource ids for fetch/WebSocket (D89, extending D57), clone/transfer
+for `Blob`/`File`/`FormData` (D90), unbounded internal buffering (D91), Node's Web Streams validation
+message text (D92) and eager global data properties (D93). Each enters `compat.md` with a test when
+the code lands.
 
 The exit criteria are the eleven in [m11-plan.md](m11-plan.md#132-milestone-exit-criteria):
 differential JS suites, a Node-recorded conformance corpus, permission and feature-matrix tests,
@@ -750,4 +756,4 @@ it is 150 LOC of C plus binding regeneration, and the cost is in the rebase disc
   stepping stone to it: `onde:ffi` calls C symbols, not `napi_*` entry points.
 - Browser APIs beyond what M11 ships: `EventSource`, `WebSocketStream`, transferable streams,
   HTTP/2 fetch and the WebCrypto `crypto` global (a separate candidate). The undici
-  dispatcher/proxy surface is excluded too (D82).
+  dispatcher/proxy surface is excluded too (D87).

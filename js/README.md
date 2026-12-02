@@ -42,6 +42,10 @@ js/
     readline-promises.js readline/promises
     sqlite.js         Database, Statement, SQLTagStore, constants, backup
     ffi.js            onde:ffi: types, Ptr, Struct, Callback, JSON codecs
+    stream-web.js     stream/web: the WHATWG classes from the vendored polyfill
+    internal/web/streams.js  adapter + re-vendor export check
+  vendor/
+    web-streams-polyfill/  the pinned MIT WHATWG stream classes (byte-identical) [M11]
 ```
 
 `ffi.js` is the one module under the `onde:` namespace rather than `node:`. It is registered by
@@ -50,6 +54,11 @@ js/
 Each `lib/*.js` is a **CommonJS module**: `"use strict";`, `module.exports = ...`, no top-level
 `await`, no import syntax. Stdlib modules may `require()` other stdlib modules by bare name
 (`require("events")`); the runtime's CJS loader resolves those to the embedded sources.
+
+`vendor/` is the exception to "readable source you can edit": it holds third-party files exactly as
+published, with their upstream license and a `README.md` naming the version, the npm integrity and
+the SHA-256. A vendored file is not patched; it is replaced wholesale on the next pin, and the build
+still parses and re-minifies it like every other file under `js/`.
 
 ## Host contract (`globalThis.__ln_host`)
 

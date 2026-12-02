@@ -768,9 +768,10 @@ The test weight moves off the runtime and onto the installer, which is the point
   cannot tell a built-in plugin from an installed one except through `list()`. That is the `#include`
   property, and the price is that a project cannot replace a shipped plugin's id (§3.3).
 * **tuckbox loses its "small npm" framing** and gains a narrower, complete one.
-* **`compat.md` gains a row.** FFI landed as D81 and M11 reserves D82–D86, so a plugin divergence
-  takes the next free number (D87 at the time of writing) when it is implemented. The earlier claim
-  in this ADR that FFI takes D80 and plugins D81 is superseded by the matrix.
+* **`compat.md` gains a row.** FFI landed as D81, the compatibility sweep took D82–D86, and M11
+  reserves D87–D93, so a plugin divergence takes the next free number after that block when it is
+  implemented. The earlier claim in this ADR that FFI takes D80 and plugins D81 is superseded by the
+  matrix.
 * **The roadmap gains an M12 row.** [roadmap.md](../roadmap.md) now carries M11 (web platform, 1.1)
   and M12 (this work, 1.2), and the decision log in its §6 needs a row for this ADR.
 * **One thing gets harder to explain and should be said plainly**: a plugin is not a sandbox, and

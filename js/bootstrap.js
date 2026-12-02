@@ -580,6 +580,50 @@
 
     g.global = g;
 
+    // --- web stream globals (lazy) --------------------------------------------------------------
+
+    // The classes come from the vendored web-streams-polyfill build (71.7 KB). Loading it at boot
+    // costs ~3.2 ms in a release build, which alone would exceed the +0.5 ms cold-start budget, so
+    // the five globals Node installs are accessors: the first read loads the module and replaces the
+    // accessor with a data property, exactly as Node's property behaves afterwards (compat D93).
+    function installLazyGlobal(name, load) {
+        Object.defineProperty(g, name, {
+            configurable: true,
+            enumerable: false,
+            get() {
+                const value = load();
+                Object.defineProperty(g, name, {
+                    value,
+                    writable: true,
+                    enumerable: false,
+                    configurable: true,
+                });
+                return value;
+            },
+            set(value) {
+                Object.defineProperty(g, name, {
+                    value,
+                    writable: true,
+                    enumerable: false,
+                    configurable: true,
+                });
+            },
+        });
+    }
+
+    // Read through the internal adapter, not the public `stream/web` object: a user who mutates the
+    // module's exports must not be able to change what the global resolves to.
+    const webStreams = () => loader.requireBuiltin("internal/web/streams");
+    for (const name of [
+        "ReadableStream",
+        "WritableStream",
+        "TransformStream",
+        "ByteLengthQueuingStrategy",
+        "CountQueuingStrategy",
+    ]) {
+        if (typeof g[name] === "undefined") installLazyGlobal(name, () => webStreams()[name]);
+    }
+
     g.setTimeout = (callback, after, ...args) => timeout(callback, after, args, false);
     g.setInterval = (callback, after, ...args) => timeout(callback, after, args, true);
     g.clearTimeout = clearTimer;

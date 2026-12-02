@@ -185,9 +185,9 @@ the release cost of each flag; the numbers are in [Footprint](#footprint).
 | storage (after M7) | `sqlite`/`node:sqlite`: bundled SQLite 3.53.2, `Database`, `Statement`, `Session`/changesets, `SQLTagStore`, user-defined functions/aggregates, authorizer, virtual tables, extensions, `backup`, limits, serialize/deserialize |
 | native interop (M10) | `onde:ffi`: `dlopen` + libffi, declared or inferred calls, structs, callbacks, JSON envelopes; gated by `ffi.load` |
 | next (1.0) | compatibility sweep and packaging (M9) |
-| planned (1.1, M11) | `fetch`, `WebSocket`, Web Streams (`node:stream/web` + globals), text/compression streams, `Blob`/`File`/`FormData` — [m11-plan.md](docs/m11-plan.md) |
+| in progress (1.1, M11) | Web Streams core landed: `node:stream/web` + five lazy globals from the pinned MIT `web-streams-polyfill`; next are text/compression streams, `fetch`, `WebSocket`, `Blob`/`File`/`FormData` — [m11-plan.md](docs/m11-plan.md) |
 
-Per-module detail and all 82 deliberate divergences are in [docs/compat.md](docs/compat.md). The
+Per-module detail and every deliberate divergence are in [docs/compat.md](docs/compat.md). The
 full inventory, repo layout and every harness are in [docs/internals.md](docs/internals.md).
 
 ## Footprint
@@ -474,7 +474,9 @@ reach the source, which for this repository is a URL.
 under `js/` and the `tuckbox` demo. Take them anywhere, including into closed-source products, as
 long as the copyright notice travels with them. The `js/` files are embedded into the binary at
 build time, so a shipped `onde` is a mixed work: MPL-2.0 for the Rust crates, MIT for the
-JavaScript.
+JavaScript. `js/vendor/web-streams-polyfill/` holds one third-party file, the pinned MIT
+`web-streams-polyfill` 4.5.1 build, unmodified; its notice is in the file and in the `LICENSE`
+beside it, so the split is unchanged.
 
 The full texts are [LICENSE](LICENSE) (MPL-2.0, canonical copy from mozilla.org) and
 [LICENSE-MIT](LICENSE-MIT).
@@ -483,7 +485,8 @@ In practice:
 
 - Embedding onde in a closed-source product is allowed; your own code stays yours.
 - Forking onde and shipping a closed-source distribution is not.
-- Every third-party dependency of this tree is permissive or MPL-2.0 (enforced by `deny.toml`), so
+- Every third-party dependency of this tree is permissive or MPL-2.0 (`deny.toml` covers the Rust
+  graph; the one vendored JavaScript file is MIT), so
   the MPL-2.0 crates combine cleanly with all of them, and downstream projects under MIT, Apache-2.0
   or GPL can depend on these crates without adopting MPL-2.0 for their own files.
 

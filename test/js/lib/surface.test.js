@@ -20,6 +20,9 @@ function checkName(value, expected) {
     check(`name ${expected}`, typeof value === "function" ? value.name : undefined, expected);
 }
 
+// Capture the stream-global descriptor before anything can read it: the classes are lazy (D93).
+const lazyStreamDescriptor = Object.getOwnPropertyDescriptor(globalThis, "ReadableStream");
+
 const { EventEmitter, once } = require("events");
 const { Readable, Writable } = require("stream");
 const { Stats } = require("fs");
@@ -42,6 +45,42 @@ checkName(util.inspect, "inspect");
 checkName(path.join, "join");
 check("module exports keep their keys", typeof require("fs").readFile, "function");
 check("module exports keep their names", require("fs").readFile.name, "readFile");
+
+// --- web streams: lazy, then the vendored classes (D92, D93) ------------------------------------
+
+check("stream global starts as an accessor", typeof lazyStreamDescriptor.get, "function");
+check("stream global starts unloaded", lazyStreamDescriptor.value, undefined);
+
+// The setter replaces the accessor with a data property, like assignment to Node's writable field.
+globalThis.ReadableStream = function Assigned() {};
+check("assignment replaces the stream global", globalThis.ReadableStream.name, "Assigned");
+Object.defineProperty(globalThis, "ReadableStream", lazyStreamDescriptor);
+
+const ReadableStream = globalThis.ReadableStream;
+const loadedStreamDescriptor = Object.getOwnPropertyDescriptor(globalThis, "ReadableStream");
+check("stream global becomes a data property", typeof loadedStreamDescriptor.value, "function");
+check("stream global is writable", loadedStreamDescriptor.writable, true);
+check("stream global is non-enumerable like Node", loadedStreamDescriptor.enumerable, false);
+check("stream global is configurable", loadedStreamDescriptor.configurable, true);
+checkName(ReadableStream, "ReadableStream");
+checkName(globalThis.WritableStream, "WritableStream");
+checkName(globalThis.TransformStream, "TransformStream");
+check(
+    "stream/web exports the same class as the global",
+    require("stream/web").ReadableStream,
+    ReadableStream,
+);
+
+let streamMessage;
+try {
+    new ReadableStream(null);
+} catch (error) {
+    streamMessage = `${error.constructor.name}: ${error.message}`;
+}
+check("D92 message text", streamMessage, "TypeError: First parameter is not an object.");
+
+delete globalThis.ReadableStream;
+check("delete removes the stream global", typeof globalThis.ReadableStream, "undefined");
 
 console.log(failures === 0 ? "surface: ok" : `surface: ${failures} failed`);
 process.exitCode = failures === 0 ? 0 : 1;

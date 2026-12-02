@@ -80,6 +80,7 @@ pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
         "readline/promises" => bundled_js!("lib/readline-promises.js"),
         "stream" => bundled_js!("lib/stream.js"),
         "stream/promises" => bundled_js!("lib/stream-promises.js"),
+        "stream/web" => bundled_js!("lib/stream-web.js"),
         "tty" => bundled_js!("lib/tty.js"),
         "perf_hooks" => bundled_js!("lib/perf_hooks.js"),
         "string_decoder" => bundled_js!("lib/string_decoder.js"),
@@ -125,6 +126,10 @@ pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
         "internal/net" => bundled_js!("lib/internal/net.js"),
         "internal/worker" => bundled_js!("lib/internal/worker.js"),
         "internal/pipe" => bundled_js!("lib/internal/pipe.js"),
+        "internal/web/streams" => bundled_js!("lib/internal/web/streams.js"),
+        "vendor/web-streams-polyfill/ponyfill" => {
+            bundled_js!("vendor/web-streams-polyfill/ponyfill.js")
+        }
         "internal/process" | "process" => bundled_js!("lib/process.js"),
         "internal/globals" | "globals" => bundled_js!("lib/globals.js"),
         "internal/textcodec" | "textcodec" => bundled_js!("lib/textcodec.js"),

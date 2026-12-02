@@ -3,6 +3,7 @@
     "tuckbox/**",
     "onde-lab/**",
     "target/**",
-    "vendor/**"
+    "vendor/**",
+    "js/vendor/**"
   ]
 }

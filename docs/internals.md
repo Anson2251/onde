@@ -148,7 +148,10 @@ js/
                  net, internal/net, http, https, internal/http, tls,
                  dns, zlib, sqlite, child_process, internal/pipe,
                  worker_threads, internal/worker, readline,
-                 readline-promises, async_hooks, test
+                 readline-promises, async_hooks, test, stream-web,
+                 internal/web/streams
+  vendor/        web-streams-polyfill 4.5.1: the WHATWG stream classes,
+                 MIT, byte-identical to the published build          [M11]
 test/
   conformance/   256 cases: scheduler (M1), modules, stdlib,
                  fs, stream, zlib, sqlite, net, http, https,

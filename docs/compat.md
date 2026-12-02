@@ -21,6 +21,11 @@ rows (`async_hooks`, `AsyncLocalStorage`) are exercised by `test/async/run.sh` (
 propagation matrix, hook semantics and a 1M-promise retention check) and
 `test/conformance/async_hooks/`.
 
+**Web Streams increment (2026-12-01):** `node:stream/web` and the five global stream classes exist,
+built from the pinned MIT `web-streams-polyfill` 4.5.1 (D92, D93). `test/js/lib/stream-web.test.js`
+is green under Node and onde; `test/js/lib/surface.test.js` pins the lazy descriptor and the recorded
+message text. Text/compression streams, `fetch`, `WebSocket` and `Blob`/`FormData` are still M11.
+
 ## 1. What quickjs-ng 0.17.0 gives us
 
 Measured on the pinned engine (2026-11-13):
@@ -39,7 +44,7 @@ Measured on the pinned engine (2026-11-13):
 | `EventTarget`/`Event`/`DOMException` | 🔵 M2 | `js/lib/globals.js`; tree propagation is an extension (D27) |
 | `structuredClone` | 🔵 M2 | subset: plain data, Map/Set/Date/RegExp, buffers, typed arrays, cycles (D27) |
 | `crypto` (WebCrypto) | ⚪ | `subtle` in M7; `randomBytes`/hash are M3 ops |
-| `fetch`, `WebStreams` | ⚪ | M11 (1.1); [m11-plan.md](m11-plan.md) |
+| `fetch`, `WebStreams` | 🟡 | Web Streams core landed 2026-12-01 (pinned `web-streams-polyfill` 4.5.1, D92/D93); `fetch`, text/compression streams, `Blob`/`File`/`FormData` and `WebSocket` are still M11 |
 | `WebAssembly` | ⚪ | non-goal for 1.0, and it is the *global* that is the non-goal: Node gets it from V8, where it would be a whole engine here, and half of the surface is worse than none. wasm as a capability is a separate question ([wasm-plan.md](wasm-plan.md), `onde:wasm`) |
 | `performance` | 🟢 | engine object; `perf_hooks` wrapper in M3 |
 | `setTimeout`/`setInterval`/`setImmediate` | 🟢 M1 | ours: `ln-sched` heap + `ln-runtime` loop |
@@ -96,7 +101,7 @@ Measured on the pinned engine (2026-11-13):
 | `queueMicrotask` | 🟢 M6 | wrapper over the engine global: validates the argument like Node (`ERR_INVALID_ARG_TYPE`) and gives the callback its own async resource |
 | `fetch`, `Headers`, `Request`, `Response`, `FormData` | ⚪ | M11 (1.1): planned; [m11-plan.md](m11-plan.md) |
 | `Blob`, `File` | ⚪ | M11: planned; `node:buffer` exports them then |
-| `ReadableStream`, `WritableStream`, `TransformStream`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | ⚪ | M11: planned; also `node:stream/web` |
+| `ReadableStream`, `WritableStream`, `TransformStream`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | 🟡 M11 | landed 2026-12-01 from the pinned `web-streams-polyfill` 4.5.1; installed as lazy non-enumerable accessors (D93); also `node:stream/web` |
 | `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`, `DecompressionStream` | ⚪ | M11: planned; compression needs `node-zlib` |
 | `WebSocket`, `CloseEvent`, `MessageEvent`, `ErrorEvent` | ⚪ | M11: planned; `ws:`/`wss:`, subprotocols, `permessage-deflate` |
 
@@ -107,7 +112,7 @@ Measured on the pinned engine (2026-11-13):
 | `fs` | 🟡 | sync + callback: `readFile`, `writeFile`, `appendFile`, `copyFile`, `cp`, `mkdir` (recursive resolves the first created path), `mkdtemp`, `mkdtempDisposableSync`, `readdir` (`withFileTypes`, `recursive`), `opendir` (JS `Dir` over a materialized `readdir`), `rm`/`rmdir`, `unlink`, `rename`, `stat`/`lstat`/`fstat`, `statfs`, `access`, `chmod`/`chown`/`lchmod`/`lchown` (`lchmod` is `ENOSYS` off macOS, as in Node), `truncate`/`ftruncate`, `readlink`/`symlink`/`link`, `realpath` (+`.native`), `utimes`/`lutimes`, `open`/`close`/`read`/`write`/`readv`/`writev`, `fsync`/`fdatasync`, `exists`, `watchFile`/`unwatchFile` and `watch` (polling, D3), `createReadStream`/`createWriteStream`, `constants`, `Stats`/`StatsFs`/`Dirent`/`Dir` |
 | `fs/promises` | 🟡 | **not a mirror of `fs`** (D35): 31 functions, no `*Sync`, no fd-level top-level calls, `open` returns `FileHandle`, `watch` is an async iterator, `constants` is the same object as `fs.constants`; `readFile`/`writeFile`/`appendFile`/`stat` also accept a `FileHandle`; includes `lchmod`/`lchown`/`lutimes`/`statfs`/`mkdtempDisposable` |
 | `stream` | 🟡 | `Readable`/`Writable`/`Duplex`/`Transform`/`PassThrough`, `pipeline`, `finished`, `addAbortSignal`, `objectMode`, backpressure; the legacy surface old libraries call: `Stream.call(this)`/`Readable.call(this)`/`Writable.call(this)`/`Duplex.call(this)`/`Transform.call(this)`/`PassThrough.call(this)` on an existing object, `Stream.prototype.pipe`, and `duplexPair()`; `stream/promises` (`pipeline`, `finished`); no `readable-stream` internal parity. M11 adds `toWeb`/`fromWeb` |
-| `stream/web` | ⚪ | M11 (1.1): `ReadableStream`/`WritableStream`/`TransformStream`, both queuing strategies, BYOB, text and compression streams; also installed as globals |
+| `stream/web` | 🟡 M11 | landed 2026-12-01: the 13 core classes (default and byte streams, readers/writers, controllers, BYOB, both strategies) from the pinned `web-streams-polyfill` 4.5.1; `TextEncoderStream`/`TextDecoderStream`/`CompressionStream`/`DecompressionStream` are WP2 and not exported yet; the same classes are the globals |
 | `crypto` | 🟡 | `randomBytes`, `randomFill`/`randomFillSync`, `randomUUID`, `randomUUIDv7`, `randomInt`, `getRandomValues`, `createHash` (md5/sha1/sha224/sha256/sha384/sha512/sha512-224/sha512-256, `.copy()`), `createHmac`, one-shot `hash`, `timingSafeEqual`, `hkdf`/`hkdfSync`; no ciphers/keys/signatures, no `constants`/`getCiphers`; OpenSSL-only digests (SHA-3, BLAKE2, RIPEMD, SM3) are rejected and the gap is asserted in `crypto.oracle.js`; WebCrypto `subtle` in M7 |
 | `perf_hooks` | 🟡 | `performance.now`/`mark`/`measure`/`getEntries`, `hrtime`, approximate `eventLoopUtilization`; the `performance` global |
 | `tty` | 🟡 | `isatty`, `WriteStream`/`ReadStream` basics; backs `process.stdout`/`stderr`/`stdin` |
@@ -147,9 +152,9 @@ Measured on the pinned engine (2026-11-13):
 
 ## 3. Divergences (deliberate, tested)
 
-**Planned for M11 (1.1):** D82–D86 are specified in [m11-plan.md](m11-plan.md#15-planned-divergences).
-They are not rows below yet, because this section records only what a release can observe; each
-enters with its test when the code lands.
+**Planned for M11 (1.1):** D87–D91 are specified in [m11-plan.md](m11-plan.md#15-planned-divergences)
+and are not rows below yet; each enters with its test when the code lands. D92 and D93 landed with
+the Web Streams increment and are rows below. (D82–D86 are the sweep's rows, not M11's.)
 
 | ID | Divergence | Rationale | Test |
 |---|---|---|---|
@@ -247,6 +252,8 @@ this document applies unchanged; these are the differences a compiled app can ob
 | D84 | Own properties on `globalThis` are enumerable (`process`, `console`, `URL`, `Buffer`, `Event`, `AbortSignal` and the internal `__ln_host`), where Node installs them non-enumerable; `for...in` and `Object.keys(globalThis)` therefore observe them, and Node's `test/common` global-leak check fails unless `NODE_TEST_KNOWN_GLOBALS=0` is set. Known gap, not a design choice | the bootstrap assigns globals directly; fixing this means defining each with `enumerable: false` and hiding `__ln_host`, which is M9 follow-up rather than sweep scope | `test/conformance/divergences/d84-enumerable-globals.js` |
 | D85 | `util.getCallSites` returns Node's frame shape (`functionName`, `scriptName`, `lineNumber`, `columnNumber`, `column`) parsed from QuickJS's stack text; `scriptId` is always `""` because QuickJS has no script ids, and the optional `sourceMap` option is ignored. `util.getCallSite` (singular) does not exist, matching Node 26 | the engine's stack string is the only frame source; inventing a script id would make a `Map` keyed on it look meaningful when it is not | `test/conformance/divergences/d85-getcallsites.js` |
 | D86 | `process.getActiveResourcesInfo()` reports only `Timeout` and `Immediate`, the isolate's timer tables; net handles and fs requests live in Rust and are not named, so a listening server does not appear where Node lists `TCPServerWrap` | the handle and request registries are host-side; naming them needs the provider plumbed through every registration, and a partial, honest list is better than guessing names | `test/conformance/divergences/d86-active-resources.js` |
+| D92 | Web Streams validation errors carry the vendored polyfill's WHATWG wording, not Node's WebIDL wording. The class and any `code` match; the text differs, e.g. `new ReadableStream(null)` is `TypeError: First parameter is not an object.` where Node says `The "source" argument must be of type object. Received null` | the build is byte-identical upstream; rewriting its messages would fork it and be lost on every re-vendor, for text no program should branch on. A wider matrix may find more text-only differences; the rule is class/code/behavior first | `test/js/lib/surface.test.js` (first message) + `test/js/lib/stream-web.test.js` (behavior; messages are not asserted differentially) |
+| D93 | The web-platform stream globals are lazy accessor properties: the first read replaces the accessor with a non-enumerable, writable, configurable data property. Node installs eager data properties. `Blob`/`File`/`FormData` stay eager when they land | the 71.7 KB polyfill costs ≈3.3 ms to compile and run in a release build, which alone exceeds the +0.5 ms cold-start gate; laziness keeps the M7 envelope and charges the cost to the first `ReadableStream` access. The accessor's setter replaces it with a data property, so assignment behaves as in Node | `test/js/lib/surface.test.js` (descriptor, setter, delete) |
 
 How a compiled app is produced, what the payload contains and why the engine stamp exists is
 `docs/standalone-build.md`; this section only records what a user can notice.

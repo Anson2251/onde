@@ -4,7 +4,8 @@
     "tuckbox/**",
     "onde-lab/**",
     "target/**",
-    "vendor/**"
+    "vendor/**",
+    "js/vendor/**"
   ],
   "rules": {
     "no-unused-vars": [

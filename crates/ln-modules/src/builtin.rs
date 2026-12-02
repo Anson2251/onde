@@ -39,6 +39,7 @@ pub const BUILTINS: &[&str] = &[
     "sqlite",
     "stream",
     "stream/promises",
+    "stream/web",
     "string_decoder",
     "test",
     "timers",
