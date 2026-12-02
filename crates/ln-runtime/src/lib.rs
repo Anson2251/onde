@@ -1296,14 +1296,11 @@ impl Isolate {
         // This is the only place a source's queued events reach JavaScript, and it runs as a job so
         // an exception is attributed and checkpointed like any other callback.
         if (SOURCE_COMPLETION_BASE..SOURCE_COMPLETION_LIMIT).contains(&id) {
-            let sources = Rc::clone(&self.sources);
+            let loop_state = Rc::clone(&self.loop_sources);
             self.sched
                 .run_macrotask("loop", Origin::Completion, move |_| {
                     // A stale completion for a source unregistered in the meantime is a no-op.
-                    match sources.borrow_mut().drain(id, 32) {
-                        Some(result) => result,
-                        None => Ok(()),
-                    }
+                    loop_state.drain_source(id, 32).unwrap_or(Ok(()))
                 });
             self.checkpoint_all()?;
             return Ok(());
