@@ -717,6 +717,270 @@ is(
 }
 
 // -------------------------------------------------------------------------------------------
+// Variable-length integers
+// -------------------------------------------------------------------------------------------
+
+{
+    const buffer = Buffer.from([0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc]);
+    is(buffer.readUIntLE(0, 6), 0xbc9a78563412, "readUIntLE(0, 6)");
+    is(buffer.readUIntBE(0, 6), 0x123456789abc, "readUIntBE(0, 6)");
+    is(buffer.readIntLE(0, 6), -74103346809838, "readIntLE(0, 6) is sign-extended");
+    is(buffer.readIntBE(0, 6), 0x123456789abc, "readIntBE(0, 6)");
+
+    // Every width, including both signed extremes.
+    for (const byteLength of [1, 2, 3, 4, 5, 6]) {
+        const max = 2 ** (byteLength * 8) - 1;
+        const written = Buffer.alloc(byteLength);
+        written.writeUIntBE(max, 0, byteLength);
+        is(written.readUIntBE(0, byteLength), max, "readUIntBE round-trip width " + byteLength);
+        written.writeIntLE(-(2 ** (byteLength * 8 - 1)), 0, byteLength);
+        is(
+            written.readIntLE(0, byteLength),
+            -(2 ** (byteLength * 8 - 1)),
+            "readIntLE round-trip width " + byteLength,
+        );
+    }
+    is(buffer.readUIntLE(1, 2), 0x5634, "readUIntLE honours the offset");
+    is(buffer.readUintLE, buffer.readUIntLE, "readUintLE is the same function as readUIntLE");
+    is(buffer.readUintBE, buffer.readUIntBE, "readUintBE is the same function as readUIntBE");
+
+    const target = Buffer.alloc(8);
+    is(target.writeUIntLE(0x1234567890ab, 0, 6), 6, "writeUIntLE returns offset + byteLength");
+    isBytes(target.subarray(0, 6), [0xab, 0x90, 0x78, 0x56, 0x34, 0x12], "writeUIntLE(0, 6)");
+    target.writeUIntBE(0x1234567890ab, 0, 6);
+    isBytes(target.subarray(0, 6), [0x12, 0x34, 0x56, 0x78, 0x90, 0xab], "writeUIntBE(0, 6)");
+    target.writeIntLE(-1, 0, 6);
+    isBytes(target.subarray(0, 6), [0xff, 0xff, 0xff, 0xff, 0xff, 0xff], "writeIntLE(-1, 0, 6)");
+    target.writeIntBE(-2, 0, 2);
+    isBytes(target.subarray(0, 2), [0xff, 0xfe], "writeIntBE(-2, 0, 2)");
+    is(target.writeUintLE, target.writeUIntLE, "writeUintLE is the same function as writeUIntLE");
+
+    // Out-of-range widths, offsets and values, and the short-buffer case.
+    throwsWith(
+        () => buffer.readUIntLE(0, 7),
+        "RangeError",
+        "ERR_OUT_OF_RANGE",
+        "readUIntLE rejects a width over six bytes",
+    );
+    throwsWith(
+        () => buffer.readUIntLE(0, 0),
+        "RangeError",
+        "ERR_OUT_OF_RANGE",
+        "readUIntLE rejects a zero width",
+    );
+    throwsWith(
+        () => buffer.readUIntLE(0),
+        "TypeError",
+        "ERR_INVALID_ARG_TYPE",
+        "readUIntLE requires a width",
+    );
+    throwsWith(
+        () => buffer.readUIntLE(),
+        "TypeError",
+        "ERR_INVALID_ARG_TYPE",
+        "readUIntLE requires an offset",
+    );
+    throwsWith(
+        () => buffer.readUIntLE(8, 1),
+        "RangeError",
+        "ERR_OUT_OF_RANGE",
+        "readUIntLE rejects an offset past the buffer",
+    );
+    throwsWith(
+        () => Buffer.alloc(2).readUIntLE(0, 3),
+        "RangeError",
+        "ERR_BUFFER_OUT_OF_BOUNDS",
+        "readUIntLE needs the whole width in the buffer",
+    );
+    throwsWith(
+        () => buffer.writeUIntLE(0x100, 0, 1),
+        "RangeError",
+        "ERR_OUT_OF_RANGE",
+        "writeUIntLE rejects a value that does not fit its width",
+    );
+    throwsWith(
+        () => buffer.writeIntLE(2 ** 47, 0, 6),
+        "RangeError",
+        "ERR_OUT_OF_RANGE",
+        "writeIntLE rejects a value over the signed width",
+    );
+    throwsWith(
+        () => buffer.writeUIntLE(0, 0, 7),
+        "RangeError",
+        "ERR_OUT_OF_RANGE",
+        "writeUIntLE rejects a width over six bytes",
+    );
+    throwsWith(
+        () => Buffer.alloc(0).writeUIntLE(0, 0, 1),
+        "RangeError",
+        "ERR_BUFFER_OUT_OF_BOUNDS",
+        "writeUIntLE needs room for the whole width",
+    );
+
+    // Node coerces the value before the range check, so a string that parses as a number writes it.
+    const coerced = Buffer.alloc(2);
+    coerced.writeUIntLE("258", 0, 2);
+    isBytes(coerced, [0x02, 0x01], "writeUIntLE coerces the value");
+}
+
+// -------------------------------------------------------------------------------------------
+// copyBytesFrom / stringLength
+// -------------------------------------------------------------------------------------------
+
+{
+    const u16 = new Uint16Array([0, 0xffff]);
+    isBytes(
+        Buffer.copyBytesFrom(u16),
+        [0x00, 0x00, 0xff, 0xff],
+        "copyBytesFrom copies the bytes behind the view",
+    );
+    isBytes(
+        Buffer.copyBytesFrom(u16, 1, 5),
+        [0xff, 0xff],
+        "copyBytesFrom counts elements and clamps the end",
+    );
+    isBytes(Buffer.copyBytesFrom(u16, 10), [], "copyBytesFrom past the end is empty");
+    is(
+        Buffer.copyBytesFrom(new Float64Array([1, 2, 3]), 1, 2).length,
+        16,
+        "copyBytesFrom of a Float64Array spans whole elements",
+    );
+
+    const source = new Uint8Array([1, 2, 3]);
+    const copied = Buffer.copyBytesFrom(source);
+    source[0] = 9;
+    isBytes(copied, [1, 2, 3], "copyBytesFrom copies rather than aliases");
+
+    throwsWith(
+        () => Buffer.copyBytesFrom(new DataView(new ArrayBuffer(2))),
+        "TypeError",
+        "ERR_INVALID_ARG_TYPE",
+        "copyBytesFrom rejects a DataView",
+    );
+    throwsWith(
+        () => Buffer.copyBytesFrom(new Uint8Array(1), -1),
+        "RangeError",
+        "ERR_OUT_OF_RANGE",
+        "copyBytesFrom rejects a negative offset",
+    );
+    throwsWith(
+        () => Buffer.copyBytesFrom(new Uint8Array(1), 0, 1.5),
+        "RangeError",
+        "ERR_OUT_OF_RANGE",
+        "copyBytesFrom rejects a fractional length",
+    );
+
+    is(Buffer.stringLength(Buffer.from("héllo")), 5, "stringLength counts UTF-8 characters");
+    is(Buffer.stringLength(Buffer.from("😀")), 2, "stringLength counts UTF-16 code units");
+    is(Buffer.stringLength(Buffer.alloc(0)), 0, "stringLength of an empty buffer");
+    is(Buffer.stringLength(Buffer.from([0xde, 0xad]), "hex"), 4, "stringLength hex");
+    is(Buffer.stringLength(Buffer.from([0xde, 0xad, 0xbe]), "base64"), 4, "stringLength base64");
+    is(Buffer.stringLength(Buffer.from("abc"), "utf16le"), 1, "stringLength utf16le");
+    is(
+        Buffer.stringLength(new ArrayBuffer(3)),
+        3,
+        "stringLength accepts an ArrayBuffer as a byte source",
+    );
+    throwsWith(
+        () => Buffer.stringLength(new DataView(new ArrayBuffer(2))),
+        "TypeError",
+        "ERR_INVALID_ARG_TYPE",
+        "stringLength rejects a DataView",
+    );
+    throwsWith(
+        () => Buffer.stringLength("abc"),
+        "TypeError",
+        "ERR_INVALID_ARG_TYPE",
+        "stringLength rejects a string",
+    );
+    throwsWith(
+        () => Buffer.stringLength(Buffer.alloc(1), "nope"),
+        "TypeError",
+        "ERR_UNKNOWN_ENCODING",
+        "stringLength rejects an unknown encoding",
+    );
+    throwsWith(
+        () => Buffer.stringLength(Buffer.alloc(1), ""),
+        "TypeError",
+        "ERR_UNKNOWN_ENCODING",
+        "stringLength rejects the empty encoding",
+    );
+}
+
+// -------------------------------------------------------------------------------------------
+// Module-level predicates and transcode
+// -------------------------------------------------------------------------------------------
+
+{
+    is(Buffer.isAscii(Buffer.from("abc")), true, "isAscii of ascii bytes");
+    is(Buffer.isAscii(Buffer.from([0x61, 0x80])), false, "isAscii of a high byte");
+    is(Buffer.isAscii(new ArrayBuffer(2)), true, "isAscii of an empty ArrayBuffer");
+    throwsWith(
+        () => Buffer.isAscii("abc"),
+        "TypeError",
+        "ERR_INVALID_ARG_TYPE",
+        "isAscii rejects a string",
+    );
+
+    is(Buffer.isUtf8(Buffer.from("héllo")), true, "isUtf8 of valid UTF-8");
+    is(Buffer.isUtf8(Buffer.from([0xe0, 0x80, 0x80])), false, "isUtf8 rejects an overlong form");
+    is(Buffer.isUtf8(Buffer.from([0xed, 0xa0, 0x80])), false, "isUtf8 rejects a surrogate");
+    is(
+        Buffer.isUtf8(Buffer.from([0xf4, 0x90, 0x80, 0x80])),
+        false,
+        "isUtf8 rejects above U+10FFFF",
+    );
+    is(Buffer.isUtf8(Buffer.from([0xe2, 0x82])), false, "isUtf8 rejects a truncated sequence");
+
+    is(Buffer.isLatin1("café"), true, "isLatin1 of a code unit under 0x100");
+    is(Buffer.isLatin1("\u0100"), false, "isLatin1 of a code unit over 0xff");
+    is(Buffer.isLatin1("💩"), false, "isLatin1 of a surrogate pair");
+    throwsWith(
+        () => Buffer.isLatin1(1),
+        "TypeError",
+        "ERR_INVALID_ARG_TYPE",
+        "isLatin1 rejects a number",
+    );
+
+    isBytes(
+        Buffer.transcode(Buffer.from("těst ☕"), "utf8", "latin1"),
+        [0x74, 0x3f, 0x73, 0x74, 0x20, 0x3f],
+        "transcode substitutes for unencodable characters",
+    );
+    isBytes(
+        Buffer.transcode(Buffer.from("💩"), "utf8", "latin1"),
+        [0x3f],
+        "transcode one ? per code point",
+    );
+    isBytes(
+        Buffer.transcode(Buffer.from("€"), "utf8", "ucs2"),
+        [0xac, 0x20],
+        "transcode utf8 -> ucs2",
+    );
+    isBytes(
+        Buffer.transcode(Buffer.from([0xff]), "latin1", "utf8"),
+        [0xc3, 0xbf],
+        "transcode latin1 -> utf8",
+    );
+    isBytes(
+        Buffer.transcode(Buffer.from("abc"), "utf8", "utf8"),
+        [0x61, 0x62, 0x63],
+        "transcode utf8 -> utf8 is the identity",
+    );
+    throwsWith(
+        () => Buffer.transcode(Buffer.from("a"), "bogus", "utf8"),
+        "Error",
+        "U_ILLEGAL_ARGUMENT_ERROR",
+        "transcode rejects an unknown source encoding",
+    );
+    isBytes(
+        Buffer.transcode(Buffer.alloc(0), "bogus", "bogus"),
+        [],
+        "transcode returns an empty buffer before it looks at the labels",
+    );
+}
+
+// -------------------------------------------------------------------------------------------
 // Iteration
 // -------------------------------------------------------------------------------------------
 

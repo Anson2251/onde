@@ -40,7 +40,10 @@ test/parallel/test-buffer-equals.js
 test/parallel/test-buffer-failed-alloc-typed-arrays.js
 test/parallel/test-buffer-fakes.js
 test/parallel/test-buffer-inheritance.js
+test/parallel/test-buffer-isascii.js
 test/parallel/test-buffer-isencoding.js
+test/parallel/test-buffer-islatin1.js
+test/parallel/test-buffer-isutf8.js
 test/parallel/test-buffer-iterator.js
 test/parallel/test-buffer-new.js
 test/parallel/test-buffer-no-negative-allocation.js
@@ -48,11 +51,16 @@ test/parallel/test-buffer-nopendingdep-map.js
 test/parallel/test-buffer-of-no-deprecation.js
 test/parallel/test-buffer-over-max-length.js
 test/parallel/test-buffer-prototype-inspect.js
+test/parallel/test-buffer-read.js
+test/parallel/test-buffer-readint.js
+test/parallel/test-buffer-readuint.js
 test/parallel/test-buffer-safe-unsafe.js
 test/parallel/test-buffer-slice.js
 test/parallel/test-buffer-slow.js
 test/parallel/test-buffer-swap.js
 test/parallel/test-buffer-tostring.js
+test/parallel/test-buffer-writeint.js
+test/parallel/test-buffer-writeuint.js
 test/parallel/test-buffer-zero-fill-reset.js
 test/parallel/test-buffer-zero-fill.js
 test/parallel/test-child-process-can-write-to-stdout.js

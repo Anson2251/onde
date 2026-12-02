@@ -40,6 +40,10 @@ const {
 } = require("./internal/errors.js");
 
 const MAX_LENGTH = Number.MAX_SAFE_INTEGER;
+// V8's string limit on a 64-bit build (2 ** 29 - 24), which is what Node reports for
+// `kStringMaxLength` and `constants.MAX_STRING_LENGTH`. It is advisory here: strings arrive from
+// the engine, so nothing in this file allocates one of that size.
+const MAX_STRING_LENGTH = 536870888;
 const TWO_POW_32 = 4294967296;
 const TWO_POW_63 = 1n << 63n;
 const TWO_POW_64 = 1n << 64n;
@@ -443,6 +447,76 @@ class Buffer extends Uint8Array {
         return compareBytes(buf1, buf2);
     }
 
+    // Copies the *bytes* behind `view`, not its elements. `offset` and `length` count elements, so
+    // a typed array contributes `(end - start) * BYTES_PER_ELEMENT` bytes; a Buffer over the same
+    // range would see the same memory. Node's own implementation clamps the end, and the upstream
+    // `test-buffer-from` cases pin that clamping and the argument errors.
+    static copyBytesFrom(view, offset, length) {
+        if (!isTypedArray(view)) {
+            throw invalidArgType("view", "an instance of TypedArray", view);
+        }
+
+        const viewLength = view.length;
+        if (viewLength === 0) return new Buffer(0);
+
+        let start = 0;
+        let end = viewLength;
+        if (offset !== undefined) {
+            validateInteger(offset, "offset", 0, MAX_LENGTH);
+            if (offset >= viewLength) return new Buffer(0);
+            start = offset;
+        }
+        if (length !== undefined) {
+            validateInteger(length, "length", 0, MAX_LENGTH);
+            end = Math.min(start + length, viewLength);
+        }
+        if (end <= start) return new Buffer(0);
+
+        const elementSize = view.byteLength / viewLength;
+        const bytes = new Uint8Array(
+            view.buffer,
+            view.byteOffset + start * elementSize,
+            (end - start) * elementSize,
+        );
+        return fromBytes(bytes);
+    }
+
+    // The length of `toString(encoding)` without building the string. Node counts UTF-8 with a
+    // native scanner; decoding through the same decoder keeps the count identical for malformed
+    // input (one U+FFFD per maximal subpart), which is the property the upstream test pins.
+    static stringLength(input, encoding = "utf8") {
+        if (!isByteSource(input)) {
+            throw invalidArgType(
+                "input",
+                "an instance of ArrayBuffer, Buffer, or TypedArray",
+                input,
+            );
+        }
+        if (typeof encoding !== "string") {
+            throw invalidArgType("encoding", "of type string", encoding);
+        }
+        // The empty label means utf8 to `from`, but is not an encoding name; Node says so here.
+        const label = encoding === "" ? null : bytecodec.canonicalEncoding(encoding);
+        if (label === null) throw unknownEncoding(encoding);
+
+        const byteLength = input.byteLength;
+        switch (label) {
+            case "utf8":
+                return byteLength === 0 ? 0 : decodeUTF8(bytesOfByteSource(input)).length;
+            case "utf16le":
+                return Math.floor(byteLength / 2);
+            case "hex":
+                return byteLength * 2;
+            case "base64":
+                return Math.ceil(byteLength / 3) * 4;
+            case "base64url":
+                return Math.ceil((byteLength * 4) / 3);
+            default:
+                // latin1 and ascii are one byte per UTF-16 code unit.
+                return byteLength;
+        }
+    }
+
     // -------------------------------------------------------------------------------------------
     // Conversion
     // -------------------------------------------------------------------------------------------
@@ -805,6 +879,25 @@ class Buffer extends Uint8Array {
         return toSigned64(readBigUInt64(this, position, false));
     }
 
+    // Variable-length integers cover one to six bytes, the widest width that a double holds
+    // exactly (48 bits). Node validates the width through a shared bounds error, then the offset
+    // against the selected width, so `readUIntLE(0, 7)` reports the width rather than the bounds.
+    readUIntLE(offset, byteLength) {
+        return readVariableInteger(this, offset, byteLength, true, false);
+    }
+
+    readUIntBE(offset, byteLength) {
+        return readVariableInteger(this, offset, byteLength, false, false);
+    }
+
+    readIntLE(offset, byteLength) {
+        return readVariableInteger(this, offset, byteLength, true, true);
+    }
+
+    readIntBE(offset, byteLength) {
+        return readVariableInteger(this, offset, byteLength, false, true);
+    }
+
     // -------------------------------------------------------------------------------------------
     // Numeric writes
     // -------------------------------------------------------------------------------------------
@@ -977,6 +1070,24 @@ class Buffer extends Uint8Array {
         return position + 8;
     }
 
+    // The variable-length writers range-check the numeric value before they look at the offset,
+    // and the writes honour the same one-to-six byte widths as the readers.
+    writeUIntLE(value, offset, byteLength) {
+        return writeVariableInteger(this, value, offset, byteLength, true, false);
+    }
+
+    writeUIntBE(value, offset, byteLength) {
+        return writeVariableInteger(this, value, offset, byteLength, false, false);
+    }
+
+    writeIntLE(value, offset, byteLength) {
+        return writeVariableInteger(this, value, offset, byteLength, true, true);
+    }
+
+    writeIntBE(value, offset, byteLength) {
+        return writeVariableInteger(this, value, offset, byteLength, false, true);
+    }
+
     // -------------------------------------------------------------------------------------------
     // Byte swapping
     // -------------------------------------------------------------------------------------------
@@ -1145,6 +1256,126 @@ function toSigned64(value) {
     return value >= TWO_POW_63 ? value - TWO_POW_64 : value;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Variable-length integers
+// ---------------------------------------------------------------------------------------------
+
+// Node raises the offset/width errors through one shared pair of helpers whose message names the
+// argument that was at fault; reproducing them keeps the validation order observable.
+function boundsError(value, length, type) {
+    if (Math.floor(value) !== value) {
+        checkNumber(value, type || "offset");
+        throw outOfRange(type || "offset", "an integer", value);
+    }
+    if (length < 0) throw bufferOutOfBounds();
+    throw outOfRange(type || "offset", `>= ${type ? 1 : 0} and <= ${length}`, value);
+}
+
+// The writers range-check the value first and then call this; the last byte they will touch is
+// what decides between an offset error and an out-of-bounds one.
+function checkBounds(buffer, offset, lastIndex) {
+    checkNumber(offset, "offset");
+    if (buffer[offset] === undefined || buffer[offset + lastIndex] === undefined) {
+        boundsError(offset, buffer.length - (lastIndex + 1));
+    }
+}
+
+function checkInt(value, min, max, buffer, offset, lastIndex) {
+    if (value > max || value < min) {
+        let range;
+        if (lastIndex > 3) {
+            // Six-byte widths are described as powers of two, as Node's message does; the four
+            // shorter widths print the inclusive bounds.
+            const bits = (lastIndex + 1) * 8;
+            range =
+                min === 0
+                    ? `>= 0 and < 2 ** ${bits}`
+                    : `>= -(2 ** ${bits - 1}) and < 2 ** ${bits - 1}`;
+        } else {
+            range = `>= ${min} and <= ${max}`;
+        }
+        throw outOfRange("value", range, value);
+    }
+    checkBounds(buffer, offset, lastIndex);
+}
+
+function readVariableInteger(buffer, offset, byteLength, littleEndian, signed) {
+    // Node rejects a missing offset before it looks at the width (`readUIntLE()` is an offset
+    // error, `readUIntLE(0)` is a width error), so the two checks are ordered the same way here.
+    if (offset === undefined) throw invalidArgType("offset", "of type number", offset);
+    if (!Number.isInteger(byteLength) || byteLength < 1 || byteLength > 6) {
+        boundsError(byteLength, 6, "byteLength");
+    }
+    checkNumber(offset, "offset");
+    if (buffer[offset] === undefined || buffer[offset + byteLength - 1] === undefined) {
+        boundsError(offset, buffer.length - byteLength);
+    }
+
+    let value = 0;
+    if (littleEndian) {
+        for (let i = byteLength - 1; i >= 0; i--) value = value * 256 + buffer[offset + i];
+    } else {
+        for (let i = 0; i < byteLength; i++) value = value * 256 + buffer[offset + i];
+    }
+    if (signed) {
+        const limit = 2 ** (byteLength * 8 - 1);
+        if (value >= limit) return value - limit * 2;
+    }
+    return value;
+}
+
+function writeVariableInteger(buffer, value, offset, byteLength, littleEndian, signed) {
+    if (!Number.isInteger(byteLength) || byteLength < 1 || byteLength > 6) {
+        boundsError(byteLength, 6, "byteLength");
+    }
+    // `+value` is Node's coercion: strings and booleans are accepted, and a BigInt or Symbol
+    // raises the engine's own TypeError. The range check sees the untruncated number.
+    value = +value;
+    const bits = byteLength * 8;
+    const min = signed ? -(2 ** (bits - 1)) : 0;
+    const max = signed ? 2 ** (bits - 1) - 1 : 2 ** bits - 1;
+    checkInt(value, min, max, buffer, offset, byteLength - 1);
+
+    // The low four bytes come from ToUint32 (what the typed-array stores see); a fifth and sixth
+    // byte carry `floor(value / 2 ** 32)`, which is why a small negative fraction writes 0xff
+    // there rather than 0 — the same bytes Node writes.
+    const low = value >>> 0;
+    if (byteLength <= 4) {
+        if (littleEndian) {
+            for (let i = 0; i < byteLength; i++) buffer[offset + i] = low >>> (8 * i);
+        } else {
+            for (let i = 0; i < byteLength; i++) {
+                buffer[offset + i] = low >>> (8 * (byteLength - 1 - i));
+            }
+        }
+        return offset + byteLength;
+    }
+
+    const high = Math.floor(value * 2 ** -32);
+    if (littleEndian) {
+        buffer[offset] = low;
+        buffer[offset + 1] = low >>> 8;
+        buffer[offset + 2] = low >>> 16;
+        buffer[offset + 3] = low >>> 24;
+        buffer[offset + 4] = high;
+        if (byteLength === 6) buffer[offset + 5] = high >>> 8;
+    } else if (byteLength === 6) {
+        buffer[offset] = high >>> 8;
+        buffer[offset + 1] = high;
+        buffer[offset + 2] = low >>> 24;
+        buffer[offset + 3] = low >>> 16;
+        buffer[offset + 4] = low >>> 8;
+        buffer[offset + 5] = low;
+    } else {
+        buffer[offset] = high;
+        buffer[offset + 1] = low >>> 24;
+        buffer[offset + 2] = low >>> 16;
+        buffer[offset + 3] = low >>> 8;
+        buffer[offset + 4] = low;
+    }
+    return offset + byteLength;
+}
+
 function toIndexOffset(byteOffset, length) {
     if (byteOffset === undefined) return 0;
     let offset = Math.trunc(Number(byteOffset));
@@ -1230,6 +1461,153 @@ Buffer.prototype.writeUint16LE = Buffer.prototype.writeUInt16LE;
 Buffer.prototype.writeUint16BE = Buffer.prototype.writeUInt16BE;
 Buffer.prototype.writeUint32LE = Buffer.prototype.writeUInt32LE;
 Buffer.prototype.writeUint32BE = Buffer.prototype.writeUInt32BE;
+// The variable-length accessors exist under both the `UInt` and `Uint` spellings.
+Buffer.prototype.readUintLE = Buffer.prototype.readUIntLE;
+Buffer.prototype.readUintBE = Buffer.prototype.readUIntBE;
+Buffer.prototype.writeUintLE = Buffer.prototype.writeUIntLE;
+Buffer.prototype.writeUintBE = Buffer.prototype.writeUIntBE;
+// `readBigUInt64*` and `readBigUint64*` are the same function in Node.
+Buffer.prototype.readBigUint64LE = Buffer.prototype.readBigUInt64LE;
+Buffer.prototype.readBigUint64BE = Buffer.prototype.readBigUInt64BE;
+Buffer.prototype.writeBigUint64LE = Buffer.prototype.writeBigUInt64LE;
+Buffer.prototype.writeBigUint64BE = Buffer.prototype.writeBigUInt64BE;
+
+// ---------------------------------------------------------------------------------------------
+// Module-level byte predicates and transcoding
+// ---------------------------------------------------------------------------------------------
+
+function isTypedArray(value) {
+    // DataView is an ArrayBufferView but not a TypedArray, and Node rejects it wherever it asks
+    // for a typed array; this is the difference between `isAscii(view)` returning false and
+    // throwing `ERR_INVALID_ARG_TYPE`.
+    return ArrayBuffer.isView(value) && !(value instanceof DataView);
+}
+
+function isAnyArrayBuffer(value) {
+    return value instanceof ArrayBuffer || isSharedArrayBuffer(value);
+}
+
+function isByteSource(value) {
+    return isTypedArray(value) || isAnyArrayBuffer(value);
+}
+
+// A byte view over the source. A detached buffer reports `byteLength` 0, and wrapping one in a
+// `Uint8Array` would throw, so the empty case never reaches the constructor.
+const EMPTY_BYTES = new Uint8Array(0);
+
+function bytesOfByteSource(value) {
+    if (isAnyArrayBuffer(value)) {
+        return value.byteLength === 0 ? EMPTY_BYTES : new Uint8Array(value);
+    }
+    const byteLength = value.byteLength;
+    if (byteLength === 0) return EMPTY_BYTES;
+    return new Uint8Array(value.buffer, value.byteOffset, byteLength);
+}
+
+// The predicates share Node's `input` contract: an ArrayBuffer, a Buffer or any TypedArray, never
+// a DataView or a plain value.
+function checkedByteSource(input) {
+    if (!isByteSource(input)) {
+        throw invalidArgType("input", "an instance of ArrayBuffer, Buffer, or TypedArray", input);
+    }
+    return bytesOfByteSource(input);
+}
+
+function isAscii(input) {
+    const bytes = checkedByteSource(input);
+    for (let i = 0; i < bytes.length; i++) {
+        if (bytes[i] > 0x7f) return false;
+    }
+    return true;
+}
+
+// Valid UTF-8 in the strict sense: no overlong forms, no surrogate code points, nothing above
+// U+10FFFF and no truncated trailing sequence. `Buffer.from(string)` can never produce invalid
+// bytes, so the only inputs that reach the failure branches are foreign ones.
+function isUtf8(input) {
+    const bytes = checkedByteSource(input);
+    let i = 0;
+    while (i < bytes.length) {
+        const lead = bytes[i];
+        if (lead < 0x80) {
+            i += 1;
+            continue;
+        }
+
+        let width;
+        if (lead < 0xc2) return false; // continuation byte, or an overlong two-byte lead
+        else if (lead < 0xe0) width = 2;
+        else if (lead < 0xf0) width = 3;
+        else if (lead < 0xf5) width = 4;
+        else return false; // 0xf5..0xff cannot start a scalar value
+
+        if (i + width > bytes.length) return false;
+        for (let j = 1; j < width; j++) {
+            if ((bytes[i + j] & 0xc0) !== 0x80) return false;
+        }
+        // The second byte carries the remaining constraints for the multi-byte widths.
+        if (width === 3 && lead === 0xe0 && bytes[i + 1] < 0xa0) return false; // overlong
+        if (width === 3 && lead === 0xed && bytes[i + 1] > 0x9f) return false; // surrogate
+        if (width === 4 && lead === 0xf0 && bytes[i + 1] < 0x90) return false; // overlong
+        if (width === 4 && lead === 0xf4 && bytes[i + 1] > 0x8f) return false; // > U+10FFFF
+        i += width;
+    }
+    return true;
+}
+
+function isLatin1(input) {
+    if (typeof input !== "string") throw invalidArgType("input", "of type string", input);
+    for (let i = 0; i < input.length; i++) {
+        if (input.charCodeAt(i) > 0xff) return false;
+    }
+    return true;
+}
+
+// `require("node:buffer").transcode`. Node gates it on Intl; the ICU converter substitutes "?"
+// for an unencodable character and rejects unknown labels with a converter error. The round trip
+// through the Buffer codecs is exact for well-formed input in the four encodings Node documents;
+// on malformed input ICU's per-target policy differs, which D28 records.
+const TRANSCODE_ENCODINGS = new Set(["utf8", "latin1", "ascii", "utf16le"]);
+
+function transcodeEncoding(label) {
+    if (typeof label !== "string") return null;
+    const canonical = bytecodec.canonicalEncoding(label);
+    return TRANSCODE_ENCODINGS.has(canonical) ? canonical : null;
+}
+
+function transcodeError() {
+    return makeError(
+        Error,
+        "U_ILLEGAL_ARGUMENT_ERROR",
+        "Unable to transcode Buffer [U_ILLEGAL_ARGUMENT_ERROR]",
+    );
+}
+
+function transcode(source, fromEncoding, toEncoding) {
+    if (!(source instanceof Uint8Array)) {
+        throw invalidArgType("source", "an instance of Buffer or Uint8Array", source);
+    }
+    // Node returns before it looks at the encodings, so an empty source never reports a bad label.
+    if (source.length === 0) return Buffer.alloc(0);
+
+    const from = transcodeEncoding(fromEncoding);
+    const to = transcodeEncoding(toEncoding);
+    if (from === null || to === null) throw transcodeError();
+
+    const text = bytesToString(source, 0, source.length, from);
+    if (to === "utf8") return fromBytes(encodeUTF8(text));
+    if (to === "utf16le") return fromBytes(bytecodec.encodeUtf16le(text));
+
+    // latin1 and ascii are one byte per code point, with a single "?" for a code point that does
+    // not fit — an astral character is one substitution, not one per surrogate half.
+    const limit = to === "ascii" ? 0x7f : 0xff;
+    const out = [];
+    for (const character of text) {
+        const code = character.codePointAt(0);
+        out.push(code <= limit ? code : 0x3f);
+    }
+    return fromBytes(Uint8Array.from(out));
+}
 
 // The `buffer` module is commonly loaded as `require("buffer")` and then destructured as
 // `{ Buffer }`, but bootstrap may also want the constructor directly. Support both.
@@ -1248,7 +1626,16 @@ Object.defineProperty(Buffer.prototype, "constructor", {
     configurable: true,
 });
 Buffer.kMaxLength = MAX_LENGTH;
-Buffer.constants = Object.freeze({ MAX_LENGTH, MAX_STRING_LENGTH: MAX_LENGTH });
+Buffer.kStringMaxLength = MAX_STRING_LENGTH;
+Buffer.constants = Object.freeze({ MAX_LENGTH, MAX_STRING_LENGTH });
 Buffer.poolSize = 65536;
+
+// Node's `buffer` module exports these beside the constructor rather than on it. onde's module is
+// the constructor itself (see the note above), so they are also reachable as statics; docs/compat.md
+// D28 records that difference.
+BufferProxy.isUtf8 = isUtf8;
+BufferProxy.isAscii = isAscii;
+BufferProxy.isLatin1 = isLatin1;
+BufferProxy.transcode = transcode;
 
 module.exports = BufferProxy;

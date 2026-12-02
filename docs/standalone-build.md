@@ -58,6 +58,9 @@ Raw research behind the numbers and the prior art:
 - [`docs/research/static-lib.md`](research/static-lib.md) — `staticlib` mechanics, link lines,
   symbol hazards, cross-compilation, payload embedding techniques.
 - [`docs/research/prior-art.md`](research/prior-art.md) — Node SEA, Bun, Deno, pkg/nexe, LLRT.
+- [`docs/research/bundled-c-compiler.md`](research/bundled-c-compiler.md) — whether `ondec` should
+  carry its own C compiler: the candidates, the TCC experiment, and why the missing piece is the
+  SDK and the linker rather than the parser.
 
 ---
 

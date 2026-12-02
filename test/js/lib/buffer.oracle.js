@@ -787,6 +787,351 @@ for (const encoding of DECODER_ENCODINGS) {
 
 // ---------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------
+// 8. Node 26 additions: byte predicates, stringLength, copyBytesFrom, variable-length integers
+// ---------------------------------------------------------------------------------------------
+
+const nodeBufferModule = require("node:buffer");
+
+function renderAny(value) {
+    if (value instanceof Uint8Array) return "bytes:" + hex(value);
+    if (typeof value === "bigint") return value + "n";
+    return String(value);
+}
+
+// Compare one call against Node's, including the error name and code.
+function same(label, inputBytes, ours, node) {
+    check(label, inputBytes, outcome(ours, renderAny), outcome(node, renderAny));
+}
+
+const PREDICATE_BYTES = [
+    [],
+    [0x00],
+    [0x41],
+    [0x7f],
+    [0x80],
+    [0x61, 0x62, 0x63],
+    [0xc3, 0xa9],
+    [0xff],
+    [0xc0],
+    [0xc0, 0x80],
+    [0xe0, 0x80, 0x80],
+    [0xe0, 0xa0, 0x80],
+    [0xed, 0x9f, 0xbf],
+    [0xed, 0xa0, 0x80],
+    [0xf0, 0x8f, 0xbf, 0xbf],
+    [0xf0, 0x90, 0x80, 0x80],
+    [0xf4, 0x8f, 0xbf, 0xbf],
+    [0xf4, 0x90, 0x80, 0x80],
+    [0xf5, 0x80, 0x80, 0x80],
+    [0xfe],
+    [0xc2, 0x41],
+    [0xe2, 0x82],
+    [0xf0, 0x9f, 0x92, 0xa9],
+];
+
+for (const bytes of PREDICATE_BYTES) {
+    same(
+        "isAscii " + hex(bytes),
+        bytes,
+        () => Buffer.isAscii(NodeBuffer.from(bytes)),
+        () => nodeBufferModule.isAscii(NodeBuffer.from(bytes)),
+    );
+    same(
+        "isUtf8 " + hex(bytes),
+        bytes,
+        () => Buffer.isUtf8(NodeBuffer.from(bytes)),
+        () => nodeBufferModule.isUtf8(NodeBuffer.from(bytes)),
+    );
+}
+
+// The random soup exercises the structural cases the fixed list does not cover.
+for (let trial = 0; trial < 300; trial++) {
+    const bytes = [];
+    const length = randomInt(12);
+    for (let i = 0; i < length; i++) {
+        const pick = randomInt(10);
+        bytes.push(
+            pick < 2 ? 0x80 + randomInt(0x40) : pick < 5 ? 0xc0 + randomInt(0x40) : randomInt(256),
+        );
+    }
+    same(
+        "isUtf8 random " + hex(bytes),
+        bytes,
+        () => Buffer.isUtf8(Uint8Array.from(bytes)),
+        () => nodeBufferModule.isUtf8(Uint8Array.from(bytes)),
+    );
+    same(
+        "isAscii random " + hex(bytes),
+        bytes,
+        () => Buffer.isAscii(Uint8Array.from(bytes)),
+        () => nodeBufferModule.isAscii(Uint8Array.from(bytes)),
+    );
+}
+
+const LATIN1_STRINGS = [
+    "",
+    "abc",
+    "caf\u00e9",
+    "\u00ff",
+    "\u0100",
+    "\u20ac",
+    "\ud83d\ude00",
+    "\ud800",
+    "\udfff",
+    "a\u00ffb",
+    "\u0100abc",
+    "\uffff",
+];
+for (const text of LATIN1_STRINGS) {
+    same(
+        "isLatin1 " + JSON.stringify(text),
+        undefined,
+        () => Buffer.isLatin1(text),
+        () => nodeBufferModule.isLatin1(text),
+    );
+}
+for (const value of [undefined, null, 1, true, {}, [], new ArrayBuffer(1)]) {
+    same(
+        "isLatin1(" + String(value) + ")",
+        undefined,
+        () => Buffer.isLatin1(value),
+        () => nodeBufferModule.isLatin1(value),
+    );
+}
+
+// stringLength across every encoding and a set of awkward byte strings.
+const STRING_LENGTH_ENCODINGS = [
+    undefined,
+    "utf8",
+    "UTF8",
+    "utf-8",
+    "utf16le",
+    "UTF-16LE",
+    "ucs2",
+    "latin1",
+    "binary",
+    "ascii",
+    "hex",
+    "base64",
+    "base64url",
+];
+for (const bytes of [
+    [],
+    [0x61],
+    [0x61, 0x62, 0x63],
+    [0xc3, 0xa9],
+    [0xff],
+    [0xe0, 0x80, 0x80],
+    [0xe2, 0x82],
+    [0xf0, 0x9f, 0x92, 0xa9],
+    [0xde, 0xad, 0xbe, 0xef],
+    randomBytes(31),
+]) {
+    for (const encoding of STRING_LENGTH_ENCODINGS) {
+        same(
+            "stringLength(" + hex(bytes) + ", " + String(encoding) + ")",
+            bytes,
+            () => Buffer.stringLength(NodeBuffer.from(bytes), encoding),
+            () => NodeBuffer.stringLength(NodeBuffer.from(bytes), encoding),
+        );
+    }
+}
+// Byte sources other than a Buffer, and the argument errors.
+same(
+    "stringLength(ArrayBuffer)",
+    undefined,
+    () => Buffer.stringLength(Uint8Array.from([0x61, 0x62]).buffer),
+    () => NodeBuffer.stringLength(Uint8Array.from([0x61, 0x62]).buffer),
+);
+same(
+    "stringLength(Uint16Array)",
+    undefined,
+    () => Buffer.stringLength(new Uint16Array(2)),
+    () => NodeBuffer.stringLength(new Uint16Array(2)),
+);
+for (const bad of [undefined, null, "abc", 1, {}, [], new DataView(new ArrayBuffer(2))]) {
+    same(
+        "stringLength(" + String(bad) + ")",
+        undefined,
+        () => Buffer.stringLength(bad),
+        () => NodeBuffer.stringLength(bad),
+    );
+}
+for (const encoding of ["", "nope", null, 1]) {
+    same(
+        "stringLength encoding " + String(encoding),
+        undefined,
+        () => Buffer.stringLength(NodeBuffer.alloc(1), encoding),
+        () => NodeBuffer.stringLength(NodeBuffer.alloc(1), encoding),
+    );
+}
+
+// copyBytesFrom: element-based offset/length, clamping, and the argument errors.
+const COPY_VIEWS = [
+    () => new Uint8Array([1, 2, 3, 4, 5]),
+    () => new Uint16Array([0, 0xffff]),
+    () => new Uint32Array([0xffffffff]),
+    () => new Float64Array([1, 2, 3, 4]),
+    () => new BigInt64Array([1n, -1n]),
+    () => new Uint8Array(0),
+    () => new Uint8Array([9, 1, 2, 3, 4], 1, 3),
+];
+for (const make of COPY_VIEWS) {
+    for (const args of [
+        [],
+        [0],
+        [1],
+        [2],
+        [10],
+        [0, 0],
+        [0, 2],
+        [1, 5],
+        [2, 100],
+        [undefined, 2],
+    ]) {
+        same(
+            "copyBytesFrom(" + make.name + ", " + args.join(",") + ")",
+            undefined,
+            () => Buffer.copyBytesFrom(make(), ...args),
+            () => NodeBuffer.copyBytesFrom(make(), ...args),
+        );
+    }
+}
+for (const args of [[-1], [1.1], [NaN], [true], [null], [0, -1], [0, Infinity]]) {
+    same(
+        "copyBytesFrom errors " + args.join(","),
+        undefined,
+        () => Buffer.copyBytesFrom(new Uint8Array(1), ...args),
+        () => NodeBuffer.copyBytesFrom(new Uint8Array(1), ...args),
+    );
+}
+for (const bad of [undefined, null, "x", 1, {}, [], new DataView(new ArrayBuffer(4))]) {
+    same(
+        "copyBytesFrom(" + String(bad) + ")",
+        undefined,
+        () => Buffer.copyBytesFrom(bad),
+        () => NodeBuffer.copyBytesFrom(bad),
+    );
+}
+
+// The variable-length accessors, every width and the validation order.
+const VARINT_BYTES = [0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0];
+for (const method of ["readUIntLE", "readUIntBE", "readIntLE", "readIntBE"]) {
+    for (const byteLength of [1, 2, 3, 4, 5, 6, 0, 7, 1.5, "2", null, undefined]) {
+        for (const offset of [0, 1, 2, 7, 8, -1, 1.5, NaN, undefined]) {
+            same(
+                method + "(" + String(offset) + ", " + String(byteLength) + ")",
+                VARINT_BYTES,
+                () => NodeBuffer.from(VARINT_BYTES)[method](offset, byteLength),
+                () => NodeBuffer.from(VARINT_BYTES)[method](offset, byteLength),
+            );
+        }
+    }
+}
+for (const method of ["writeUIntLE", "writeUIntBE", "writeIntLE", "writeIntBE"]) {
+    for (const value of [
+        0,
+        1,
+        -1,
+        255,
+        256,
+        65535,
+        65536,
+        2 ** 32 - 1,
+        2 ** 40,
+        2 ** 47,
+        -1.7,
+        1.7,
+        "12",
+        NaN,
+        Infinity,
+    ]) {
+        for (const byteLength of [1, 2, 3, 4, 5, 6, 0, 7, 1.5]) {
+            same(
+                method + "(" + String(value) + ", 0, " + String(byteLength) + ")",
+                undefined,
+                () => {
+                    const buffer = Buffer.alloc(8);
+                    const end = buffer[method](value, 0, byteLength);
+                    return end + "/" + Array.from(buffer).join(",");
+                },
+                () => {
+                    const buffer = NodeBuffer.alloc(8);
+                    const end = buffer[method](value, 0, byteLength);
+                    return end + "/" + Array.from(buffer).join(",");
+                },
+            );
+        }
+    }
+}
+for (const method of ["readUIntLE", "writeUIntLE", "readIntBE", "writeIntBE"]) {
+    for (const [offset, byteLength] of [
+        [0, 1],
+        [1, 1],
+        [0, 2],
+        [1, 2],
+        [2, 2],
+    ]) {
+        same(
+            method + " short buffer (" + offset + ", " + byteLength + ")",
+            undefined,
+            () => {
+                const buffer = Buffer.alloc(2);
+                return method.startsWith("write")
+                    ? buffer[method](0, offset, byteLength)
+                    : buffer[method](offset, byteLength);
+            },
+            () => {
+                const buffer = NodeBuffer.alloc(2);
+                return method.startsWith("write")
+                    ? buffer[method](0, offset, byteLength)
+                    : buffer[method](offset, byteLength);
+            },
+        );
+    }
+}
+
+// The `Uint` spellings and the BigUint64 aliases resolve to the same functions.
+for (const [alias, canonical] of [
+    ["readUintLE", "readUIntLE"],
+    ["readUintBE", "readUIntBE"],
+    ["writeUintLE", "writeUIntLE"],
+    ["writeUintBE", "writeUIntBE"],
+    ["readBigUint64LE", "readBigUInt64LE"],
+    ["readBigUint64BE", "readBigUInt64BE"],
+    ["writeBigUint64LE", "writeBigUInt64LE"],
+    ["writeBigUint64BE", "writeBigUInt64BE"],
+]) {
+    check(
+        "alias " + alias,
+        undefined,
+        Buffer.prototype[alias] === Buffer.prototype[canonical],
+        NodeBuffer.prototype[alias] === NodeBuffer.prototype[canonical],
+    );
+}
+
+// transcode on well-formed input. Malformed input is a documented divergence (docs/compat.md
+// D28): ICU's per-target malformed policy is not reproduced, onde always substitutes.
+const TRANSCODE_TEXTS = ["", "abc", "těst ☕", "€".repeat(64), "héllo wörld"];
+for (const from of ["utf8", "latin1", "ascii", "ucs2"]) {
+    // An "ascii" source has to stay inside US-ASCII: ICU treats bytes 0x80..0xff as malformed,
+    // while `Buffer.from(string, "ascii")` truncates them, so the two disagree before transcoding.
+    const texts = from === "ascii" ? ["", "abc", "hello world"] : TRANSCODE_TEXTS;
+    for (const text of texts) {
+        for (const to of ["utf8", "latin1", "ascii", "ucs2"]) {
+            same(
+                "transcode(" + JSON.stringify(text.slice(0, 8)) + ", " + from + ", " + to + ")",
+                undefined,
+                () => Buffer.transcode(Buffer.from(text, from), from, to),
+                () => nodeBufferModule.transcode(NodeBuffer.from(text, from), from, to),
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
 if (failures.length > 0) {
     assert.fail(failures.length + " differential mismatch(es); see the messages above");
 }
