@@ -125,6 +125,17 @@ test("module shape", () => {
     ok(new PassThrough() instanceof Transform, "PassThrough extends Transform");
     eq(typeof readable.pipe, "function", "Readable has pipe");
     eq(readable.readableObjectMode, false, "byte streams are not objectMode");
+
+    // Node's module export is the Stream constructor itself, not a namespace object: packages
+    // write `class X extends require("stream")` (minipass, and everything npm stacks on it), which
+    // throws "parent class must be constructor" against an object literal.
+    const streamModule = require("../../../js/lib/stream.js");
+    eq(typeof streamModule, "function", "the stream module is a constructor");
+    eq(streamModule, Stream, "the module is the Stream export");
+    ok(new streamModule() instanceof Stream, "the module constructs a Stream");
+    class Derived extends streamModule {}
+    ok(new Derived() instanceof Stream, "a class can extend the module export");
+    eq(typeof streamModule.Readable, "function", "named exports stay on the constructor");
 });
 
 // ---------------------------------------------------------------------------

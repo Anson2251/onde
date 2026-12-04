@@ -2296,18 +2296,17 @@ for (let i = 0; i < callableConstructors.length; i += 1) {
     });
 }
 
-module.exports = {
-    Stream: StreamCallable,
-    Readable: ReadableCallable,
-    Writable: WritableCallable,
-    Duplex: DuplexCallable,
-    Transform: TransformCallable,
-    PassThrough: PassThroughCallable,
-    duplexPair,
-    pipeline,
-    finished,
-    addAbortSignal,
-    isReadable,
-    isWritable,
-    isDestroyed,
-};
+// Node's `stream` module is the Stream constructor itself: `require("stream").Stream` is the same
+// function, and packages write `class X extends require("stream")` (minipass and everything npm
+// stacks on it). Exporting a plain namespace object made that throw "parent class must be
+// constructor". The named exports stay as properties of the same function, so destructuring and
+// `require("stream").Readable` keep working.
+StreamCallable.Stream = StreamCallable;
+StreamCallable.duplexPair = duplexPair;
+StreamCallable.pipeline = pipeline;
+StreamCallable.finished = finished;
+StreamCallable.addAbortSignal = addAbortSignal;
+StreamCallable.isReadable = isReadable;
+StreamCallable.isWritable = isWritable;
+StreamCallable.isDestroyed = isDestroyed;
+module.exports = StreamCallable;
