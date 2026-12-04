@@ -474,6 +474,29 @@ refusal when a value's C type is ambiguous. The aardio documentation is the refe
 [direct calls](https://aardio.com/zh-cn/docs/library-guide/builtin/raw/directCall.html) and for
 [`raw.loadDll` and `dll.api`](https://aardio.com/zh-cn/docs/library-guide/builtin/raw/api.html).
 
+### Third-party code
+
+The Rust graph is crates.io only, and `deny.toml` checks it. What sits
+outside it:
+
+- **quickjs-ng 0.17.0** (MIT), the engine, vendored as C under `vendor/rquickjs-sys/quickjs` with
+  the host job-queue patch in `vendor/job-queue-hook.patch`, and **rquickjs-sys 0.14.0** (MIT), the
+  crate around it, resolved from the tree by `[patch.crates-io]` in `Cargo.toml`;
+- **`web-streams-polyfill` 4.5.1** and **`dc-browser` 1.0.4** (both MIT), the two builds under
+  `js/vendor/`, with their notices in the files and the `LICENSE` beside each;
+- **punycode.js 2.1.0** (MIT, Mathias Bynens), the implementation `js/lib/punycode.js` follows
+  through Node's copy, and **ansi-regex** (MIT, Sindre Sorhus), the one pattern copied into
+  `js/lib/util.js`;
+- **libffi** (MIT), the system library `onde:ffi` links with `-lffi`; it is a host package (the
+  macOS SDK, or `libffi-dev` on Linux), not vendored.
+
+The Node tree the upstream sweep runs against is test input, downloaded from
+`test/upstream/node.lock` (MIT); `tuckbox`'s TypeScript and `@types/node` are dev-only for the same
+reason.
+
+Everything else under `js/lib` is hand-written for this project; where a file follows an upstream
+implementation, its header says so.
+
 ## Licensing
 
 onde is free for commercial use under both of its licenses. The split is by crate, and the rule is
@@ -490,9 +513,7 @@ reach the source, which for this repository is a URL.
 under `js/` and the `tuckbox` demo. Take them anywhere, including into closed-source products, as
 long as the copyright notice travels with them. The `js/` files are embedded into the binary at
 build time, so a shipped `onde` is a mixed work: MPL-2.0 for the Rust crates, MIT for the
-JavaScript. `js/vendor/` holds two third-party builds, both MIT and unmodified: the pinned
-`web-streams-polyfill` 4.5.1 and `dc-browser` 1.0.4. Their notices are in the files and in the
-`LICENSE` beside each, so the split is unchanged.
+JavaScript. The third-party code in the tree and the binaries is listed in [Credits](#credits).
 
 The full texts are [LICENSE](LICENSE) (MPL-2.0, canonical copy from mozilla.org) and
 [LICENSE-MIT](LICENSE-MIT).
@@ -501,10 +522,10 @@ In practice:
 
 - Embedding onde in a closed-source product is allowed; your own code stays yours.
 - Forking onde and shipping a closed-source distribution is not.
-- Every third-party dependency of this tree is permissive or MPL-2.0 (`deny.toml` covers the Rust
-  graph; the two vendored JavaScript builds are MIT), so
-  the MPL-2.0 crates combine cleanly with all of them, and downstream projects under MIT, Apache-2.0
-  or GPL can depend on these crates without adopting MPL-2.0 for their own files.
+- Every third-party dependency that ships in a build is permissive, public domain, or MPL-2.0
+  (`deny.toml` covers the Rust graph; the rest is listed in [Credits](#credits)), so the MPL-2.0
+  crates combine cleanly with all of them, and downstream projects under MIT, Apache-2.0 or GPL
+  can depend on these crates without adopting MPL-2.0 for their own files.
 
 Contributions are accepted under the license of the crate being touched, with a `Signed-off-by`
 line (DCO). Copyright stays with each author; this project takes no assignment, and there is no CLA.
