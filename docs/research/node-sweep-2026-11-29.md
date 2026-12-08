@@ -120,6 +120,51 @@ fail, 102 timeout, 0 harness. That is +64 gains against the second run; the two 
 load-only timeout that passes standalone and `test-worker-cleanexit-with-js`, whose workers require
 `v8`/`vm` and is now ledgered as unsupported. The `guard.txt` list is 638 cases.
 
+## Fourth sweep — all three suites on release (2026-12-08)
+
+After the remaining buffer sweep APIs (`a48c143`), `node:stream/web` (`a265fd9`),
+`diagnostics_channel` (`9aa2da1`), and `class X extends require("stream")` (`0f5c0b1`) landed, the
+stale `diagnostics_channel` `unsupported` entries were removed from `status/parallel.json` and the
+sweep ran across all three suites (`parallel`, `sequential`, `es-module`) against
+`target/release/onde`:
+
+```sh
+node test/upstream/run.mjs --advisory --suite all --jobs 8 --timeout 20000 \
+     --onde target/release/onde --report-dir target/sweep/full-4
+```
+
+| suite        | selected | green | skip (flag / test / ledger) |  fail | timeout | pass rate (runnable) |
+| ------------ | -------: | ----: | --------------------------: | ----: | ------: | -------------------: |
+| `parallel`   |    5,035 |   750 |                       2,567 | 1,618 |     100 |                30.4% |
+| `sequential` |      127 |    12 |                          62 |    48 |       5 |                18.5% |
+| `es-module`  |      248 |    29 |                          66 |   152 |       1 |                15.9% |
+| **Total**    | **5,410**| **791**|                   **2,695** |**1,818**|**106**|            **29.1%** |
+
+Zero harness errors. Unblocking `diagnostics_channel` added **15 green** cases immediately
+(classic pub/sub and `tracingChannel` sync/promise/callback paths). Because `diagnostics_channel`
+is backed by the vendored `dc-browser` 1.0.4 polyfill rather than Node 26's native implementation
+(D94), Node 26's newer `BoundedChannel`/`boundedChannel` and `Channel#withStoreScope` features are
+absent — those 9 cases are now ledgered as `divergence` (`D94`) in `status/parallel.json`, while
+builtin instrumentation hooks (`http`, `net`, `child_process`, `worker_threads`, `module`) remain
+uninstrumented. `webstreams` also contributed 2 new passes (`test-webstreams-queue-wraparound.js`,
+`test-webstreams-writer-closed-abort-pending.js`).
+
+### Release-mode HTTP bugs found and fixed
+
+Switching from `target/debug/onde` to `target/release/onde` exposed two real HTTP bugs that debug
+mode's 2× `common.platformTimeout` scaling had masked in earlier runs:
+
+| Bug | Fix | Evidence |
+|---|---|---|
+| `http.Server#close()` left idle keep-alive sockets open until the client agent's own 1 s idle timer fired (~1.25 s total), beating debug's 2 s timeout (`platformTimeout(1000)`) but failing release's 1 s timeout | `Server#close()` now calls `closeIdleConnections()` (matching Node 19+'s `httpServerPreClose`) and ends in-flight keep-alive responses with `Connection: close` / `httpEnd(false)`. `closeIdleConnections()` tracks pending handle writes via `drain` so same-turn `res.end(body); server.close()` flushes the complete response body before destroying the socket | `test-http-client-close-with-default-agent` (fail → pass in 64 ms), `test-http-default-encoding`, `test-http-server-close-idle-wait-response`, `test-http-server-close-idle-connections-pre-request`; `test/js/lib/http.test.js` §12 |
+| `http.Server` had no `keepAliveTimeoutBuffer`, tearing down idle keep-alive sockets right at `keepAliveTimeout`. Debug stretched `platformTimeout(2000)` to 4 s (never racing the 2 s `Atomics.wait`); release ran at 2 s and hit `ECONNRESET` | Added validated `server.keepAliveTimeoutBuffer` (default `1000` ms, matching Node) and delayed the server's idle teardown to `keepAliveTimeout + keepAliveTimeoutBuffer` while keeping the advertised `Keep-Alive: timeout=` header at `keepAliveTimeout` | `test-http-keep-alive-timeout-race-condition` (fail → pass), `test-http-keep-alive-timeout-buffer` (pass); `test/js/lib/http.test.js` §12 |
+
+Re-running the `test-http-` filter and `sequential` suite against `target/release/onde` confirmed
+all 100 HTTP guard cases pass (`119` HTTP passes, up from `118`) and `sequential` stays at `12`
+passes with 0 regressions. Excluding 3 known-flaky cases (`test-http-expect-continue-reuse-race`,
+`test-http-response-status-message`, `test-stream2-httpclient-response-end`), **`guard.txt` now
+pins 792 green cases** (`751` `parallel`, `12` `sequential`, `29` `es-module`).
+
 ## Known limits of this run
 
 - Skip counts are large and partly self-inflicted by honest feature flags: `hasCrypto` is false
@@ -131,13 +176,17 @@ load-only timeout that passes standalone and `test-worker-cleanexit-with-js`, wh
 - `test-fs-lchmod.js` chmods itself and died before restoring the mode; the runner now repairs an
   unreadable case file (`EACCES`) instead of failing the whole run.
 - The ledger excludes whole module families (HTTP/2, QUIC, DTLS, WASI, inspector, cluster, dgram,
-  domain, repl, diagnostics_channel, v8, snapshot, SEA). That is classification of 1.0 non-goals,
-  not a passing grade for them.
+  domain, repl, v8, snapshot, SEA). That is classification of 1.0 non-goals, not a passing grade
+  for them. `diagnostics_channel` is now enabled via the vendored `dc-browser` 1.0.4 polyfill, with
+  Node 26's absent `BoundedChannel` and `withStoreScope` surfaces ledgered as `D94` divergences.
 
 ## Next
 
-1. Split the 430-case tail by actual missing symbol; implement the cheap ones (`spawnSync` is the
-   largest single lever, D50) and ledger the rest cluster by cluster.
-2. Add `timers/promises` and fix the constructor/class gap in `Buffer` and the event family.
-3. Run `sequential` and `es-module`; seed their ledgers and guards.
-4. Only then make `make sweep` non-advisory, and re-seed `guard.txt` on the CI platform.
+1. Triage and fill `status/sequential.json` (53 failures/timeouts) and `status/es-module.json`
+   (153 failures/timeouts), running `--oracle` on uncertain clusters.
+2. Finish classifying the remaining `parallel` failure tail into `gap`, `divergence`, `unsupported`,
+   and `flaky` until unexplained failures reach 0 (and fix the remaining cheap clusters such as
+   `spawnSync`, D50, if scoped for 1.0).
+3. Add the nightly/manual Ubuntu sweep job to `.github/workflows/ci.yml` (advisory first) and
+   re-seed `guard.txt` on Linux.
+4. Flip `make sweep` non-advisory once unexplained failures are 0 and Linux guard checks are green.

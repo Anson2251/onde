@@ -623,6 +623,8 @@ flag is a CLI error, not a silent allow.
 
 ## M9 — 1.0 hardening (2.5 w)
 
+**Status: in progress (2026-12-08) — compat sweep at 792 green across `parallel`/`sequential`/`es-module` (`guard.txt`: 792), advisory pending ledger completion and CI.** See [node-sweep-2026-11-29.md](research/node-sweep-2026-11-29.md).
+
 - Full compat sweep against [compat.md](compat.md); every "partial" either finished or
   documented as a divergence with a test asserting the divergence. The sweep runs Node's own
   suite, pinned and classified, as specified in
@@ -644,10 +646,11 @@ flag is a CLI error, not a silent allow.
 
 ## M11 — Web platform: fetch and WebSocket (1.1, 10 w)
 
-**Status: in progress (2026-12-01): WP1 landed.** Target 1.1, after M9.
+**Status: in progress (2026-12-08): WP1–WP6 landed (`fetch` complete).** Target 1.1, after M9.
 [m11-plan.md](m11-plan.md) is the contract; [ADR-0013](adr/0013-web-platform.md) is the decision.
-`node:stream/web` and the five lazy global stream classes are in the tree; everything else is still
-planned.
+`node:stream/web` (all 17 classes), `toWeb`/`fromWeb` stream interop, streaming `ln-zlib`,
+`Blob`/`File`/`FormData` (+ `node:buffer` exports), `Headers`/`Request`/`Response`, and `fetch()`
+are in the tree as lazy non-enumerable globals; `WebSocket` (WP7–WP8) remains planned.
 
 Node ships a browser-shaped web platform as globals; onde ships none of it. M11 adds `fetch`,
 `Headers`, `Request`, `Response`, `FormData`, `Blob`, `File`, the Web Streams classes, the text and

@@ -128,6 +128,21 @@ pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
         "internal/worker" => bundled_js!("lib/internal/worker.js"),
         "internal/pipe" => bundled_js!("lib/internal/pipe.js"),
         "internal/web/streams" => bundled_js!("lib/internal/web/streams.js"),
+        "internal/web/text-streams" => bundled_js!("lib/internal/web/text-streams.js"),
+        #[cfg(feature = "node-zlib")]
+        "internal/web/compression" => bundled_js!("lib/internal/web/compression.js"),
+        "internal/web/stream-interop" => bundled_js!("lib/internal/web/stream-interop.js"),
+        "internal/web/blob" => bundled_js!("lib/internal/web/blob.js"),
+        "internal/web/formdata" => bundled_js!("lib/internal/web/formdata.js"),
+        "internal/web/fetch-url" => bundled_js!("lib/internal/web/fetch-url.js"),
+        "internal/web/headers" => bundled_js!("lib/internal/web/headers.js"),
+        "internal/web/body" => bundled_js!("lib/internal/web/body.js"),
+        "internal/web/request" => bundled_js!("lib/internal/web/request.js"),
+        "internal/web/response" => bundled_js!("lib/internal/web/response.js"),
+        #[cfg(feature = "node-net")]
+        "internal/fetch" => bundled_js!("lib/fetch.js"),
+        #[cfg(feature = "node-zlib")]
+        "internal/zlib-stream" => bundled_js!("lib/internal/zlib-stream.js"),
         "vendor/web-streams-polyfill/ponyfill" => {
             bundled_js!("vendor/web-streams-polyfill/ponyfill.js")
         }

@@ -42,20 +42,6 @@
     "since": "2026-11-29"
   },
   {
-    "glob": "test/parallel/test-diagnostics-channel-*",
-    "class": "unsupported",
-    "reason": "diagnostics_channel is a 1.1 candidate",
-    "ref": "docs/compat.md §2",
-    "since": "2026-11-29"
-  },
-  {
-    "glob": "test/parallel/test-diagnostic-channel-*",
-    "class": "unsupported",
-    "reason": "diagnostics_channel is a 1.1 candidate",
-    "ref": "docs/compat.md §2",
-    "since": "2026-11-29"
-  },
-  {
     "glob": "test/parallel/test-http2-*",
     "class": "unsupported",
     "reason": "HTTP/2 is not in 1.0",
@@ -1523,5 +1509,19 @@
     "reason": "the workers eval code that requires v8 and vm; both are 1.0 non-goals",
     "ref": "docs/compat.md §2",
     "since": "2026-11-30"
+  },
+  {
+    "glob": "test/parallel/test-diagnostics-channel-bounded-channel*",
+    "class": "divergence",
+    "reason": "Node 26 BoundedChannel/boundedChannel is absent from the vendored dc-browser 1.0.4 polyfill (D94)",
+    "ref": "D94",
+    "since": "2026-12-08"
+  },
+  {
+    "glob": "test/parallel/test-diagnostics-channel-run-stores-scope*",
+    "class": "divergence",
+    "reason": "Node 26 Channel#withStoreScope is absent from the vendored dc-browser 1.0.4 polyfill (D94)",
+    "ref": "D94",
+    "since": "2026-12-08"
   }
 ]

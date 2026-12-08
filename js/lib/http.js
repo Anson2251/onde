@@ -12,6 +12,7 @@
 // upgrades, `clientError` and the JS keep-alive/headers/request timers.
 
 const internal = require("./internal/http.js");
+const { outOfRange } = require("./internal/errors.js");
 
 const { unrefTimer } = internal;
 const net = require("./net.js");
@@ -35,6 +36,19 @@ const {
 
 // --- Server ----------------------------------------------------------------------------------
 
+function validateKeepAliveTimeoutBuffer(value) {
+    if (typeof value !== "number") {
+        throw internal.invalidArgType("keepAliveTimeoutBuffer", "number", value);
+    }
+    if (!Number.isInteger(value)) {
+        throw outOfRange("keepAliveTimeoutBuffer", "an integer", value);
+    }
+    if (value < 0 || value > Number.MAX_SAFE_INTEGER) {
+        throw outOfRange("keepAliveTimeoutBuffer", `>= 0 && <= ${Number.MAX_SAFE_INTEGER}`, value);
+    }
+    return value;
+}
+
 class Server extends NetServer {
     constructor(options, requestListener) {
         // Node's Server is callable as `http.Server(requestListener)`; the function may arrive in
@@ -50,6 +64,10 @@ class Server extends NetServer {
         }
         this.keepAliveTimeout =
             settings.keepAliveTimeout === undefined ? 5000 : settings.keepAliveTimeout;
+        this.keepAliveTimeoutBuffer =
+            settings.keepAliveTimeoutBuffer === undefined
+                ? 1000
+                : validateKeepAliveTimeoutBuffer(settings.keepAliveTimeoutBuffer);
         this.headersTimeout =
             settings.headersTimeout === undefined ? 60000 : settings.headersTimeout;
         this.requestTimeout =
@@ -93,9 +111,11 @@ class Server extends NetServer {
 
     close(callback) {
         this._closing = true;
-        // Keep sweeping: a peer that was half-open at close() still holds a descriptor, and the
-        // deadline it was given is the only thing that will reclaim it (D73, §12.6). The timer is
-        // unref'd, so it cannot hold the loop open on its own.
+        // Node 19+ closes idle keep-alive sockets immediately inside `server.close()` (its
+        // `httpServerPreClose`), so a server using the default keep-alive `globalAgent` does not
+        // hold the loop open waiting for the peer's idle timeout. Keep the headers sweep armed for
+        // any remaining in-flight or half-open sockets (D73, §12.6).
+        this.closeIdleConnections();
         this._armHeadersTimer();
         return super.close(callback);
     }
@@ -164,8 +184,14 @@ class Server extends NetServer {
     closeIdleConnections() {
         for (const socket of Array.from(this._sockets)) {
             const session = socket._lnSession;
-            if (session === undefined || (session.req === null && session.res === null)) {
+            if (session === undefined) {
                 socket.destroy();
+            } else if (!session.upgraded && session.req === null && session.res === null) {
+                if (session.flushing) {
+                    session.closeAfterFlush = true;
+                } else {
+                    socket.destroy();
+                }
             }
         }
     }

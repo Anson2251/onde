@@ -832,11 +832,11 @@ than a self-test.
 |---|---|---|---|---|
 | 0 | Skeleton, fixtures, registration seams, benchmark harness hooks | `test/fixtures/*`, `builtin.rs`, `modules.rs`, `bootstrap.js` | 2 d | M9 |
 | 1 | Web Streams: vendor the pinned polyfill, adapter, `stream/web` surface, lazy global accessors — **landed 2026-12-01** | `js/vendor/web-streams-polyfill/*`, `internal/web/streams.js`, `stream-web.js` | 2 d | WP0 |
-| 2 | Stream extras over the vendored classes: text streams, compression streams, `toWeb`/`fromWeb` | `text-streams.js`, `compression.js`, `stream-interop.js`, `stream.js` | 3 d | WP1, WP6 |
-| 3 | Blob/File/FormData and `node:buffer` exports | `blob.js`, `formdata.js`, `buffer.js` | 4 d | WP1 |
-| 4 | Headers, Body, Request, Response | `headers.js`, `body.js`, `request.js`, `response.js` | 5 d | WP1, WP3 |
-| 5 | fetch transport: request, redirects, abort, errors, agents, integrity | `fetch.js`, `internal/web/fetch-url.js` | 6 d | WP4, WP6 |
-| 6 | Streaming zlib: `Inflater`/`Deflater` incl. gzip framing, host ops, JS wrapper | `ln-zlib`, `ln-zlib/tests/stream.rs`, `host/zlib.rs`, `internal/zlib-stream.js` | 5 d | — |
+| 2 | Stream extras over the vendored classes: text streams, compression streams, `toWeb`/`fromWeb` — **landed 2026-12-08** | `text-streams.js`, `compression.js`, `stream-interop.js`, `stream.js` | 3 d | WP1, WP6 |
+| 3 | Blob/File/FormData and `node:buffer` exports — **landed 2026-12-08** | `blob.js`, `formdata.js`, `buffer.js` | 4 d | WP1 |
+| 4 | Headers, Body, Request, Response — **landed 2026-12-08** | `headers.js`, `body.js`, `request.js`, `response.js` | 5 d | WP1, WP3 |
+| 5 | fetch transport: request, redirects, abort, errors, agents, integrity — **landed 2026-12-08** | `fetch.js`, `internal/web/fetch-url.js` | 6 d | WP4, WP6 |
+| 6 | Streaming zlib: `Inflater`/`Deflater` incl. gzip framing, host ops, JS wrapper — **landed 2026-12-08** | `ln-zlib`, `ln-zlib/tests/stream.rs`, `host/zlib.rs`, `internal/zlib-stream.js` | 5 d | — |
 | 7 | WebSocket handshake and frame codec, UTF-8, close, limits | `internal/ws/handshake.js`, `frame.js`, `websocket.js` | 7 d | WP3 |
 | 8 | permessage-deflate, events, binary data, hardening | `permessage-deflate.js`, `internal/web/events.js` | 3 d | WP7, WP6 |
 | 9 | Globals, features, lazy accessors, async-context and permission tests | `bootstrap.js`, `surface.test.js`, `test/perm/*`, `test/features/run.sh` | 2 d | WP4, WP8 |

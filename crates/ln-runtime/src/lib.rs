@@ -477,6 +477,9 @@ pub struct Isolate {
     /// SQLite connections, statements and backups (`node:sqlite`).
     #[cfg(feature = "node-sqlite")]
     sqlite: Rc<host::sqlite::SqliteState>,
+    /// Streaming zlib handles (`CompressionStream`, `DecompressionStream`, `fetch`).
+    #[cfg(feature = "node-zlib")]
+    zlib: Rc<host::zlib::ZlibState>,
     /// `onde:ffi` libraries, closures and the type registry.
     #[cfg(feature = "ffi")]
     ffi: Rc<host::ffi::FfiState>,
@@ -620,6 +623,8 @@ impl Isolate {
         }
         #[cfg(feature = "node-sqlite")]
         let sqlite = Rc::new(host::sqlite::SqliteState::new());
+        #[cfg(feature = "node-zlib")]
+        let zlib = Rc::new(host::zlib::ZlibState::new());
         #[cfg(feature = "ffi")]
         let ffi = host::ffi::FfiState::new(config.diagnostics.trace_ffi.or_env());
         let async_hooks = AsyncTracker::new();
@@ -670,6 +675,8 @@ impl Isolate {
             procs,
             #[cfg(feature = "node-sqlite")]
             sqlite,
+            #[cfg(feature = "node-zlib")]
+            zlib,
             #[cfg(feature = "ffi")]
             ffi,
             async_hooks,
@@ -733,6 +740,8 @@ impl Isolate {
             handles: self.handles.clone(),
             #[cfg(feature = "node-sqlite")]
             sqlite: self.sqlite.clone(),
+            #[cfg(feature = "node-zlib")]
+            zlib: self.zlib.clone(),
             #[cfg(feature = "ffi")]
             ffi: self.ffi.clone(),
             async_hooks: self.async_hooks.clone(),
@@ -1570,6 +1579,8 @@ impl Isolate {
         // function must not outlive the context that owns its callback.
         #[cfg(feature = "node-sqlite")]
         self.sqlite.shutdown();
+        #[cfg(feature = "node-zlib")]
+        self.zlib.shutdown();
         // Drop closures and close every library while the engine is alive: a closure holds a
         // persistent reference to a JavaScript function.
         #[cfg(feature = "ffi")]
@@ -1787,6 +1798,8 @@ impl Drop for Isolate {
         // function must not outlive the context that owns its callback.
         #[cfg(feature = "node-sqlite")]
         self.sqlite.shutdown();
+        #[cfg(feature = "node-zlib")]
+        self.zlib.shutdown();
         #[cfg(feature = "ffi")]
         self.ffi.shutdown();
         // The pinned dispatcher must not outlive the runtime it belongs to.

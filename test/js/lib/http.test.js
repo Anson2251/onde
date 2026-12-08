@@ -570,6 +570,117 @@ async function main() {
     });
     eq(aborted, "error", "abort before a response emits a request error");
     await closeServer(slowServer);
+
+    // --- 12. server.close() idle connections & keepAliveTimeoutBuffer ------------------------
+
+    const defaultKaServer = http.createServer((req, res) => res.end("ok"));
+    eq(defaultKaServer.keepAliveTimeoutBuffer, 1000, "keepAliveTimeoutBuffer defaults to 1000 ms");
+    const customKaServer = http.createServer({ keepAliveTimeoutBuffer: 250 }, (req, res) =>
+        res.end("ok"),
+    );
+    eq(customKaServer.keepAliveTimeoutBuffer, 250, "keepAliveTimeoutBuffer accepts custom value");
+    let kaBufErr = null;
+    try {
+        http.createServer({ keepAliveTimeoutBuffer: "bad" });
+    } catch (error) {
+        kaBufErr = error;
+    }
+    eq(
+        kaBufErr && kaBufErr.code,
+        "ERR_INVALID_ARG_TYPE",
+        "keepAliveTimeoutBuffer rejects non-number",
+    );
+    kaBufErr = null;
+    try {
+        http.createServer({ keepAliveTimeoutBuffer: -1 });
+    } catch (error) {
+        kaBufErr = error;
+    }
+    eq(kaBufErr && kaBufErr.code, "ERR_OUT_OF_RANGE", "keepAliveTimeoutBuffer rejects negative");
+
+    // `server.close()` must destroy idle keep-alive sockets immediately rather than waiting on
+    // `keepAliveTimeout` or the client agent's idle timer.
+    const idleCloseServer = http.createServer({ keepAliveTimeout: 5000 }, (req, res) => {
+        res.writeHead(200);
+        res.end("hi");
+    });
+    port = await listen(idleCloseServer);
+    const idleAgent = new http.Agent({ keepAlive: true, keepAliveTimeout: 5000 });
+    const idleStart = Date.now();
+    await new Promise((resolve, reject) => {
+        const req = http.get({ host: "127.0.0.1", port, agent: idleAgent }, (res) => {
+            res.resume();
+            res.on("end", () => {
+                idleCloseServer.close(resolve);
+            });
+        });
+        req.on("error", reject);
+    });
+    const idleElapsed = Date.now() - idleStart;
+    ok(
+        idleElapsed < 1000,
+        `server.close() closed idle keep-alive socket promptly (${idleElapsed}ms)`,
+    );
+    idleAgent.destroy();
+
+    // `res.end(body); server.close();` in the same turn must still deliver the full response body
+    // before tearing down the keep-alive socket.
+    const sameTurnServer = http.createServer((req, res) => {
+        res.writeHead(200);
+        res.end("complete-body");
+        sameTurnServer.close();
+    });
+    port = await listen(sameTurnServer);
+    const sameTurnBody = await new Promise((resolve, reject) => {
+        const req = http.get({ host: "127.0.0.1", port, path: "/" }, (res) => {
+            let body = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk) => {
+                body += chunk;
+            });
+            res.on("end", () => resolve(body));
+        });
+        req.on("error", reject);
+    });
+    eq(
+        sameTurnBody,
+        "complete-body",
+        "server.close() right after res.end() flushes the full response body",
+    );
+
+    // `keepAliveTimeoutBuffer` delays the server's idle teardown past `keepAliveTimeout`.
+    const bufServer = http.createServer(
+        { keepAliveTimeout: 80, keepAliveTimeoutBuffer: 200 },
+        (req, res) => {
+            res.writeHead(200, { "Content-Length": 2 });
+            res.end("ok");
+        },
+    );
+    port = await listen(bufServer);
+    const bufSocket = await openSocket(port);
+    let bufClosedAt = 0;
+    const bufResEndAt = await new Promise((resolve) => {
+        let received = "";
+        bufSocket.on("close", () => {
+            bufClosedAt = Date.now();
+        });
+        bufSocket.on("data", (chunk) => {
+            received += chunk.toString("latin1");
+            if (received.endsWith("ok")) resolve(Date.now());
+        });
+        bufSocket.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n");
+    });
+    await waitFor(
+        () => bufClosedAt > 0,
+        (value) => value === true,
+        "keep-alive socket to close after timeout + buffer",
+    );
+    const bufDelay = bufClosedAt - bufResEndAt;
+    ok(
+        bufDelay >= 220,
+        `server waited keepAliveTimeout + keepAliveTimeoutBuffer before closing (${bufDelay}ms)`,
+    );
+    await closeServer(bufServer);
 }
 
 main().then(

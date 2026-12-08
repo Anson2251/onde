@@ -623,6 +623,43 @@
     ]) {
         if (typeof g[name] === "undefined") installLazyGlobal(name, () => webStreams()[name]);
     }
+    const textStreams = () => loader.requireBuiltin("internal/web/text-streams");
+    for (const name of ["TextEncoderStream", "TextDecoderStream"]) {
+        if (typeof g[name] === "undefined") installLazyGlobal(name, () => textStreams()[name]);
+    }
+    if (host.features && host.features.zlib) {
+        const compressionStreams = () => loader.requireBuiltin("internal/web/compression");
+        for (const name of ["CompressionStream", "DecompressionStream"]) {
+            if (typeof g[name] === "undefined") {
+                installLazyGlobal(name, () => compressionStreams()[name]);
+            }
+        }
+    }
+    const blobMod = () => loader.requireBuiltin("internal/web/blob");
+    for (const name of ["Blob", "File"]) {
+        if (typeof g[name] === "undefined") installLazyGlobal(name, () => blobMod()[name]);
+    }
+    if (typeof g.FormData === "undefined") {
+        installLazyGlobal(
+            "FormData",
+            () => loader.requireBuiltin("internal/web/formdata").FormData,
+        );
+    }
+    if (typeof g.Headers === "undefined") {
+        installLazyGlobal("Headers", () => loader.requireBuiltin("internal/web/headers").Headers);
+    }
+    if (typeof g.Request === "undefined") {
+        installLazyGlobal("Request", () => loader.requireBuiltin("internal/web/request").Request);
+    }
+    if (typeof g.Response === "undefined") {
+        installLazyGlobal(
+            "Response",
+            () => loader.requireBuiltin("internal/web/response").Response,
+        );
+    }
+    if (host.features && host.features.net && typeof g.fetch === "undefined") {
+        installLazyGlobal("fetch", () => loader.requireBuiltin("internal/fetch").fetch);
+    }
 
     g.setTimeout = (callback, after, ...args) => timeout(callback, after, args, false);
     g.setInterval = (callback, after, ...args) => timeout(callback, after, args, true);

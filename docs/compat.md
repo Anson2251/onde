@@ -21,10 +21,15 @@ rows (`async_hooks`, `AsyncLocalStorage`) are exercised by `test/async/run.sh` (
 propagation matrix, hook semantics and a 1M-promise retention check) and
 `test/conformance/async_hooks/`.
 
-**Web Streams increment (2026-12-01):** `node:stream/web` and the five global stream classes exist,
-built from the pinned MIT `web-streams-polyfill` 4.5.1 (D92, D93). `test/js/lib/stream-web.test.js`
-is green under Node and onde; `test/js/lib/surface.test.js` pins the lazy descriptor and the recorded
-message text. Text/compression streams, `fetch`, `WebSocket` and `Blob`/`FormData` are still M11.
+**Web Platform increments (2026-12-01 / 2026-12-08):** `node:stream/web` exports all 17 WHATWG
+classes (13 core from the pinned MIT `web-streams-polyfill` 4.5.1 plus `TextEncoderStream`,
+`TextDecoderStream`, `CompressionStream`, `DecompressionStream`), `Readable`/`Writable`/`Duplex`
+expose lazy `toWeb`/`fromWeb`, `Blob`/`File`/`FormData` (with `node:buffer` `Blob`/`File`), and
+`Headers`/`Request`/`Response`/`fetch` are installed as lazy non-enumerable globals (D92, D93) over
+onde's `http`/`https` transport and incremental streaming `ln-zlib` (WP1–WP6). `stream-web.test.js`,
+`stream-web-extras.test.js`, `blob-formdata.test.js`, `fetch-types.test.js`, and `fetch.test.js`
+are green under Node and onde; `surface.test.js` pins the lazy descriptors and recorded messages.
+`WebSocket` (WP7–WP8) remains planned in M11.
 
 **`diagnostics_channel` (2026-12-01):** the channel and tracing API loads from the vendored
 dc-browser 1.0.4 build; `test/js/lib/diagnostics_channel.test.js` runs 17 cases under Node and onde,
@@ -48,7 +53,7 @@ Measured on the pinned engine (2026-11-13):
 | `EventTarget`/`Event`/`DOMException` | 🔵 M2 | `js/lib/globals.js`; tree propagation is an extension (D27) |
 | `structuredClone` | 🔵 M2 | subset: plain data, Map/Set/Date/RegExp, buffers, typed arrays, cycles (D27) |
 | `crypto` (WebCrypto) | ⚪ | `subtle` in M7; `randomBytes`/hash are M3 ops |
-| `fetch`, `WebStreams` | 🟡 | Web Streams core landed 2026-12-01 (pinned `web-streams-polyfill` 4.5.1, D92/D93); `fetch`, text/compression streams, `Blob`/`File`/`FormData` and `WebSocket` are still M11 |
+| `fetch`, `WebStreams` | 🟡 | Web Streams (all 17 classes + `toWeb`/`fromWeb`), `Blob`/`File`/`FormData`, `Headers`/`Request`/`Response`, and `fetch()` transport landed (WP1–WP6; D87, D89–D93); `WebSocket` (WP7–WP8) remains M11 |
 | `WebAssembly` | ⚪ | non-goal for 1.0, and it is the *global* that is the non-goal: Node gets it from V8, where it would be a whole engine here, and half of the surface is worse than none. wasm as a capability is a separate question ([wasm-plan.md](wasm-plan.md), `onde:wasm`) |
 | `performance` | 🟢 | engine object; `perf_hooks` wrapper in M3 |
 | `setTimeout`/`setInterval`/`setImmediate` | 🟢 M1 | ours: `ln-sched` heap + `ln-runtime` loop |
@@ -103,10 +108,10 @@ Measured on the pinned engine (2026-11-13):
 | `structuredClone` | 🟡 | data subset; Proxy undetectable (D27) |
 | `atob`, `btoa`, `global`, `globalThis` | ✅ | |
 | `queueMicrotask` | 🟢 M6 | wrapper over the engine global: validates the argument like Node (`ERR_INVALID_ARG_TYPE`) and gives the callback its own async resource |
-| `fetch`, `Headers`, `Request`, `Response`, `FormData` | ⚪ | M11 (1.1): planned; [m11-plan.md](m11-plan.md) |
-| `Blob`, `File` | ⚪ | M11: planned; `node:buffer` exports them then |
+| `fetch`, `Headers`, `Request`, `Response`, `FormData` | 🟡 M11 | landed 2026-12-08 (WP3–WP6): lazy non-enumerable globals (D93; `fetch` omitted when `node-net` is disabled), dedicated keep-alive HTTP/HTTPS agents, redirect matrix + per-hop permission checks, `AbortSignal`, streaming gzip/deflate decompression, SRI `integrity`, sorted `Headers` + `getSetCookie`, Body mixin (`clone`/tee, `duplex`), multipart/urlencoded `FormData`; no undici `dispatcher`/proxy (D87) |
+| `Blob`, `File` | 🟡 M11 | landed 2026-12-08 (WP3): lazy globals and lazy `node:buffer` exports; 64 KiB byte `stream()`; no file backing / object URLs (D90) |
 | `ReadableStream`, `WritableStream`, `TransformStream`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | 🟡 M11 | landed 2026-12-01 from the pinned `web-streams-polyfill` 4.5.1; installed as lazy non-enumerable accessors (D93); also `node:stream/web` |
-| `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`, `DecompressionStream` | ⚪ | M11: planned; compression needs `node-zlib` |
+| `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`, `DecompressionStream` | 🟡 M11 | landed 2026-12-08 (WP2, WP6): lazy non-enumerable globals + `node:stream/web`; compression streams backed by incremental `ln-zlib` (`gzip`, `deflate`, `deflate-raw`) and omitted when `node-zlib` is disabled |
 | `WebSocket`, `CloseEvent`, `MessageEvent`, `ErrorEvent` | ⚪ | M11: planned; `ws:`/`wss:`, subprotocols, `permessage-deflate` |
 
 ### Tier 1 — M3
@@ -115,8 +120,8 @@ Measured on the pinned engine (2026-11-13):
 |---|---|---|
 | `fs` | 🟡 | sync + callback: `readFile`, `writeFile`, `appendFile`, `copyFile`, `cp`, `mkdir` (recursive resolves the first created path), `mkdtemp`, `mkdtempDisposableSync`, `readdir` (`withFileTypes`, `recursive`), `opendir` (JS `Dir` over a materialized `readdir`), `rm`/`rmdir`, `unlink`, `rename`, `stat`/`lstat`/`fstat`, `statfs`, `access`, `chmod`/`chown`/`lchmod`/`lchown` (`lchmod` is `ENOSYS` off macOS, as in Node), `truncate`/`ftruncate`, `readlink`/`symlink`/`link`, `realpath` (+`.native`), `utimes`/`lutimes`, `open`/`close`/`read`/`write`/`readv`/`writev`, `fsync`/`fdatasync`, `exists`, `watchFile`/`unwatchFile` and `watch` (polling, D3), `createReadStream`/`createWriteStream`, `constants`, `Stats`/`StatsFs`/`Dirent`/`Dir` |
 | `fs/promises` | 🟡 | **not a mirror of `fs`** (D35): 31 functions, no `*Sync`, no fd-level top-level calls, `open` returns `FileHandle`, `watch` is an async iterator, `constants` is the same object as `fs.constants`; `readFile`/`writeFile`/`appendFile`/`stat` also accept a `FileHandle`; includes `lchmod`/`lchown`/`lutimes`/`statfs`/`mkdtempDisposable` |
-| `stream` | 🟡 | `Readable`/`Writable`/`Duplex`/`Transform`/`PassThrough`, `pipeline`, `finished`, `addAbortSignal`, `objectMode`, backpressure; the legacy surface old libraries call: `Stream.call(this)`/`Readable.call(this)`/`Writable.call(this)`/`Duplex.call(this)`/`Transform.call(this)`/`PassThrough.call(this)` on an existing object, `Stream.prototype.pipe`, `duplexPair()`, and the module being the `Stream` constructor itself (`require("stream") === require("stream").Stream`, so `class X extends require("stream")` works); `stream/promises` (`pipeline`, `finished`); no `readable-stream` internal parity. M11 adds `toWeb`/`fromWeb` |
-| `stream/web` | 🟡 M11 | landed 2026-12-01: the 13 core classes (default and byte streams, readers/writers, controllers, BYOB, both strategies) from the pinned `web-streams-polyfill` 4.5.1; `TextEncoderStream`/`TextDecoderStream`/`CompressionStream`/`DecompressionStream` are WP2 and not exported yet; the same classes are the globals |
+| `stream` | 🟡 | `Readable`/`Writable`/`Duplex`/`Transform`/`PassThrough`, `pipeline`, `finished`, `addAbortSignal`, `objectMode`, backpressure; the legacy surface old libraries call: `Stream.call(this)`/`Readable.call(this)`/`Writable.call(this)`/`Duplex.call(this)`/`Transform.call(this)`/`PassThrough.call(this)` on an existing object, `Stream.prototype.pipe`, `duplexPair()`, and the module being the `Stream` constructor itself (`require("stream") === require("stream").Stream`, so `class X extends require("stream")` works); `stream/promises` (`pipeline`, `finished`); lazy `Readable`/`Writable`/`Duplex` `toWeb`/`fromWeb` interop (M11 WP2); no `readable-stream` internal parity |
+| `stream/web` | 🟡 M11 | landed WP1–WP2: all 17 WHATWG classes (13 core from the pinned `web-streams-polyfill` 4.5.1 plus `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`, `DecompressionStream`, the last two gated on `node-zlib`); the same classes are installed as lazy globals |
 | `crypto` | 🟡 | `randomBytes`, `randomFill`/`randomFillSync`, `randomUUID`, `randomUUIDv7`, `randomInt`, `getRandomValues`, `createHash` (md5/sha1/sha224/sha256/sha384/sha512/sha512-224/sha512-256, `.copy()`), `createHmac`, one-shot `hash`, `timingSafeEqual`, `hkdf`/`hkdfSync`; no ciphers/keys/signatures, no `constants`/`getCiphers`; OpenSSL-only digests (SHA-3, BLAKE2, RIPEMD, SM3) are rejected and the gap is asserted in `crypto.oracle.js`; WebCrypto `subtle` in M7 |
 | `perf_hooks` | 🟡 | `performance.now`/`mark`/`measure`/`getEntries`, `hrtime`, approximate `eventLoopUtilization`; the `performance` global |
 | `tty` | 🟡 | `isatty`, `WriteStream`/`ReadStream` basics; backs `process.stdout`/`stderr`/`stdin` |

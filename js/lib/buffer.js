@@ -1638,4 +1638,28 @@ BufferProxy.isAscii = isAscii;
 BufferProxy.isLatin1 = isLatin1;
 BufferProxy.transcode = transcode;
 
+// `node:buffer` exports `Blob` and `File` alongside `Buffer` (M11 WP3). Loaded lazily so boot
+// and programs that only touch `Buffer` pay nothing for `internal/web/blob`.
+let blobModule = null;
+function loadBlobModule() {
+    if (blobModule === null) {
+        blobModule = require("internal/web/blob");
+    }
+    return blobModule;
+}
+Object.defineProperty(BufferProxy, "Blob", {
+    configurable: true,
+    enumerable: true,
+    get() {
+        return loadBlobModule().Blob;
+    },
+});
+Object.defineProperty(BufferProxy, "File", {
+    configurable: true,
+    enumerable: true,
+    get() {
+        return loadBlobModule().File;
+    },
+});
+
 module.exports = BufferProxy;

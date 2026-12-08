@@ -1,6 +1,6 @@
 # Node compatibility sweep (M9)
 
-**Status: design approved 2026-11-29; harness not implemented.**
+**Status: in progress (2026-12-08) — P0 and P1 landed, all three suites run on release (`792` green, `792` guarded in `guard.txt`), gate still `--advisory` pending full ledger triage and the CI job.** Latest run notes live in [node-sweep-2026-11-29.md](research/node-sweep-2026-11-29.md).
 
 M9's exit criterion 7 asks for 600+ Node conformance tests green. The hand-written corpus in
 `test/conformance/` (253 cases) is the contract for behaviour onde has already decided; it cannot
@@ -291,6 +291,12 @@ the behaviour needs pinning in our own words, a hand-written recorded case.
 | P2 | full `parallel` run, ledger filled, triage report | every selected case has a status; clusters opened as `gap` |
 | P3 | `sequential` + `es-module`, oracle mode, `guard.txt` seeded | guard ≥ 100 green cases |
 | P4 | gap fixes, guard grown, CI job, 600 green | criterion 7 met, docs updated |
+
+As of 2026-12-08: P0 and P1 are complete; P2 and P3 have run across all three suites (`751`
+`parallel`, `12` `sequential`, `29` `es-module`, `792` guarded in `guard.txt`) clearing the 600-green
+figure, while ledger triage (the remaining `parallel` tail plus `sequential.json` and
+`es-module.json`), the `--oracle` pass, the Linux CI job, and flipping `make sweep` non-advisory
+remain open.
 
 ## 14. Risks
 

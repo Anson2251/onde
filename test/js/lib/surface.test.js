@@ -71,6 +71,37 @@ check(
     ReadableStream,
 );
 
+// M11 WP2-4 lazy globals: start as non-enumerable accessors, become writable data properties.
+for (const name of [
+    "TextEncoderStream",
+    "TextDecoderStream",
+    "CompressionStream",
+    "DecompressionStream",
+    "Blob",
+    "File",
+    "FormData",
+    "Headers",
+    "Request",
+    "Response",
+    "fetch",
+]) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name);
+    check(`${name} starts as lazy accessor`, typeof before.get, "function");
+    check(`${name} starts non-enumerable`, before.enumerable, false);
+    const ctor = globalThis[name];
+    checkName(ctor, name);
+    const after = Object.getOwnPropertyDescriptor(globalThis, name);
+    check(`${name} becomes data property`, typeof after.value, "function");
+    check(`${name} stays non-enumerable`, after.enumerable, false);
+}
+check("buffer.Blob matches global Blob", require("buffer").Blob, globalThis.Blob);
+check("buffer.File matches global File", require("buffer").File, globalThis.File);
+check(
+    "stream/web.CompressionStream matches global",
+    require("stream/web").CompressionStream,
+    globalThis.CompressionStream,
+);
+
 let streamMessage;
 try {
     new ReadableStream(null);

@@ -10,6 +10,10 @@ use flate2::read::{DeflateDecoder, GzDecoder, MultiGzDecoder, ZlibDecoder};
 use flate2::{Compression, Crc};
 use ln_error::NodeError;
 
+mod stream;
+
+pub use stream::{Deflater, Inflater};
+
 /// Which wrapper the compressed bytes carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {

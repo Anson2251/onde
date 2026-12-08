@@ -832,7 +832,12 @@ class ServerResponse extends OutgoingMessage {
         head += this._renderHeaderFields();
 
         const has = (name) => this._headers.has(name);
-        let keepAlive = Boolean(this.shouldKeepAlive && this._v === 0x11 && !this._last);
+        let keepAlive = Boolean(
+            this.shouldKeepAlive &&
+            this._v === 0x11 &&
+            !this._last &&
+            !(this._server && this._server._closing),
+        );
         if (has("connection")) {
             const entry = this._headers.get("connection");
             const value = Array.isArray(entry.value) ? entry.value.join(", ") : entry.value;
@@ -870,18 +875,22 @@ class ServerResponse extends OutgoingMessage {
     }
 
     _sendHead(bytes) {
+        if (bytes.length > 0 && this._session) this._session.flushing = true;
         internalNet().command(this._handleId, "httpHead", [bytes]);
     }
 
     _sendBody(bytes) {
         if (bytes.length === 0) return;
+        if (this._session) this._session.flushing = true;
         internalNet().command(this._handleId, "httpBody", [bytes]);
     }
 
     _finishMessage(keepAlive) {
-        internalNet().command(this._handleId, "httpEnd", [Boolean(keepAlive)]);
+        const keep = Boolean(keepAlive && !(this._server && this._server._closing));
+        if (this._chunkedEncoding && this._session) this._session.flushing = true;
+        internalNet().command(this._handleId, "httpEnd", [keep]);
         if (this._session && typeof this._session.onResponseFinished === "function") {
-            this._session.onResponseFinished(this, Boolean(keepAlive));
+            this._session.onResponseFinished(this, keep);
         }
     }
 
@@ -1512,6 +1521,8 @@ class ServerSession {
         this.upgraded = false;
         this.req = null;
         this.res = null;
+        this.flushing = false;
+        this.closeAfterFlush = false;
         this.headersTimer = null;
         this.requestTimer = null;
         this.keepAliveTimer = null;
@@ -1556,9 +1567,17 @@ class ServerSession {
         this.clearHeadersTimer();
         const server = this.server;
         if (this.socket && server.keepAliveTimeout > 0) {
+            // Node delays the server-side idle close by `keepAliveTimeoutBuffer` past the
+            // advertised `Keep-Alive: timeout=` so a client reusing the socket right at the
+            // boundary does not race the server's close and hit ECONNRESET.
+            const buffer =
+                typeof server.keepAliveTimeoutBuffer === "number" &&
+                server.keepAliveTimeoutBuffer > 0
+                    ? server.keepAliveTimeoutBuffer
+                    : 0;
             const timer = setTimeout(() => {
                 if (!this.socket.destroyed) this.socket.destroy();
-            }, server.keepAliveTimeout);
+            }, server.keepAliveTimeout + buffer);
             if (timer && typeof timer.unref === "function") timer.unref();
             this.keepAliveTimer = timer;
         }
@@ -1671,6 +1690,21 @@ function attachServerSocket(server, socket) {
             detach();
             return;
         }
+        if (name === "drain") {
+            if (session !== null) {
+                session.flushing = false;
+                if (
+                    session.closeAfterFlush &&
+                    !session.closed &&
+                    !session.upgraded &&
+                    session.req === null &&
+                    session.res === null
+                ) {
+                    session.destroy();
+                }
+            }
+            return;
+        }
         if (name === "error") return;
         try {
             handleServerEvent(server, ensureSession(), name, payload);
@@ -1745,6 +1779,7 @@ function handleServerEvent(server, session, name, payload) {
 function onServerRequest(server, session, payload) {
     session.clearHeadersTimer();
     session.clearKeepAliveTimer();
+    session.closeAfterFlush = false;
     session.requests += 1;
 
     const req = new IncomingMessage(session.socket, "server");

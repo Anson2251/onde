@@ -2258,6 +2258,35 @@ const DuplexCallable = makeCallable(Duplex, initDuplex);
 const TransformCallable = makeCallable(Transform, initTransform);
 const PassThroughCallable = makeCallable(PassThrough, initTransform);
 
+// Interop with WHATWG streams (`toWeb`/`fromWeb`): require lazily so programs that only use Node
+// streams never pay for the web-streams bundle at load time (M11 WP2).
+let streamInterop = null;
+function loadStreamInterop() {
+    if (streamInterop === null) {
+        streamInterop = require("internal/web/stream-interop");
+    }
+    return streamInterop;
+}
+
+Readable.toWeb = function toWeb(streamReadable, options) {
+    return loadStreamInterop().readableToWeb(streamReadable, options);
+};
+Readable.fromWeb = function fromWeb(readableStream, options) {
+    return loadStreamInterop().readableFromWeb(ReadableCallable, readableStream, options);
+};
+Writable.toWeb = function toWeb(streamWritable) {
+    return loadStreamInterop().writableToWeb(streamWritable);
+};
+Writable.fromWeb = function fromWeb(writableStream, options) {
+    return loadStreamInterop().writableFromWeb(WritableCallable, writableStream, options);
+};
+Duplex.toWeb = function toWeb(streamDuplex, options) {
+    return loadStreamInterop().duplexToWeb(streamDuplex, options);
+};
+Duplex.fromWeb = function fromWeb(pairStream, options) {
+    return loadStreamInterop().duplexFromWeb(DuplexCallable, pairStream, options);
+};
+
 // Node makes a constructed duplex `instanceof Writable` even though `Writable` is not in its
 // prototype chain: the writable state is the observable fact. The same hook is what makes
 // `Writable.call(this)` initialize an existing duplex (Node's `Writable[Symbol.hasInstance]`).

@@ -65,7 +65,7 @@ mod stdio;
 mod text;
 mod worker;
 #[cfg(feature = "node-zlib")]
-mod zlib;
+pub(crate) mod zlib;
 
 /// All state a host function may touch.
 pub(crate) struct HostState {
@@ -108,6 +108,9 @@ pub(crate) struct HostState {
     /// SQLite handles: connections, statements and in-flight backups (`node:sqlite`).
     #[cfg(feature = "node-sqlite")]
     pub sqlite: Rc<sqlite::SqliteState>,
+    /// Streaming zlib handles (`CompressionStream`, `DecompressionStream`, `fetch`).
+    #[cfg(feature = "node-zlib")]
+    pub zlib: Rc<zlib::ZlibState>,
     /// `onde:ffi` handles, closures and the type registry.
     #[cfg(feature = "ffi")]
     pub ffi: Rc<ffi::FfiState>,
