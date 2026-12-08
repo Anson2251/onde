@@ -243,6 +243,27 @@ fn a_compressed_payload_runs() {
 }
 
 #[test]
+fn an_lz4_compressed_payload_runs() {
+    let image = payload(
+        "entry.js",
+        &[
+            (
+                "entry.js",
+                "import { value } from './helper.js';\nprocess.exit(value);\n",
+            ),
+            ("helper.js", "export const value = 9;\n"),
+        ],
+        Kind::Bytecode,
+    );
+    let compressed = ln_payload::compress(image, Codec::Lz4, |raw| {
+        Ok(lz4_flex::block::compress(raw))
+    })
+    .expect("compress lz4");
+    let bytes: &'static [u8] = Box::leak(compressed.into_boxed_slice());
+    assert_eq!(run(bytes).0, 9);
+}
+
+#[test]
 fn the_payload_round_trips_through_the_parser() {
     let payload = payload(
         "entry.js",

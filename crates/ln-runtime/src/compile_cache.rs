@@ -30,10 +30,13 @@ use xxhash_rust::xxh3::{xxh3_64, Xxh3};
 /// Identifies the header layout and the compile path that produced an entry. Bump it when
 /// `cjs_wrapper`, the `evalCjs` flags or this header change: the key is the source, and none of
 /// those are part of it.
-const FORMAT: u16 = 1;
+const FORMAT: u16 = 2;
 const MAGIC: &[u8; 8] = b"ONDEBC01";
 /// `1` = a compiled CommonJS wrapper (a global script). Modules will be another kind.
 const KIND_CJS: u8 = 1;
+/// Byte 11 compression flag: `0` = raw bytecode, `1` = LZ4 raw block (`payload_len` = uncompressed size).
+const FLAG_RAW: u8 = 0;
+const FLAG_LZ4: u8 = 1;
 /// Below this size a lookup costs about what the parse does, and caching `node_modules` noise
 /// would fill the directory for nothing.
 const MIN_SOURCE: usize = 4096;
@@ -72,9 +75,15 @@ impl CompileCache {
         }
         let mut bytes = fs::read(self.entry(filename, source)).ok()?;
         let header = decode(&self.stamp, source.len(), &bytes)?;
+        if header.compressed {
+            let out =
+                lz4_flex::block::decompress(&bytes[header.offset..], header.uncompressed_len)
+                    .ok()?;
+            return (out.len() == header.uncompressed_len).then_some(out);
+        }
         // Move the payload to the front instead of allocating a second copy of a blob that can be
         // ten megabytes; the entry has already been checked, so this is one memmove.
-        bytes.drain(..header);
+        bytes.drain(..header.offset);
         Some(bytes)
     }
 
@@ -118,11 +127,23 @@ impl CompileCache {
             }
         }
 
+        let compressed = lz4_flex::block::compress(bytecode);
+        let (flag, disk_payload): (u8, &[u8]) = if compressed.len() < bytecode.len() {
+            (FLAG_LZ4, &compressed)
+        } else {
+            (FLAG_RAW, bytecode)
+        };
+
         let temp = temp_path(&entry);
         let written = (|| {
             let mut out = private_options().create_new(true).write(true).open(&temp)?;
-            out.write_all(&encode_header(&self.stamp, source.len(), bytecode.len()))?;
-            out.write_all(bytecode)?;
+            out.write_all(&encode_header(
+                &self.stamp,
+                flag,
+                source.len(),
+                bytecode.len(),
+            ))?;
+            out.write_all(disk_payload)?;
             fs::rename(&temp, &entry)
         })();
         if written.is_err() {
@@ -156,13 +177,20 @@ fn prefix(source: &str) -> String {
     out
 }
 
-fn encode_header(stamp: &str, source_len: usize, payload_len: usize) -> Vec<u8> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DecodedHeader {
+    offset: usize,
+    compressed: bool,
+    uncompressed_len: usize,
+}
+
+fn encode_header(stamp: &str, flag: u8, source_len: usize, payload_len: usize) -> Vec<u8> {
     let stamp = stamp.as_bytes();
     let mut out = Vec::with_capacity(HEADER_LEN + stamp.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&FORMAT.to_le_bytes());
     out.push(KIND_CJS);
-    out.push(0);
+    out.push(flag);
     out.extend_from_slice(&(source_len as u64).to_le_bytes());
     out.extend_from_slice(&(payload_len as u64).to_le_bytes());
     out.extend_from_slice(&(stamp.len() as u16).to_le_bytes());
@@ -170,25 +198,37 @@ fn encode_header(stamp: &str, source_len: usize, payload_len: usize) -> Vec<u8> 
     out
 }
 
-/// The payload's offset, if this header describes an entry for this engine and this source.
-fn decode(stamp: &str, source_len: usize, bytes: &[u8]) -> Option<usize> {
+/// The payload's offset and framing, if this header describes an entry for this engine and source.
+fn decode(stamp: &str, source_len: usize, bytes: &[u8]) -> Option<DecodedHeader> {
     if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC {
         return None;
     }
     if u16::from_le_bytes([bytes[8], bytes[9]]) != FORMAT || bytes[10] != KIND_CJS {
         return None;
     }
+    let compressed = match bytes[11] {
+        FLAG_RAW => false,
+        FLAG_LZ4 => true,
+        _ => return None,
+    };
     let stored_source = u64::from_le_bytes(bytes[12..20].try_into().ok()?);
     if stored_source != source_len as u64 {
         return None;
     }
-    let payload_len = u64::from_le_bytes(bytes[20..28].try_into().ok()?);
+    let payload_len = usize::try_from(u64::from_le_bytes(bytes[20..28].try_into().ok()?)).ok()?;
     let stamp_len = u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
     let header_len = HEADER_LEN.checked_add(stamp_len)?;
     if bytes.len() < header_len || &bytes[HEADER_LEN..header_len] != stamp.as_bytes() {
         return None;
     }
-    ((bytes.len() - header_len) as u64 == payload_len).then_some(header_len)
+    if !compressed && bytes.len() - header_len != payload_len {
+        return None;
+    }
+    Some(DecodedHeader {
+        offset: header_len,
+        compressed,
+        uncompressed_len: payload_len,
+    })
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -335,10 +375,17 @@ mod tests {
     #[test]
     fn a_header_round_trips_and_rejects_a_foreign_engine() {
         let cache = cache(Path::new("/nonexistent"));
-        let header = encode_header(&cache.stamp, 42, 7);
+        let header = encode_header(&cache.stamp, FLAG_RAW, 42, 7);
         let mut bytes = header.clone();
         bytes.extend_from_slice(b"payload");
-        assert_eq!(decode(&cache.stamp, 42, &bytes), Some(header.len()));
+        assert_eq!(
+            decode(&cache.stamp, 42, &bytes),
+            Some(DecodedHeader {
+                offset: header.len(),
+                compressed: false,
+                uncompressed_len: 7,
+            })
+        );
 
         assert!(decode("deadbeefdeadbeef", 42, &bytes).is_none(), "stamp");
         assert!(decode(&cache.stamp, 43, &bytes).is_none(), "source length");
@@ -357,6 +404,28 @@ mod tests {
         let mut bad_magic = bytes.clone();
         bad_magic[0] ^= 0xff;
         assert!(decode(&cache.stamp, 42, &bad_magic).is_none(), "magic");
+
+        let mut bad_flag = bytes.clone();
+        bad_flag[11] = 9;
+        assert!(decode(&cache.stamp, 42, &bad_flag).is_none(), "flag");
+    }
+
+    #[test]
+    fn compressible_bytecode_is_stored_lz4_compressed_and_round_trips() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = cache(dir.path());
+        let source = "exports.x = 1;\n".repeat(400);
+        let bytecode = b"repeated bytecode pattern ".repeat(400);
+        cache.put("bundle.cjs", &source, &bytecode);
+
+        let on_disk = fs::read(cache.entry("bundle.cjs", &source)).expect("disk entry");
+        assert!(
+            on_disk.len() < bytecode.len() / 2,
+            "expected LZ4-compressed cache entry, got {} vs {}",
+            on_disk.len(),
+            bytecode.len()
+        );
+        assert_eq!(cache.get("bundle.cjs", &source).as_deref(), Some(bytecode.as_slice()));
     }
 
     #[test]

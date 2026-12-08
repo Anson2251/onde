@@ -59,6 +59,7 @@ pub fn encode(
         Codec::Zstd => zstd::bulk::compress(raw, setting.level).map_err(|error| {
             ln_payload::Error::from_message(format!("compress zstd payload: {error}"))
         }),
+        Codec::Lz4 => Ok(lz4_flex::block::compress(raw)),
     })
     .map_err(|error| error.to_string())
 }
@@ -90,15 +91,17 @@ impl CompressionSetting {
         let codec = match codec {
             "zlib" => Codec::Zlib,
             "zstd" => Codec::Zstd,
+            "lz4" => Codec::Lz4,
             other => {
                 return Err(format!(
-                    "unknown codec {other:?}; expected none, zlib[:level] or zstd[:level]"
+                    "unknown codec {other:?}; expected none, zlib[:level], zstd[:level], or lz4"
                 ))
             }
         };
         let default = match codec {
             Codec::Zlib => 6,
             Codec::Zstd => 9,
+            Codec::Lz4 => 0,
         };
         let level = match level {
             Some(level) => level
@@ -109,6 +112,7 @@ impl CompressionSetting {
         let range = match codec {
             Codec::Zlib => 1..=9,
             Codec::Zstd => 1..=22,
+            Codec::Lz4 => 0..=0,
         };
         if !range.contains(&level) {
             return Err(format!(
@@ -232,6 +236,14 @@ mod tests {
                 level: 19
             }))
         );
+        assert_eq!(
+            CompressionSetting::parse("lz4"),
+            Ok(Some(CompressionSetting {
+                codec: Codec::Lz4,
+                level: 0
+            }))
+        );
+        assert!(CompressionSetting::parse("lz4:1").is_err());
         assert!(CompressionSetting::parse("zstd:23").is_err());
         assert!(CompressionSetting::parse("zlib:0").is_err());
         assert!(CompressionSetting::parse("gzip").is_err());

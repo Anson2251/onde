@@ -119,6 +119,8 @@ pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
         "onde:ffi" => bundled_js!("lib/ffi.js"),
         // Loop sources (ADR-0014) are plain JS over `__ln_host.loop`; no Cargo feature needed.
         "onde:loop" => bundled_js!("lib/loop.js"),
+        // Fast LZ4 block compression over `__ln_host.lz4`; always compiled in (~4 KiB).
+        "onde:lz4" => bundled_js!("lib/lz4.js"),
         "internal/loader" | "loader" => bundled_js!("lib/loader.js"),
         "internal/errors" => bundled_js!("lib/internal/errors.js"),
         "internal/bytes" => bundled_js!("lib/internal/bytes.js"),
@@ -227,6 +229,7 @@ impl ModuleRuntime {
                         decompress_zlib_into(stream, &mut image, body_len)?;
                     }
                     ln_payload::Codec::Zstd => decompress_zstd_into(stream, &mut image, body_len)?,
+                    ln_payload::Codec::Lz4 => decompress_lz4_into(stream, &mut image, body_len)?,
                 }
                 if image.len() != total_len {
                     return Err(PayloadFailure::Corrupt(format!(
@@ -555,6 +558,20 @@ fn decompress_zstd_into(
          rebuild the app with `--compress zlib` or link a runtime that has it"
             .to_owned(),
     ))
+}
+
+/// Decode an LZ4 raw-block payload body straight into the pre-allocated image buffer.
+fn decompress_lz4_into(
+    stream: &[u8],
+    out: &mut Vec<u8>,
+    body_len: usize,
+) -> Result<(), PayloadFailure> {
+    let start = out.len();
+    out.resize(start + body_len, 0);
+    let written = lz4_flex::block::decompress_into(stream, &mut out[start..])
+        .map_err(|error| PayloadFailure::Corrupt(format!("cannot inflate lz4 payload: {error}")))?;
+    out.truncate(start + written);
+    Ok(())
 }
 
 /// The `file:///<key>` form of a payload key.

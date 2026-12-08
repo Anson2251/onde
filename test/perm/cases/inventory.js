@@ -38,6 +38,7 @@ const KNOWN_HOST = new Set([
     "features",
     "ffi",
     "loop",
+    "lz4",
     "fsAsync",
     "fsCancel",
     "fsSync",

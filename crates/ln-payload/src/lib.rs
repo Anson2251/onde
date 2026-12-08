@@ -64,7 +64,7 @@ pub const HEADER_LEN: usize = 36;
 /// Flag bit: the bytes after the header are a compressed stream of the uncompressed image.
 pub const FLAG_COMPRESSED: u16 = 1;
 
-/// Where the codec id starts in `flags` (two bits: zlib, zstd, and two reserved).
+/// Where the codec id starts in `flags` (two bits: zlib, zstd, lz4, and one reserved).
 const CODEC_SHIFT: u16 = 1;
 
 /// The codec id field.
@@ -85,6 +85,8 @@ pub enum Codec {
     Zlib = 0,
     /// zstd (RFC 8878): better ratio, faster decompression, a new decoder.
     Zstd = 1,
+    /// LZ4 raw block: fastest decompression (~GB/s) with minimal binary footprint (~4 KiB).
+    Lz4 = 2,
 }
 
 impl Codec {
@@ -98,6 +100,7 @@ impl Codec {
         match id {
             0 => Some(Codec::Zlib),
             1 => Some(Codec::Zstd),
+            2 => Some(Codec::Lz4),
             _ => None,
         }
     }
@@ -107,6 +110,7 @@ impl Codec {
         match self {
             Codec::Zlib => "zlib",
             Codec::Zstd => "zstd",
+            Codec::Lz4 => "lz4",
         }
     }
 
@@ -260,7 +264,7 @@ impl<'a> Payload<'a> {
             }
             let codec = Codec::from_flags(header.flags).ok_or_else(|| {
                 Error::new(format!(
-                    "payload claims compressed data with codec id {}; this build knows zlib and zstd",
+                    "payload claims compressed data with codec id {}; this build knows zlib, zstd, and lz4",
                     (header.flags & CODEC_MASK) >> CODEC_SHIFT
                 ))
             })?;
@@ -1011,7 +1015,7 @@ mod tests {
     #[test]
     fn the_codec_lives_in_the_flags() {
         let bytes = sample();
-        for codec in [Codec::Zlib, Codec::Zstd] {
+        for codec in [Codec::Zlib, Codec::Zstd, Codec::Lz4] {
             let compressed = compress(&bytes, codec, |raw| Ok(raw.to_vec())).unwrap();
             let flags = u16::from_le_bytes([compressed[10], compressed[11]]);
             assert_ne!(flags & FLAG_COMPRESSED, 0);

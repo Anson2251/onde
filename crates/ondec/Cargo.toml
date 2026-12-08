@@ -27,6 +27,7 @@ ln-abi = { path = "../ln-abi" }
 # decoder in the app (measured in docs/standalone-build.md §7).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 zstd = "0.13"
+lz4_flex = { version = "0.11", default-features = false }
 # `SHA256SUMS` verification of a downloaded SDK.
 sha2 = "0.10"
 # The build directory: generated C, the payload, and the `.incbin` file for section embedding.

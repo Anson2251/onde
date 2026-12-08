@@ -55,6 +55,7 @@ mod dns;
 pub(crate) mod ffi;
 mod fs;
 pub(crate) mod loop_sources;
+mod lz4;
 #[cfg(feature = "node-net")]
 mod net;
 mod proc;
@@ -859,6 +860,7 @@ pub(crate) fn install<'js>(
 
     #[cfg(feature = "node-zlib")]
     zlib::install(ctx, &host, state)?;
+    lz4::install(ctx, &host, state)?;
 
     // --- the database (node:sqlite) ---------------------------------------------------------
 
