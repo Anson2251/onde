@@ -72,8 +72,9 @@ pub(super) fn install<'js>(
                 if limit != 0 && expected > limit {
                     return Err(throw_node_error_value(&ctx, &too_large(limit)));
                 }
-                let bytes = lz4_flex::block::decompress(&data[4..], expected)
-                    .map_err(|error| throw_node_error_value(&ctx, &data_error(format!("invalid lz4 data: {error}"))))?;
+                let bytes = lz4_flex::block::decompress(&data[4..], expected).map_err(|error| {
+                    throw_node_error_value(&ctx, &data_error(format!("invalid lz4 data: {error}")))
+                })?;
                 if bytes.len() != expected {
                     let error = data_error(format!(
                         "lz4 size mismatch: decoded {} bytes, header promised {expected}",
@@ -119,8 +120,9 @@ pub(super) fn install<'js>(
                     );
                     return Err(throw_node_error_value(&ctx, &error));
                 }
-                let bytes = lz4_flex::block::decompress(&data, size as usize)
-                    .map_err(|error| throw_node_error_value(&ctx, &data_error(format!("invalid lz4 block: {error}"))))?;
+                let bytes = lz4_flex::block::decompress(&data, size as usize).map_err(|error| {
+                    throw_node_error_value(&ctx, &data_error(format!("invalid lz4 block: {error}")))
+                })?;
                 Ok(js::TypedArray::<u8>::new(ctx.clone(), bytes)?.into_value())
             },
         )?,

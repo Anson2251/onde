@@ -28,10 +28,49 @@ use crate::host_error::{throw_node_error, throw_node_error_value};
 ///
 /// `path/posix`, `path/win32` and `assert/strict` are one-line facades so their public object is
 /// the same object the parent module exposes (`path.posix`), not a copy.
-/// Include one bundled JS file: the minified artifact `build.rs` wrote to `OUT_DIR/js`.
+/// An embedded stdlib module: minified JS source (debug / cross-target) or LZ4-compressed
+/// QuickJS CJS-wrapper bytecode (release 64-bit little-endian builds, ADR-0015).
+#[derive(Clone, Copy)]
+pub(crate) enum BuiltinAsset {
+    Source(&'static str),
+    #[cfg(all(
+        not(debug_assertions),
+        not(feature = "bootstrap-source"),
+        target_pointer_width = "64",
+        target_endian = "little"
+    ))]
+    BytecodeLz4(&'static [u8]),
+}
+
+/// Include one bundled JS file: in release 64-bit LE builds (ADR-0015) this embeds only the
+/// LZ4-compressed bytecode (`.bc.lz4`) so minified source is not duplicated in the binary; in
+/// debug builds and non-64-bit-LE cross targets it embeds the minified `.js` source.
+#[cfg(all(
+    not(debug_assertions),
+    not(feature = "bootstrap-source"),
+    target_pointer_width = "64",
+    target_endian = "little"
+))]
 macro_rules! bundled_js {
     ($path:literal) => {
-        include_str!(concat!(env!("OUT_DIR"), "/js/", $path))
+        BuiltinAsset::BytecodeLz4(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/js/",
+            $path,
+            ".bc.lz4"
+        )))
+    };
+}
+
+#[cfg(not(all(
+    not(debug_assertions),
+    not(feature = "bootstrap-source"),
+    target_pointer_width = "64",
+    target_endian = "little"
+)))]
+macro_rules! bundled_js {
+    ($path:literal) => {
+        BuiltinAsset::Source(include_str!(concat!(env!("OUT_DIR"), "/js/", $path)))
     };
 }
 
@@ -61,17 +100,21 @@ fn disabled_builtin_message(name: &str, feature: &str) -> String {
     )
 }
 
-pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
-    let source = match name {
+pub(crate) fn has_builtin(name: &str) -> bool {
+    builtin_asset(name).is_some()
+}
+
+pub(crate) fn builtin_asset(name: &str) -> Option<BuiltinAsset> {
+    let asset = match name {
         "path" => bundled_js!("lib/path.js"),
-        "path/posix" => "module.exports = require(\"path\").posix;",
-        "path/win32" => "module.exports = require(\"path\").win32;",
+        "path/posix" => BuiltinAsset::Source("module.exports = require(\"path\").posix;"),
+        "path/win32" => BuiltinAsset::Source("module.exports = require(\"path\").win32;"),
         "url" => bundled_js!("lib/url.js"),
         "punycode" => bundled_js!("lib/punycode.js"),
         "querystring" => bundled_js!("lib/querystring.js"),
         "util" => bundled_js!("lib/util.js"),
         "assert" => bundled_js!("lib/assert.js"),
-        "assert/strict" => "module.exports = require(\"assert\").strict;",
+        "assert/strict" => BuiltinAsset::Source("module.exports = require(\"assert\").strict;"),
         "async_hooks" => bundled_js!("lib/async_hooks.js"),
         "events" => bundled_js!("lib/events.js"),
         "fs" => bundled_js!("lib/fs.js"),
@@ -154,7 +197,7 @@ pub(crate) fn builtin_source(name: &str) -> Option<&'static str> {
         "internal/textcodec" | "textcodec" => bundled_js!("lib/textcodec.js"),
         _ => return None,
     };
-    Some(source)
+    Some(asset)
 }
 
 /// Per-isolate module state shared by the resolver and loader callbacks.
@@ -589,7 +632,7 @@ fn load_builtin<'js>(
     canonical: &str,
     builtin: &str,
 ) -> js::Result<js::Module<'js, js::module::Declared>> {
-    if builtin_source(builtin).is_none() && builtin != "process" {
+    if !has_builtin(builtin) && builtin != "process" {
         let message = builtin_unavailable_message(builtin)
             .unwrap_or_else(|| format!("No such built-in module: {canonical}"));
         return Err(throw_node_error(
@@ -813,8 +856,8 @@ mod tests {
                 continue;
             }
             assert!(
-                builtin_source(name).is_some(),
-                "BUILTINS lists {name} but modules::builtin_source has no arm for it"
+                has_builtin(name),
+                "BUILTINS lists {name} but modules::builtin_asset has no arm for it"
             );
         }
     }
@@ -825,8 +868,8 @@ mod tests {
     fn onde_modules_have_an_embedded_source_when_enabled() {
         if cfg!(feature = "ffi") {
             assert!(
-                builtin_source("onde:ffi").is_some(),
-                "the ffi feature is on but modules::builtin_source has no arm for onde:ffi"
+                has_builtin("onde:ffi"),
+                "the ffi feature is on but modules::builtin_asset has no arm for onde:ffi"
             );
             assert_eq!(ln_modules::lookup_builtin("ffi"), None);
             assert_eq!(
@@ -835,19 +878,21 @@ mod tests {
                 "the resolver and the source arm must agree on the canonical name"
             );
         }
+        assert!(has_builtin("onde:loop"));
+        assert!(has_builtin("onde:lz4"));
     }
 
     /// `internal/errors` is the shared JS error vocabulary: embedded and reachable from the
     /// virtual tree, but not part of the public builtin namespace.
     #[test]
     fn internal_errors_is_reachable_without_being_public() {
-        assert!(builtin_source("internal/errors").is_some());
+        assert!(has_builtin("internal/errors"));
         assert_eq!(ln_modules::lookup_builtin("internal/errors"), None);
     }
 
     #[test]
     fn internal_bytes_is_reachable_without_being_public() {
-        assert!(builtin_source("internal/bytes").is_some());
+        assert!(has_builtin("internal/bytes"));
         assert_eq!(ln_modules::lookup_builtin("internal/bytes"), None);
     }
 
@@ -885,7 +930,7 @@ mod tests {
 
     #[test]
     fn internal_fs_is_reachable_without_being_public() {
-        assert!(builtin_source("internal/fs").is_some());
+        assert!(has_builtin("internal/fs"));
         assert_eq!(ln_modules::lookup_builtin("internal/fs"), None);
         assert_eq!(ln_modules::lookup_builtin("fs"), Some("fs"));
         assert_eq!(

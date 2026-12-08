@@ -128,6 +128,8 @@ const REMOVED = [
     "readSource",
     "readData",
     "builtinSource",
+    "hasBuiltin",
+    "evalBuiltin",
     "builtinNames",
     "nodeOnlyBuiltins",
     "evalCjs",

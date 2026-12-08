@@ -39,7 +39,7 @@ use crate::handles::HandleBridge;
 use crate::host_error::{
     io_error_code, io_error_message, throw_node_error, throw_node_error_value,
 };
-use crate::modules::{builtin_source, ModuleRuntime};
+use crate::modules::{builtin_asset, has_builtin, BuiltinAsset, ModuleRuntime};
 use crate::ops::{OpBridge, RequestIdAllocator};
 use crate::workers::WorkerBridge;
 use crate::{Bridge, ExitState, RejectionEvent};
@@ -127,7 +127,7 @@ pub(crate) struct HostState {
 /// The builtin names this build can actually load.
 ///
 /// A feature-off build must not advertise a module it cannot load (the loader asks
-/// `builtinSource`, which has no arm for it). The node:-only names are filtered by the loader,
+/// `hasBuiltin` / `evalBuiltin`, which has no arm for it). The node:-only names are filtered by the loader,
 /// which knows the specifier. `https` rides on both halves of the network stack, so it is only
 /// advertised when `tls` (and therefore `net`) is on.
 ///
@@ -760,10 +760,64 @@ pub(crate) fn install<'js>(
     )?;
 
     loader.set(
-        "builtinSource",
-        js::Function::new(ctx.clone(), |name: String| -> js::Result<Option<String>> {
-            Ok(builtin_source(&name).map(ToOwned::to_owned))
+        "hasBuiltin",
+        js::Function::new(ctx.clone(), |name: String| -> js::Result<bool> {
+            Ok(has_builtin(&name))
         })?,
+    )?;
+
+    loader.set(
+        "evalBuiltin",
+        js::Function::new(
+            ctx.clone(),
+            |ctx: js::Ctx<'js>,
+             name: String,
+             filename: String,
+             exports: js::Value<'js>,
+             require: js::Value<'js>,
+             module: js::Value<'js>,
+             dirname: String|
+             -> js::Result<bool> {
+                let Some(asset) = builtin_asset(&name) else {
+                    return Ok(false);
+                };
+                let result: js::Result<()> = (|| {
+                    let function: js::Function = match asset {
+                        BuiltinAsset::Source(source) => eval_cjs(&ctx, None, &filename, source)?,
+                        #[cfg(all(
+                            not(debug_assertions),
+                            not(feature = "bootstrap-source"),
+                            target_pointer_width = "64",
+                            target_endian = "little"
+                        ))]
+                        BuiltinAsset::BytecodeLz4(compressed) => {
+                            let bytes = lz4_flex::block::decompress_size_prepended(compressed)
+                                .map_err(|error| {
+                                    throw_node_error_value(
+                                        &ctx,
+                                        &NodeError::new(
+                                            "ERR_INTERNAL_ASSERTION",
+                                            format!("cannot decompress builtin {name}: {error}"),
+                                        ),
+                                    )
+                                })?;
+                            ln_engine::compile::cjs_function_from_bytecode(&ctx, &bytes)?
+                        }
+                    };
+                    let mut args = js::function::Args::new(ctx.clone(), 5);
+                    args.this(exports.clone())?;
+                    args.push_arg(exports)?;
+                    args.push_arg(require)?;
+                    args.push_arg(module)?;
+                    args.push_arg(filename)?;
+                    args.push_arg(dirname)?;
+                    function.call_arg::<()>(args)?;
+                    Ok(())
+                })();
+                js::CatchResultExt::catch(result, &ctx).map_err(|error| error.throw(&ctx))?;
+                Ok(true)
+            },
+        )?,
     )?;
 
     loader.set(
@@ -944,13 +998,14 @@ fn eval_cjs<'js>(
 /// guard can compare the object it built with the documented set. Compiled only in debug builds,
 /// where the guard exists; a release build has no use for it.
 #[cfg(debug_assertions)]
-const PRIVILEGED_KEYS: [&str; 10] = [
+const PRIVILEGED_KEYS: [&str; 11] = [
     "platform",
     "resolve",
     "metaResolve",
     "readSource",
     "readData",
-    "builtinSource",
+    "hasBuiltin",
+    "evalBuiltin",
     "builtinNames",
     "builtinUnavailable",
     "nodeOnlyBuiltins",

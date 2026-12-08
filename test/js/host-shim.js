@@ -110,8 +110,8 @@ function createHost(overrides = {}) {
                 return null;
             }
         },
-        builtinSource() {
-            return null;
+        hasBuiltin() {
+            return false;
         },
         builtinNames() {
             return [];
@@ -133,6 +133,9 @@ function createHost(overrides = {}) {
         },
         evalCjs() {
             throw new Error("host.evalCjs is provided by onde");
+        },
+        evalBuiltin() {
+            throw new Error("host.evalBuiltin is provided by onde");
         },
     };
 

@@ -1,7 +1,7 @@
 # ADR-0015: LZ4-compressed bytecode for the embedded stdlib
 
-- Status: **proposed (2026-12-08)**. Builds on the `lz4_flex` integration already landed for
-  `ONDE_COMPILE_CACHE`, `ln-payload` (`Codec::Lz4`), and `onde:lz4`.
+- Status: **accepted (2026-12-08)**. Implemented in `ln-runtime` on top of the `lz4_flex`
+  integration landed for `ONDE_COMPILE_CACHE`, `ln-payload` (`Codec::Lz4`), and `onde:lz4`.
 - Date: 2026-12-08
 - Related: [0001 engine baseline](0001-engine-baseline.md),
   [0004 module system](0004-module-system.md), [M7 plan](../m7-plan.md),
@@ -88,17 +88,19 @@ bytecode; debug builds keep minified source as the reference path.**
      can compile from raw `js/` source directly (preserving original line numbers in stack traces) or
      after minification; raw source keeps stack trace line numbers identical to `js/lib/*.js`.
 
-2. **Runtime loading (`crates/ln-runtime/src/modules.rs` & `js/lib/loader.js`).**
-   - `builtin_bytecode(name)` returns `Option<(usize, &'static [u8])>` (`uncompressed_len`, LZ4 block)
-     in release builds.
-   - On `requireBuiltin(name)`, the loader checks for precompiled bytecode first: Rust decompresses
-     into a scratch `Vec<u8>` via `lz4_flex::block::decompress(bytes, uncompressed_len)`, validates
-     the snapshot stamp once (shared build stamp), reads the CJS wrapper function via
-     `JS_ReadObject`, and invokes it with `(exports, require, module, filename, dirname)`.
-   - Debug builds (`cfg!(debug_assertions)`) and non-native cross-compiled targets continue to load
-     minified source through the existing `evalCjs` path, preserving the M7 D72 parity discipline
-     (debug exercises source, release exercises bytecode; CI runs the conformance corpus against
-     both).
+2. **Runtime loading (`crates/ln-runtime/src/modules.rs`, `host/mod.rs`, `js/lib/loader.js`).**
+   - `builtin_asset(name)` returns `Option<BuiltinAsset>` (`Source(&'static str)` in debug /
+     `bootstrap-source` / non-64-bit-LE cross builds, `BytecodeLz4(&'static [u8])` in release builds
+     using `lz4_flex::block::compress_prepend_size`).
+   - `__ln_loader` exposes `hasBuiltin(name)` and `evalBuiltin(name, filename, exports, require,
+     module, dirname)` (replacing `builtinSource`).
+   - On `evalBuiltin`, Rust decompresses `BytecodeLz4` via `lz4_flex::block::decompress_size_prepended`,
+     loads the CJS wrapper function via `ln_engine::compile::load_script`, and invokes it directly
+     with `(exports, require, module, filename, dirname)`.
+   - Debug builds (`cfg!(debug_assertions)`), `--features bootstrap-source`, and non-64-bit-LE
+     cross targets continue to embed and evaluate minified source through the same `evalBuiltin`
+     seam, preserving the M7 D72 parity discipline (debug exercises source, release exercises
+     bytecode; CI runs the conformance corpus against both).
 
 3. **Keep `zstd` optional for `ondec` payloads.**
    - `zstd` stays opt-in (`--features zstd` in `ln-runtime`, `--compress zstd` in `ondec`), where a
@@ -134,11 +136,33 @@ bytecode; debug builds keep minified source as the reference path.**
   `./test/js/run.sh`, and `test/js/lib/surface.test.js` against `target/release/onde` in CI (same
   gate D72 already uses for `bootstrap.bc`).
 
-## 6. Verification criteria (when implemented)
+## 6. Verification results (2026-12-08)
 
-1. `target/release/onde` binary size decreases vs the minified-JS baseline (record exact delta).
-2. Cold start (`-e '1+1'`), `require("http")`, `require("stream/web")`, and first `fetch` access
-   improve measurably (record median of 25 release runs).
-3. `./test/conformance/run.sh`, `./test/js/run.sh`, `test/js/lib/surface.test.js`, `./test/perm/run.sh`,
-   and the upstream `guard.txt` sweep pass identically on `target/release/onde`.
-4. `cargo check --no-default-features -p ln-cli` stays clean with no C compression dependency.
+Measured on macOS arm64 (`target/release/onde`, `opt-level = "s"`, thin LTO, stripped):
+
+- **Embedded assets (`build.rs`):**
+  - 67 JS files minified: `1,479,647 B` → `837,681 B` (`820,814 B` stdlib + `16,867 B` bootstrap).
+  - 66 stdlib modules compiled (`strip_source: true`): `823,512 B` raw bytecode → **`590,006 B`** LZ4.
+  - `bootstrap.bc`: `48,061 B` with header → **`22,214 B`** LZ4.
+- **Release binary size (`target/release/onde`):**
+  - Pre-ADR-0015 (raw `bootstrap.bc` + minified stdlib JS): `7,670,544 B`
+  - Source-only (`--features ln-runtime/bootstrap-source`): `7,671,648 B`
+  - **ADR-0015 (LZ4 bytecode for bootstrap + stdlib): `7,423,968 B` (`-246,576 B` / `-240.8 KiB` / `-3.2%`)**
+- **Interleaved startup & `require()` latency (median of 31 runs, source-only vs LZ4 bytecode):**
+
+| Workload | Source (`bootstrap-source`) | LZ4 bytecode | Delta | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| `onde -e '1+1'` | 21.60 ms | **7.89 ms** | -13.71 ms (-63.5%) | **2.7×** |
+| `require("http")` | 36.74 ms | **11.30 ms** | -25.44 ms (-69.2%) | **3.3×** |
+| `require("stream/web")` | 32.71 ms | **9.86 ms** | -22.86 ms (-69.9%) | **3.3×** |
+| `typeof fetch` | 41.76 ms | **11.02 ms** | -30.74 ms (-73.6%) | **3.8×** |
+| `require("fs"+"path"+"url"+"buffer")` | 36.90 ms | **10.35 ms** | -26.54 ms (-71.9%) | **3.6×** |
+| All 43 builtins | 66.31 ms | **16.05 ms** | -50.26 ms (-75.8%) | **4.1×** |
+
+- **Suites verified on `target/release/onde`:**
+  - `cargo test -p ln-runtime --lib --test snapshot --test payload`: 112/112 + 13/13 + 2/2 passed.
+  - `cargo check --no-default-features -p ln-cli`: clean.
+  - `./test/conformance/run.sh`: 262/262 passed.
+  - `./test/perm/run.sh`: CLI matrix (11/11), inventory, deny-all sweep (79/79), symlink race (400 reads) passed.
+  - `surface`, `lz4` (5/5), `fetch` (9/9), `stream-web` (25/25), `stream-web-extras` (11/11),
+    `blob-formdata` (7/7), `fetch-types` (6/6), and upstream `test-fetch.mjs` all passed.

@@ -221,8 +221,7 @@ function joinVirtualSpecifier(directory, specifier) {
 /// to the basename search for the shapes the flat registry does not mirror.
 function resolveInternalSpecifier(specifier, fromFile) {
     const name = canonicalBuiltin(specifier);
-    if (privileged.builtinSource(name) !== null && privileged.builtinSource(name) !== undefined)
-        return name;
+    if (privileged.hasBuiltin(name)) return name;
     if (!name.startsWith("./") && !name.startsWith("../")) return null;
 
     const base = name.slice(name.lastIndexOf("/") + 1).replace(/\.js$/, "");
@@ -239,8 +238,7 @@ function resolveInternalSpecifier(specifier, fromFile) {
         candidates.push(`${base.slice(0, -"-promises".length)}/promises`);
     for (const candidate of candidates) {
         if (candidate === "" || candidate === "internal/") continue;
-        const source = privileged.builtinSource(candidate);
-        if (source !== null && source !== undefined) return candidate;
+        if (privileged.hasBuiltin(candidate)) return candidate;
     }
     return null;
 }
@@ -262,8 +260,7 @@ function isBuiltin(specifier) {
     if (typeof specifier !== "string") return false;
     const name = canonicalBuiltin(specifier);
     if (name === "process") return true;
-    const source = privileged.builtinSource(name);
-    if (source === null || source === undefined) return false;
+    if (!privileged.hasBuiltin(name)) return false;
     // `module.isBuiltin("sqlite")` is false in Node; only `"node:sqlite"` is a builtin.
     if (!specifier.startsWith("node:") && nodeOnly().has(name)) return false;
     return true;
@@ -285,8 +282,7 @@ function requireBuiltin(specifier) {
     const cached = builtinCache[name];
     if (cached !== undefined) return cached.exports;
 
-    const source = privileged.builtinSource(name);
-    if (source === null || source === undefined) {
+    if (!privileged.hasBuiltin(name)) {
         // A known builtin can be compiled out (`--no-default-features`); say which feature is
         // missing instead of reporting it as an unknown module.
         const unavailable =
@@ -306,7 +302,7 @@ function requireBuiltin(specifier) {
     module.id = name;
     builtinCache[name] = module;
     try {
-        privileged.evalCjs(filename, source, module.exports, module.require, module, "<onde>");
+        privileged.evalBuiltin(name, filename, module.exports, module.require, module, "<onde>");
     } catch (error) {
         delete builtinCache[name];
         throw error;

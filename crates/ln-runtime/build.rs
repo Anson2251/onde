@@ -52,6 +52,10 @@ fn main() {
 
     let mut before = 0usize;
     let mut after = 0usize;
+    let mut raw_bc_total = 0usize;
+    let mut lz4_bc_total = 0usize;
+    let stamp = ln_engine::engine_stamp_parsed();
+
     for source_path in &sources {
         println!("cargo:rerun-if-changed={}", source_path.display());
         let relative = source_path
@@ -73,17 +77,47 @@ fn main() {
             fs::create_dir_all(parent)
                 .unwrap_or_else(|error| panic!("create {}: {error}", parent.display()));
         }
-        fs::write(&target, bundled)
+        fs::write(&target, &bundled)
             .unwrap_or_else(|error| panic!("write {}: {error}", target.display()));
+
+        // ADR-0015: precompile every stdlib/vendor CJS file to QuickJS bytecode (`strip_source:
+        // true`, keeping filenames/function names/line numbers) and LZ4-compress it so release
+        // builds skip parsing at `require()` time while shrinking binary size.
+        if relative != Path::new("bootstrap.js") {
+            let debug_name = canonical_debug_name(relative);
+            let wrapped = ln_engine::cjs_wrapper(&source);
+            let options = ln_engine::compile::Options {
+                name: debug_name,
+                strip_source: true,
+                endian: stamp.endian,
+            };
+            let bytecode = ln_engine::compile::script(&wrapped, &options).unwrap_or_else(|error| {
+                panic!(
+                    "cannot compile stdlib bytecode for {}:\n{}",
+                    relative.display(),
+                    error.body()
+                )
+            });
+            let compressed = lz4_flex::block::compress_prepend_size(&bytecode);
+            raw_bc_total += bytecode.len();
+            lz4_bc_total += compressed.len();
+
+            let mut bc_path = target.into_os_string();
+            bc_path.push(".bc.lz4");
+            fs::write(&bc_path, &compressed)
+                .unwrap_or_else(|error| panic!("write {}: {error}", Path::new(&bc_path).display()));
+        }
     }
 
     if minify && verbose {
         println!(
-            "cargo:warning=minified {} JS files: {} -> {} bytes ({}%)",
+            "cargo:warning=minified {} JS files: {} -> {} bytes ({}%), stdlib bytecode: {} -> {} bytes LZ4",
             sources.len(),
             before,
             after,
-            after.saturating_mul(100) / before.max(1)
+            after.saturating_mul(100) / before.max(1),
+            raw_bc_total,
+            lz4_bc_total
         );
     }
 
@@ -127,14 +161,45 @@ fn write_bootstrap_snapshot(out_root: &Path) {
     let blob = ln_payload::snapshot::encode(&bytecode, &stamp);
     let target = out_root.join("bootstrap.bc");
     fs::write(&target, &blob).unwrap_or_else(|error| panic!("write {}: {error}", target.display()));
+    let compressed = lz4_flex::block::compress_prepend_size(&blob);
+    let lz4_target = out_root.join("bootstrap.bc.lz4");
+    fs::write(&lz4_target, &compressed)
+        .unwrap_or_else(|error| panic!("write {}: {error}", lz4_target.display()));
     if verbose {
         println!(
-            "cargo:warning=bootstrap snapshot: {} bytes of source -> {} bytes of bytecode ({} bytes with header)",
+            "cargo:warning=bootstrap snapshot: {} bytes of source -> {} bytes of bytecode ({} bytes with header, {} bytes LZ4)",
             source.len(),
             bytecode.len(),
-            blob.len()
+            blob.len(),
+            compressed.len()
         );
     }
+}
+
+/// Map an on-disk `js/` relative path to the `<onde:...>` debug filename shown in stack traces.
+fn canonical_debug_name(relative: &Path) -> String {
+    let raw = relative.to_string_lossy().replace('\\', "/");
+    let stripped = raw.strip_suffix(".js").unwrap_or(&raw);
+    if let Some(rest) = stripped.strip_prefix("lib/") {
+        let canonical = match rest {
+            "fs-promises" => "fs/promises",
+            "readline-promises" => "readline/promises",
+            "stream-promises" => "stream/promises",
+            "stream-web" => "stream/web",
+            "timers-promises" => "timers/promises",
+            "ffi" => return "<onde:ffi>".to_owned(),
+            "loop" => return "<onde:loop>".to_owned(),
+            "lz4" => return "<onde:lz4>".to_owned(),
+            "fetch" => "internal/fetch",
+            "loader" => "internal/loader",
+            "process" => "internal/process",
+            "globals" => "internal/globals",
+            "textcodec" => "internal/textcodec",
+            other => other,
+        };
+        return format!("<onde:{canonical}>");
+    }
+    format!("<onde:{stripped}>")
 }
 
 /// Recursively collect `.js` files, following no symlinks (the tree is ours).

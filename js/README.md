@@ -126,7 +126,8 @@ A user script cannot reach it, so a confined run cannot read a file around the p
 | `platform`           | `"darwin" \| "linux" \| "win32"`                                | the loader must know the separator before `path` loads                               |
 | `resolve`            | `(specifier, fromFile, kind) => Resolved`                       | `kind` is `"require"` or `"import"`; throws Node-shaped errors                       |
 | `metaResolve`        | `(specifier, base) => string`                                   | `import.meta.resolve`                                                                |
-| `builtinSource`      | `(name) => string \| null`                                      | embedded stdlib source, including `internal/*` modules                               |
+| `hasBuiltin`         | `(name) => boolean`                                             | whether an embedded stdlib or `internal/*` module exists in this build               |
+| `evalBuiltin`        | `(name, filename, exports, require, module, dirname) => void`   | evaluates an embedded stdlib module (LZ4 bytecode in release, minified source in debug) |
 | `builtinNames`       | `() => string[]`                                                |                                                                                      |
 | `builtinUnavailable` | `(name) => string \| null`                                      | why a builtin compiled out of this build cannot load                                 |
 | `nodeOnlyBuiltins`   | `() => string[]`                                                | names reachable only as `node:<name>` (`sqlite`)                                     |

@@ -99,8 +99,7 @@
     // --- internal module evaluation -------------------------------------------------------------
 
     function evalInternal(name) {
-        const source = privileged.builtinSource(name);
-        if (source === null || source === undefined) {
+        if (!privileged.hasBuiltin(name)) {
             throw new Error("onde: missing internal module " + name);
         }
         const module = {
@@ -110,15 +109,7 @@
             children: [],
             parent: null,
         };
-        privileged.evalCjs(
-            module.filename,
-            source,
-            module.exports,
-            null,
-            module,
-            module.filename,
-            "<onde>",
-        );
+        privileged.evalBuiltin(name, module.filename, module.exports, null, module, "<onde>");
         module.loaded = true;
         return module.exports;
     }

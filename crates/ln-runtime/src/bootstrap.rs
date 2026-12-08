@@ -31,8 +31,9 @@ use ln_engine::{CaughtError, Engine};
 #[cfg(any(debug_assertions, feature = "bootstrap-source"))]
 const SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/js/bootstrap.js"));
 
-/// The compiled bootstrap: `ln_payload::snapshot` envelope plus QuickJS bytecode.
-const SNAPSHOT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/js/bootstrap.bc"));
+/// The compiled bootstrap: LZ4-compressed `ln_payload::snapshot` envelope plus QuickJS bytecode
+/// (ADR-0015).
+const SNAPSHOT_LZ4: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/js/bootstrap.bc.lz4"));
 
 /// The script name a source boot uses. The snapshot bakes the same name in at compile time, so a
 /// stack frame looks identical on both paths.
@@ -103,7 +104,18 @@ fn using_source() -> Result<(), String> {
 
 fn install_snapshot(engine: &Engine) -> Result<(), CaughtError> {
     let stamp = ln_engine::engine_stamp_parsed();
-    let snapshot = match ln_payload::snapshot::parse(SNAPSHOT, &stamp) {
+    let raw = lz4_flex::block::decompress_size_prepended(SNAPSHOT_LZ4).map_err(|error| {
+        let message = format!("bootstrap snapshot lz4: {error}");
+        CaughtError {
+            name: "InternalError".to_owned(),
+            display: message.clone(),
+            message,
+            stack: None,
+            is_error: true,
+            code: None,
+        }
+    })?;
+    let snapshot = match ln_payload::snapshot::parse(&raw, &stamp) {
         Ok(snapshot) => snapshot,
         // A release build cannot boot without a usable snapshot, and a debug build that asked for
         // the bytecode path is asserting that it works: both are fatal.
