@@ -810,3 +810,171 @@ fn heap_cap_oom_prints_a_fatal_diagnostic_not_null() {
         "stderr: {text}"
     );
 }
+
+// --- ADR-0016: interactive REPL (`-i` / `--interactive`) -------------------------------------
+
+#[cfg(feature = "repl")]
+fn onde_with_stdin(args: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_onde"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn onde");
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input.as_bytes()).expect("write stdin");
+    }
+    child.wait_with_output().expect("wait onde")
+}
+
+#[cfg(feature = "repl")]
+#[test]
+fn repl_persistent_bindings_objects_and_special_vars() {
+    let input = "\
+const a = 20
+let b = 22
+a + b
+_ * 2
+{ x: 1, y: 'ok' }
+{ let k = 3; k * 4 }
+.5 + .5
+throw new Error('boom')
+_error.message
+";
+    let output = onde_with_stdin(&["-i"], input);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "undefined\nundefined\n42\n84\n{ x: 1, y: 'ok' }\n12\n1\n'boom'\n"
+    );
+    assert!(
+        stderr(&output).contains("Uncaught Error: boom"),
+        "stderr: {}",
+        stderr(&output)
+    );
+}
+
+#[cfg(feature = "repl")]
+#[test]
+fn repl_multiline_and_top_level_await() {
+    let input = "\
+function square(n) {
+  return n * n;
+}
+square(7)
+1 +
+2
+const v = await Promise.resolve(41)
+v + 1
+Promise.resolve(9)
+";
+    let output = onde_with_stdin(&["-i"], input);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let out = stdout(&output);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "undefined", "{out}");
+    assert_eq!(lines[1], "49", "{out}");
+    assert_eq!(lines[2], "3", "{out}");
+    assert_eq!(lines[3], "undefined", "{out}");
+    assert_eq!(lines[4], "42", "{out}");
+    assert!(lines[5].contains("Promise"), "{out}");
+}
+
+#[cfg(feature = "repl")]
+#[test]
+fn repl_dot_commands_clear_break_load_help_exit() {
+    let loaded = script("repl-load.js", "const loadedVal = 123;\nloadedVal + 1;\n");
+    let input = format!(
+        "\
+const x = 99
+x
+.clear
+typeof x
+function broken() {{
+.break
+1 + 1
+.load {}
+loadedVal
+.help
+.exit
+999
+",
+        loaded.display()
+    );
+    let output = onde_with_stdin(&["-i"], &input);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let out = stdout(&output);
+    assert!(
+        out.contains("99\n'undefined'\n2\n124\n123\n"),
+        "stdout: {out}"
+    );
+    assert!(out.contains(".clear"), "stdout: {out}");
+    assert!(!out.contains("999"), "stdout should stop at .exit: {out}");
+}
+
+#[cfg(feature = "repl")]
+#[test]
+fn repl_process_exit_propagates_status() {
+    let output = onde_with_stdin(&["-i"], "process.exit(5)\n");
+    assert_eq!(code(&output), 5, "stderr: {}", stderr(&output));
+}
+
+#[test]
+fn repl_rejects_conflicting_flags() {
+    for args in [
+        &["-i", "-e", "1+1"][..],
+        &["--interactive", "--test"][..],
+        &["--interactive", "--check"][..],
+    ] {
+        let output = onde(args);
+        assert_eq!(code(&output), 1, "args: {args:?}");
+        assert!(
+            stderr(&output).contains("--interactive cannot be combined"),
+            "args: {args:?}, stderr: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[cfg(feature = "repl")]
+#[test]
+fn repl_respects_permission_confinement() {
+    let secret = script("repl-secret.js", "const leaked = 1;\n");
+    let input = format!(
+        ".load {}\nrequire('fs').readFileSync({:?}, 'utf8')\n",
+        secret.display(),
+        secret.display().to_string()
+    );
+    let output = onde_with_stdin(&["--permission", "-i"], &input);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let err = stderr(&output);
+    assert!(
+        err.contains("Failed to load") && err.contains("ERR_ACCESS_DENIED"),
+        "expected .load blocked by --permission, stderr: {err}"
+    );
+    assert!(
+        err.contains("ERR_ACCESS_DENIED"),
+        "expected fs.readFileSync blocked by --permission, stderr: {err}"
+    );
+    assert!(
+        stdout(&output).trim().is_empty(),
+        "no value should leak: {}",
+        stdout(&output)
+    );
+}
+
+#[cfg(not(feature = "repl"))]
+#[test]
+fn repl_disabled_without_feature_reports_missing_feature() {
+    let output = onde(&["-i"]);
+    assert_eq!(code(&output), 1);
+    assert!(
+        stderr(&output).contains("repl"),
+        "stderr: {}",
+        stderr(&output)
+    );
+}

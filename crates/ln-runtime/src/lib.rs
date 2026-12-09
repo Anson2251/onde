@@ -57,7 +57,12 @@ mod host_error;
 mod modules;
 pub mod ops;
 mod proc;
+#[cfg(feature = "repl")]
+mod repl;
 mod report;
+
+#[cfg(feature = "repl")]
+pub use repl::{ReplEvalOptions, ReplTurn};
 mod signals;
 mod trace;
 mod workers;

@@ -17,6 +17,7 @@ members = [
     "crates/ln-io",
     "crates/ln-crypto",
     "crates/ln-runtime",
+    "crates/ln-repl",
     "crates/ln-cli",
 ]
 

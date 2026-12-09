@@ -1171,6 +1171,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "ln-perm",
+ "ln-repl",
  "ln-runtime",
 ]
 
@@ -1272,6 +1273,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "ln-repl"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ln-runtime",
 ]
 
 [[package]]

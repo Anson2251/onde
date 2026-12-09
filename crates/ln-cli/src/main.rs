@@ -1,12 +1,14 @@
 //! `onde` binary — the onde CLI.
 //!
-//! Entry modes: `-e/--eval EXPR`, `FILE`, `--check`, and the informational flags. There is no
-//! REPL and no stdin script. The CLI is a delivery mechanism: argument parsing and flag plumbing
-//! only, no runtime semantics — module type detection, resolution and diagnostics live in
-//! `ln-runtime`.
+//! Entry modes: `-e/--eval EXPR`, `FILE`, `--check`, `--test`, `-i/--interactive` (and bare
+//! `onde` on a TTY), and the informational flags. The CLI is a delivery mechanism: argument
+//! parsing and flag plumbing only, no runtime semantics — module type detection, resolution and
+//! diagnostics live in `ln-runtime`, and the interactive REPL lives in `ln-repl`.
 
 use std::env;
 use std::fs;
+#[cfg(feature = "repl")]
+use std::io::IsTerminal;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -36,6 +38,10 @@ struct Cli {
     /// Script or module to run
     #[arg(value_name = "FILE")]
     file: Option<PathBuf>,
+
+    /// Always enter the REPL even if stdin does not appear to be a terminal
+    #[arg(short = 'i', long = "interactive")]
+    interactive: bool,
 
     /// Parse the file without executing it
     #[arg(long = "check")]
@@ -343,6 +349,11 @@ fn real_main() -> i32 {
         permissions,
     };
 
+    if cli.interactive && (cli.eval.is_some() || cli.check || cli.test || cli.file.is_some()) {
+        eprintln!("onde: --interactive cannot be combined with a script, -e, --check, or --test");
+        return 1;
+    }
+
     if cli.test {
         return run_tests(&cli, &exe, &options);
     }
@@ -356,6 +367,17 @@ fn real_main() -> i32 {
         }
         argv.extend(cli.args);
         return run_eval(&expression, argv, &options);
+    }
+
+    #[cfg(feature = "repl")]
+    if cli.interactive || (cli.file.is_none() && io::stdin().is_terminal()) {
+        return run_repl(&exe, &options);
+    }
+
+    #[cfg(not(feature = "repl"))]
+    if cli.interactive {
+        eprintln!("onde: REPL is disabled in this build (rebuild with the `repl` feature)");
+        return 1;
     }
 
     let Some(file) = cli.file else {
@@ -403,6 +425,23 @@ fn real_main() -> i32 {
         Ok(outcome) => outcome.exit_code,
         Err(failure) => report_failure(failure),
     }
+}
+
+#[cfg(feature = "repl")]
+fn run_repl(exe: &str, options: &RunOptions) -> i32 {
+    let mut config = Config::new(vec![exe.to_owned()]);
+    config.expose_require = true;
+    config.inheritable.budget = options.budget;
+    config.inheritable.io_threads = options.io_threads;
+    config.async_stack_traces = options.async_stack_traces;
+    config.inheritable.max_old_space_size = options.max_old_space_size;
+    config.inheritable.permissions = options.permissions.clone();
+    config.inheritable.trace_ffi = options.diagnostics.trace_ffi;
+    config.diagnostics = options.diagnostics.clone();
+    ln_repl::run(
+        config,
+        ln_repl::ReplOptions::detect(env!("CARGO_PKG_VERSION")),
+    )
 }
 
 /// `onde --test [FILES…]`: discover, then hand the list to the runtime's JavaScript runner.

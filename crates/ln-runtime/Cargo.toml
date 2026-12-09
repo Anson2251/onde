@@ -70,7 +70,11 @@ default = [
     "node-crypto",
     "zlib-payload",
     "ffi",
+    "repl",
 ]
+# Interactive REPL evaluation seam (`Isolate::eval_repl`, ADR-0016). On by default in `ln-runtime`
+# and `ln-cli`; omitted from `ln-embed` (which builds with `default-features = false`).
+repl = []
 node-sqlite = ["dep:ln-sqlite"]
 # `onde:ffi` (`dlopen` + libffi). The build feature is the structural gate: without it there is
 # no `onde:ffi` module and no libffi linkage. The runtime gate is the `ffi.load` permission.

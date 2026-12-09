@@ -273,6 +273,15 @@ impl Engine {
         self.cancelled.load(Ordering::SeqCst)
     }
 
+    /// Clear the cooperative-cancel and interrupt flags.
+    ///
+    /// Used by the REPL after a Ctrl-C interruption so the isolate remains usable on the next
+    /// prompt.
+    pub fn clear_cancelled(&self) {
+        self.cancelled.store(false, Ordering::SeqCst);
+        self.interrupted.set(false);
+    }
+
     /// Install the engine's promise rejection tracker.
     ///
     /// The callback fires twice for a rejection that survives: once at settle with
@@ -330,6 +339,45 @@ impl Engine {
                 Ok(value) => Ok(Completion::Value(stringify(&ctx, value))),
                 Err(error) => Err(caught_to_owned(&ctx, error)),
             }
+        })
+    }
+
+    /// Parse `source` as an async global REPL snippet without executing it.
+    ///
+    /// Used to test whether `{ ... }` parses cleanly as an expression `({ ... })` without running
+    /// any side effects.
+    pub fn check_repl_syntax(&self, source: &str, filename: &str) -> Result<(), CaughtError> {
+        let Ok(c_source) = std::ffi::CString::new(source) else {
+            return Err(internal_error("REPL input contains a NUL byte".to_owned()));
+        };
+        let Ok(c_name) = std::ffi::CString::new(filename) else {
+            return Err(internal_error(
+                "REPL filename contains a NUL byte".to_owned(),
+            ));
+        };
+        self.with_ctx(|ctx| {
+            let raw = ctx.as_raw().as_ptr();
+            // SAFETY: `raw` is this engine's live context and both C strings outlive the call.
+            // `JS_EVAL_FLAG_COMPILE_ONLY` stops after parsing and bytecode generation without
+            // running the code; the returned function value is wrapped in `Value::from_raw` and
+            // dropped immediately.
+            let object = unsafe {
+                js::qjs::JS_Eval(
+                    raw,
+                    c_source.as_ptr(),
+                    c_source.as_bytes().len() as _,
+                    c_name.as_ptr(),
+                    (js::qjs::JS_EVAL_TYPE_GLOBAL
+                        | js::qjs::JS_EVAL_FLAG_ASYNC
+                        | js::qjs::JS_EVAL_FLAG_COMPILE_ONLY) as i32,
+                )
+            };
+            if unsafe { js::qjs::JS_IsException(object) } {
+                return Err(caught_from_error(&ctx, js::Error::Exception));
+            }
+            // SAFETY: `object` is a fresh owned value belonging to `ctx`.
+            let _compiled = unsafe { js::Value::from_raw(ctx.clone(), object) };
+            Ok(())
         })
     }
 
@@ -1035,7 +1083,100 @@ fn has_memory_limit(ctx: &Ctx<'_>) -> bool {
     malloc_limit > 0
 }
 
-fn caught_from_value<'js>(ctx: &Ctx<'js>, value: js::Value<'js>) -> CaughtError {
+/// Evaluate `source` in global scope with top-level `await` enabled (`JS_EVAL_TYPE_GLOBAL |
+/// JS_EVAL_FLAG_ASYNC`).
+///
+/// QuickJS-NG keeps `let`/`const`/`var`/`function`/`class` bindings in global scope and returns a
+/// Promise that resolves to `{ value: <completion> }`, so a returned Promise value is not
+/// assimilated unless explicitly `await`ed. Syntax errors fail synchronously before any Promise is
+/// created.
+pub fn eval_repl_raw<'js>(
+    ctx: &Ctx<'js>,
+    source: &str,
+    filename: &str,
+) -> js::Result<js::Value<'js>> {
+    let mut options = EvalOptions::default();
+    options.global = true;
+    options.strict = false;
+    options.promise = true;
+    options.filename = Some(filename.to_owned());
+    ctx.eval_with_options::<js::Value, _>(source, options)
+}
+
+/// True when `error` is a QuickJS-NG syntax error caused by reaching end-of-input mid-construct,
+/// meaning the REPL should prompt `... ` for another line rather than reporting a syntax error.
+pub fn is_incomplete_syntax_error(source: &str, error: &CaughtError) -> bool {
+    if error.name != "SyntaxError" {
+        return false;
+    }
+    let msg = error.message.as_str();
+    if matches!(
+        msg,
+        "Unexpected end of input"
+            | "unexpected end of string"
+            | "unexpected end of comment"
+            | "unexpected end of regexp"
+            | "unexpected token in expression: ''"
+    ) {
+        return true;
+    }
+    // QuickJS emits a few generic syntax errors when EOF arrives mid-production (for example
+    // `class Foo {` -> "invalid property name", `try {}` -> "expecting catch or finally", or
+    // template `${1` -> "expected '}' after template expression"). Treat those as incomplete only
+    // when the parse cursor actually reached the end of `source`.
+    if matches!(
+        msg,
+        "invalid property name"
+            | "invalid switch statement"
+            | "expecting catch or finally"
+            | "expected '}' after template expression"
+            | "expecting '}'"
+    ) {
+        return syntax_error_at_eof(source, error);
+    }
+    false
+}
+
+/// True when the first stack frame of a QuickJS `SyntaxError` points at or past the end of the
+/// non-whitespace text of `source`.
+fn syntax_error_at_eof(source: &str, error: &CaughtError) -> bool {
+    let Some(stack) = error.stack.as_deref() else {
+        return false;
+    };
+    let Some(first_line) = stack.lines().next() else {
+        return false;
+    };
+    // QuickJS formats syntax error locations as `    at <filename>:<line>:<col>`.
+    let trimmed = first_line.trim();
+    let inner = trimmed
+        .rsplit_once('(')
+        .and_then(|(_, rest)| rest.strip_suffix(')'))
+        .unwrap_or(trimmed);
+    let mut parts = inner.rsplitn(3, ':');
+    let Some(col) = parts.next().and_then(|s| s.parse::<usize>().ok()) else {
+        return false;
+    };
+    let Some(line) = parts.next().and_then(|s| s.parse::<usize>().ok()) else {
+        return false;
+    };
+
+    let stripped = source.trim_end();
+    if stripped.is_empty() {
+        return true;
+    }
+    let last_line_num = stripped.split('\n').count();
+    if line > last_line_num {
+        return true;
+    }
+    if line < last_line_num {
+        return false;
+    }
+    let last_line = stripped.rsplit('\n').next().unwrap_or("");
+    let last_line_cols = last_line.encode_utf16().count();
+    col > last_line_cols
+}
+
+pub fn caught_from_value<'js>(ctx: &Ctx<'js>, value: js::Value<'js>) -> CaughtError {
     // QuickJS turns an allocation failure it cannot describe into a thrown `null`
     // (`JS_ThrowError2`: "out of memory: throw JS_NULL to avoid recursing"), and a `null` thrown
     // by user code is the same value. A memory cap is what makes the first possible: with no cap
@@ -1086,5 +1227,69 @@ fn caught_from_value<'js>(ctx: &Ctx<'js>, value: js::Value<'js>) -> CaughtError 
         display,
         is_error: false,
         code: None,
+    }
+}
+
+#[cfg(test)]
+mod repl_tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_syntax_detection_matches_quickjs_eof_errors() {
+        let engine = Engine::new().expect("engine");
+        for incomplete in [
+            "function f() {",
+            "1 +",
+            "if (true)",
+            "`hello",
+            "`${1 +",
+            "(1 + 2",
+            "[1, 2",
+            "{ a: 1",
+            "/* comment",
+            "'unterminated",
+            "const x =",
+            "x =>",
+            "class Foo {",
+            "try {",
+            "try {} ",
+            "switch (1) {",
+            "for (let i = 0;",
+        ] {
+            let err = engine
+                .check_repl_syntax(incomplete, "REPL")
+                .expect_err(&format!("expected syntax error for {incomplete:?}"));
+            assert!(
+                is_incomplete_syntax_error(incomplete, &err),
+                "expected incomplete for {incomplete:?}, got: {err:?}"
+            );
+        }
+
+        for complete_error in [
+            "const = 1;",
+            "1 + + +;",
+            "foo(];",
+            "function () {}",
+            "try {} x",
+            "class Foo { + }",
+            "`${1]`",
+        ] {
+            let err = engine
+                .check_repl_syntax(complete_error, "REPL")
+                .expect_err(&format!("expected syntax error for {complete_error:?}"));
+            assert!(
+                !is_incomplete_syntax_error(complete_error, &err),
+                "expected hard syntax error for {complete_error:?}, got: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn check_repl_syntax_distinguishes_object_literal_from_block() {
+        let engine = Engine::new().expect("engine");
+        assert!(engine.check_repl_syntax("({ a: 1, b: 2 })", "REPL").is_ok());
+        assert!(engine
+            .check_repl_syntax("({ let x = 1; x })", "REPL")
+            .is_err());
     }
 }

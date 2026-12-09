@@ -751,6 +751,7 @@ it is 150 LOC of C plus binding regeneration, and the cost is in the rebase disc
 | [0013](adr/0013-web-platform.md) | The web platform (fetch, WebSocket, Web Streams, Blob/FormData) is JavaScript over the existing transport; one streaming zlib capability; no undici dispatcher surface | proposed (M11, 1.1) |
 | [0014](adr/0014-loop-sources.md) | Loop sources: a reusable wait hook (`onde:loop`) with a poll shape and a run-loop shape, joined by a waker so native loops can share the loop's only blocking point | proposed |
 | [0015](adr/0015-lz4-stdlib-bytecode.md) | Embedded stdlib as LZ4-compressed QuickJS bytecode in release builds (keeps debug on source; `zstd` stays opt-in for large `ondec` payloads) | accepted |
+| [0016](adr/0016-repl.md) | Interactive REPL as a dedicated zero-dep `ln-repl` crate linked into `ln-cli` (raw-mode `termios` editor, multiline, dot commands, native top-level `await` via `JS_EVAL_FLAG_ASYNC`) | accepted |
 
 ## 7. What we are explicitly not doing
 

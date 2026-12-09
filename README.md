@@ -140,6 +140,7 @@ Every optional module is a Cargo feature, and all of them are on by default:
 | `node-sqlite` | `node:sqlite` | the bundled SQLite 3.53.2 amalgamation |
 | `ffi` | `onde:ffi` | the system libffi (`-lffi`) through `libloading` |
 | `node-zlib` | `zlib` | zlib |
+| `repl` | interactive REPL (`onde`, `onde -i`) | `ln-repl` (zero new deps; `libc::termios` on Unix) |
 
 `zlib-payload` and `zstd-payload` are not modules: they carry the payload decoders a compiled app
 needs for `--compress zlib` and `--compress zstd`.
@@ -228,6 +229,7 @@ The baseline is the minimal release build, `--no-default-features` at 3.7 MB; th
 | `node-tls` | `tls`, `https` | +1.4 MB | rustls, tokio-rustls, `ring`, `webpki-roots`, `rustls-pemfile` |
 | `node-sqlite` | `node:sqlite` | +2.1 MB | the bundled SQLite 3.53.2 amalgamation |
 | `ffi` | `onde:ffi` | +170 KB | the system libffi (`-lffi`) |
+| `repl` | interactive REPL (`onde`, `onde -i`) | +48 KB | `ln-repl` (zero new deps; `libc::termios` on Unix) |
 
 The measured costs add up to the full build, and each is measured as a step on the ladder rather
 than by subtracting from the full build, so they are what a size-trimmed build actually pays when
@@ -239,7 +241,11 @@ toolchain and the linker; the deltas are the part worth comparing, and
 `node-tls` is where the weight is, and `https` is its only other consumer in the stdlib. `ffi` was
 measured on 2026-11-27 the same way: 7,957,984 bytes with it and 7,784,352 without, on an otherwise
 identical feature set: +173,632 bytes (≈ +170 KB, 2.2%). It links the system libffi (`-lffi`), so
-the figure moves with the platform package rather than with our code.
+the figure moves with the platform package rather than with our code. `repl` was measured on
+2026-12-08 the same way (release profile with thin LTO, macOS arm64): 7,473,488 bytes with it and
+7,425,056 without on the full feature set (+48,432 bytes, ≈ +48 KB, 0.65%), and 3,861,712 bytes
+with it versus 3,796,192 without on the minimal `--no-default-features` baseline (+65,520 bytes,
+≈ +64 KiB, 1.7%). It adds no third-party crates and is omitted from `ln-embed` compiled apps.
 
 `node-net` does **not** remove tokio, and the table does not claim it does: the fs offload pool,
 child-process IPC and signals use tokio whatever the module flags say, so tokio and `mio` stay in
