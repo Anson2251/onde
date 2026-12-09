@@ -516,6 +516,32 @@ pub(crate) fn install<'js>(
     }
 
     {
+        // Boot-frozen plugin metadata for `onde:plugin` and `require.resolve.paths` (ADR-0012
+        // §3.2): the ordered plugin roots and this binary's exact Rust target triple (which
+        // `process.platform` + `process.arch` alone cannot distinguish for glibc vs musl).
+        let modules = state.modules.clone();
+        host.set(
+            "pluginMeta",
+            js::Function::new(
+                ctx.clone(),
+                move |ctx: js::Ctx<'js>| -> js::Result<js::Object<'js>> {
+                    let meta = js::Object::new(ctx.clone())?;
+                    meta.set("target", env!("ONDE_TARGET"))?;
+                    let roots = js::Array::new(ctx.clone())?;
+                    for (index, root) in modules.plugin_roots().iter().enumerate() {
+                        let item = js::Object::new(ctx.clone())?;
+                        item.set("dir", root.dir.display().to_string())?;
+                        item.set("builtin", root.builtin)?;
+                        roots.set(index, item)?;
+                    }
+                    meta.set("roots", roots)?;
+                    Ok(meta)
+                },
+            )?,
+        )?;
+    }
+
+    {
         // `env.read` filters here, at the one primitive both `process.env` and `util.getEnv` read,
         // so there is no second path to the environment (ADR-0011 §5.4, row 10).
         let permit = state.permit.clone();

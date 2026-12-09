@@ -59,6 +59,7 @@ const KNOWN_HOST = new Set([
     "permissionHas",
     "pid",
     "platform",
+    "pluginMeta",
     "ppid",
     "profile",
     "proc",

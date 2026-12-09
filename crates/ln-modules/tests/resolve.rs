@@ -648,3 +648,147 @@ fn resolve_entry_missing() {
         "MODULE_NOT_FOUND",
     );
 }
+
+// --- ADR-0012: `onde:plugin` and `onde:plugin/<id>` -------------------------------------------
+
+#[test]
+fn plugin_introspection_and_scoped_id_resolution() {
+    let fixture = Fixture::new("plugin-basic");
+    fixture.file(
+        "onde.plugins.json",
+        r#"{"format":"onde-plugin-set/1","plugins":{}}"#,
+    );
+    fixture.file(
+        "plugins/@acme/geo/package.json",
+        r#"{"name":"@acme/geo","exports":{".":{"import":"./esm.mjs","require":"./cjs.cjs"}}}"#,
+    );
+    fixture.file("plugins/@acme/geo/cjs.cjs", "");
+    fixture.file("plugins/@acme/geo/esm.mjs", "");
+    fixture.file("plugins/plain/index.js", "");
+    let entry = fixture.file("src/nested/app.js", "");
+
+    let roots = ln_modules::default_plugin_roots(&fixture.path("src/nested"), None, None, None);
+    let resolver = Resolver::with_plugin_roots(fixture.path("src/nested"), roots);
+
+    // Exact `onde:plugin` is the builtin introspection module.
+    assert_eq!(
+        resolver
+            .resolve("onde:plugin", &entry, Kind::Require)
+            .unwrap(),
+        Resolution::Onde("plugin")
+    );
+    assert_eq!(
+        resolver
+            .resolve("onde:plugin", &entry, Kind::Import)
+            .unwrap(),
+        Resolution::Onde("plugin")
+    );
+
+    // Scoped plugin uses conditional `exports` per path (CJS vs ESM).
+    assert_file(
+        resolver
+            .resolve("onde:plugin/@acme/geo", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("plugins/@acme/geo/cjs.cjs"),
+        Format::CommonJs,
+    );
+    assert_file(
+        resolver
+            .resolve("onde:plugin/@acme/geo", &entry, Kind::Import)
+            .unwrap(),
+        &fixture.path("plugins/@acme/geo/esm.mjs"),
+        Format::Module,
+    );
+
+    // Manifest-less / package.json-less directory still resolves via `index.js`.
+    assert_file(
+        resolver
+            .resolve("onde:plugin/plain", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("plugins/plain/index.js"),
+        Format::CommonJs,
+    );
+}
+
+#[test]
+fn plugin_root_precedence_and_errors() {
+    let fixture = Fixture::new("plugin-precedence");
+    fixture.file("env-root/geo/index.js", "// from env");
+    fixture.file("exe/onde-plugins/geo/index.js", "// from builtin");
+    fixture.file(
+        "proj/onde.plugins.json",
+        r#"{"format":"onde-plugin-set/1","plugins":{}}"#,
+    );
+    fixture.file("proj/plugins/geo/index.js", "// from project");
+    fixture.file("proj/plugins/only-proj/index.js", "// only project");
+    fixture.file(
+        "proj/plugins/dir-export/package.json",
+        r#"{"exports":{".":"./sub"}}"#,
+    );
+    fixture.file("proj/plugins/dir-export/sub/index.js", "");
+    let entry = fixture.file("proj/app.js", "");
+
+    // 1. Built-in beats project when ONDE_PLUGIN_PATH is absent.
+    let roots_no_env = ln_modules::default_plugin_roots(
+        &fixture.path("proj"),
+        Some(&fixture.path("exe")),
+        None,
+        None,
+    );
+    let r1 = Resolver::with_plugin_roots(fixture.path("proj"), roots_no_env);
+    assert_file(
+        r1.resolve("onde:plugin/geo", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("exe/onde-plugins/geo/index.js"),
+        Format::CommonJs,
+    );
+    assert_file(
+        r1.resolve("onde:plugin/only-proj", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("proj/plugins/only-proj/index.js"),
+        Format::CommonJs,
+    );
+
+    // 2. ONDE_PLUGIN_PATH wins over built-in and project.
+    let roots_with_env = ln_modules::default_plugin_roots(
+        &fixture.path("proj"),
+        Some(&fixture.path("exe")),
+        Some(fixture.path("env-root").as_os_str()),
+        None,
+    );
+    let r2 = Resolver::with_plugin_roots(fixture.path("proj"), roots_with_env);
+    assert_file(
+        r2.resolve("onde:plugin/geo", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("env-root/geo/index.js"),
+        Format::CommonJs,
+    );
+
+    // 3. Subpaths are ERR_INVALID_MODULE_SPECIFIER.
+    assert_code(
+        r1.resolve("onde:plugin/@acme/geo/extra", &entry, Kind::Require),
+        "ERR_INVALID_MODULE_SPECIFIER",
+    );
+    assert_code(
+        r1.resolve("onde:plugin/", &entry, Kind::Require),
+        "ERR_INVALID_MODULE_SPECIFIER",
+    );
+
+    // 4. Directory export fails in CJS (MODULE_NOT_FOUND) and ESM (ERR_UNSUPPORTED_DIR_IMPORT).
+    assert_code(
+        r1.resolve("onde:plugin/dir-export", &entry, Kind::Require),
+        "MODULE_NOT_FOUND",
+    );
+    assert_code(
+        r1.resolve("onde:plugin/dir-export", &entry, Kind::Import),
+        "ERR_UNSUPPORTED_DIR_IMPORT",
+    );
+
+    // 5. Missing plugin returns ERR_MODULE_NOT_FOUND naming the searched roots.
+    let err = r1
+        .resolve("onde:plugin/missing", &entry, Kind::Require)
+        .unwrap_err();
+    assert_eq!(err.code, "ERR_MODULE_NOT_FOUND");
+    assert!(err.message.contains("onde-plugins"), "{}", err.message);
+    assert!(err.message.contains("plugins"), "{}", err.message);
+}

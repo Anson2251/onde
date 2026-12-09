@@ -90,9 +90,17 @@ impl Resolution {
     }
 }
 
+/// One plugin root directory searched by `onde:plugin/<id>` resolution (ADR-0012 §3.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginRoot {
+    pub dir: PathBuf,
+    pub builtin: bool,
+}
+
 /// One resolver per isolate. Cheap to clone? No: it owns a cache, so it is shared behind `Rc`.
 pub struct Resolver {
     cwd: PathBuf,
+    plugin_roots: Vec<PluginRoot>,
     packages: RefCell<HashMap<PathBuf, ResolveResult<Option<Rc<PackageJson>>>>>,
 }
 
@@ -100,20 +108,30 @@ impl std::fmt::Debug for Resolver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Resolver")
             .field("cwd", &self.cwd)
+            .field("plugin_roots", &self.plugin_roots)
             .finish_non_exhaustive()
     }
 }
 
 impl Resolver {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
+        Self::with_plugin_roots(cwd, Vec::new())
+    }
+
+    pub fn with_plugin_roots(cwd: impl Into<PathBuf>, plugin_roots: Vec<PluginRoot>) -> Self {
         Resolver {
             cwd: cwd.into(),
+            plugin_roots,
             packages: RefCell::new(HashMap::new()),
         }
     }
 
     pub fn cwd(&self) -> &Path {
         &self.cwd
+    }
+
+    pub fn plugin_roots(&self) -> &[PluginRoot] {
+        &self.plugin_roots
     }
 
     /// Resolve `specifier` as if it appeared in `from_file`.
@@ -136,6 +154,10 @@ impl Resolver {
 
         if let Some(name) = builtin::lookup_onde(specifier) {
             return Ok(Resolution::Onde(name));
+        }
+        if let Some(plugin_id) = specifier.strip_prefix("onde:plugin/") {
+            let from_path = from_file_path(from_file);
+            return self.resolve_plugin(plugin_id, &from_path, kind, specifier);
         }
         if builtin::is_onde_prefixed(specifier) {
             return Err(ResolveFailure::new(
@@ -337,6 +359,53 @@ impl Resolver {
             }
         }
         None
+    }
+
+    // --- plugin specifiers (`onde:plugin/<id>`) ------------------------------------------------
+
+    fn resolve_plugin(
+        &self,
+        plugin_id: &str,
+        from_file: &Path,
+        kind: Kind,
+        specifier: &str,
+    ) -> ResolveResult<Resolution> {
+        if !is_valid_plugin_id(plugin_id) {
+            return Err(ResolveFailure::new(
+                "ERR_INVALID_MODULE_SPECIFIER",
+                format!(
+                    "Invalid plugin specifier '{specifier}': expected 'onde:plugin/<name>' or 'onde:plugin/@<scope>/<name>' with no subpath"
+                ),
+                specifier,
+            )
+            .from_path(from_file));
+        }
+
+        // Search roots in strict precedence order with NO upward walk (ADR-0012 §3.1).
+        for root in &self.plugin_roots {
+            let package_dir = root.dir.join(plugin_id);
+            if !package_dir.is_dir() {
+                continue;
+            }
+            let package = self.package_for_dir(&package_dir)?;
+            return self.resolve_package(&package_dir, package, ".", from_file, kind, specifier);
+        }
+
+        let searched = if self.plugin_roots.is_empty() {
+            "(none)".to_owned()
+        } else {
+            self.plugin_roots
+                .iter()
+                .map(|r| r.dir.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        Err(ResolveFailure::new(
+            "ERR_MODULE_NOT_FOUND",
+            format!("Cannot find plugin '{specifier}' (searched: {searched})"),
+            specifier,
+        )
+        .from_path(from_file))
     }
 
     // --- bare specifiers -----------------------------------------------------------------------
@@ -1085,6 +1154,102 @@ fn invalid_specifier(specifier: &str) -> ResolveFailure {
         format!("Invalid module specifier '{specifier}'"),
         specifier,
     )
+}
+
+/// True when `id` is a valid plugin package name (`name` or `@scope/name`, no subpath or traversal).
+pub fn is_valid_plugin_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > 214 || id.contains("..") || id.contains('\\') {
+        return false;
+    }
+    fn valid_segment(seg: &str) -> bool {
+        let mut chars = seg.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
+            return false;
+        }
+        chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+    }
+    if let Some(rest) = id.strip_prefix('@') {
+        let mut parts = rest.split('/');
+        let (Some(scope), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+            return false;
+        };
+        valid_segment(scope) && valid_segment(name)
+    } else {
+        !id.contains('/') && valid_segment(id)
+    }
+}
+
+/// Find the nearest ancestor of `start` containing `onde.plugins.json` or `package.json`.
+pub fn discover_project_root(start: &Path) -> Option<PathBuf> {
+    let mut current = normalize_path(start);
+    loop {
+        if current.join("onde.plugins.json").is_file() || current.join("package.json").is_file() {
+            return Some(current);
+        }
+        if !current.pop() {
+            return None;
+        }
+    }
+}
+
+/// Assemble the ordered plugin roots according to ADR-0012 §3.1:
+/// 1. `ONDE_PLUGIN_PATH` (`:` on Unix, `;` on Windows)
+/// 2. `<exe-dir>/onde-plugins` (`builtin: true`)
+/// 3. `override_project_roots` if provided, else `[<project>/plugins]` (or `[<start>/plugins]`)
+pub fn default_plugin_roots(
+    start: &Path,
+    exe_dir: Option<&Path>,
+    env_plugin_path: Option<&std::ffi::OsStr>,
+    override_project_roots: Option<&[PathBuf]>,
+) -> Vec<PluginRoot> {
+    let mut roots: Vec<PluginRoot> = Vec::new();
+    let mut push_unique = |dir: PathBuf, builtin: bool| {
+        let normalized = normalize_path(&dir);
+        if !roots.iter().any(|r| r.dir == normalized) {
+            roots.push(PluginRoot {
+                dir: normalized,
+                builtin,
+            });
+        }
+    };
+
+    if let Some(env_val) = env_plugin_path {
+        for entry in std::env::split_paths(env_val) {
+            if entry.as_os_str().is_empty() {
+                continue;
+            }
+            let abs = if entry.is_absolute() {
+                entry
+            } else {
+                start.join(entry)
+            };
+            push_unique(abs, false);
+        }
+    }
+
+    if let Some(dir) = exe_dir {
+        push_unique(dir.join("onde-plugins"), true);
+    }
+
+    if let Some(custom) = override_project_roots {
+        for dir in custom {
+            let abs = if dir.is_absolute() {
+                dir.clone()
+            } else {
+                start.join(dir)
+            };
+            push_unique(abs, false);
+        }
+    } else if let Some(project) = discover_project_root(start) {
+        push_unique(project.join("plugins"), false);
+    } else {
+        push_unique(start.join("plugins"), false);
+    }
+
+    roots
 }
 
 #[cfg(test)]

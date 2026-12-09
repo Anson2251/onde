@@ -10,6 +10,7 @@ equivalent.
 | [`onde:ffi`](ffi.md) | `dlopen`-based native FFI with typed structs, callbacks, pointers, and safe inference | `ffi` (default on) | `ffi.load` (`--allow-ffi`) | [docs/onde/ffi.md](ffi.md) |
 | [`onde:loop`](loop.md) | Event-loop source hooks for integrating native pollable FDs or foreign run loops into onde's reactor | Always included | None | [docs/onde/loop.md](loop.md) |
 | [`onde:lz4`](lz4.md) | Fast synchronous LZ4 block compression and decompression (size-prepended and raw block) | Always included | None | [docs/onde/lz4.md](lz4.md) |
+| [`onde:plugin`](plugin.md) | Plugin introspection (`roots`, `list`, `manifest`, `resolve`) and `onde:plugin/<id>` resolution | Always included | `fs.read` (introspection); `ffi.load` for native glue | [docs/onde/plugin.md](plugin.md) |
 | [`onde:zstd`](zstd.md) | Synchronous Zstandard (zstd) frame compression and decompression with output cap | `zstd` (default on) | None | [docs/onde/zstd.md](zstd.md) |
 
 ## Namespace rules
@@ -52,6 +53,12 @@ compression and compile caching. Provides both a safe-by-default size-prepended 
 (`compress` / `decompress` with a pre-allocation `maxOutputLength` cap) and a raw block API
 (`compressBlock` / `decompressBlock`) for external format interop. See
 [ADR-0015](../adr/0015-lz4-stdlib-bytecode.md).
+
+### [`onde:plugin`](plugin.md)
+Provides read-only introspection over configured plugin roots (`roots()`, `list()`, `manifest(id)`,
+`resolve(id)`) without ever loading or evaluating a plugin, alongside the `onde:plugin/<id>` module
+resolution rule (`ONDE_PLUGIN_PATH` → `<exe-dir>/onde-plugins/` → `<project>/plugins/`). See
+[ADR-0012](../adr/0012-plugins.md).
 
 ### [`onde:zstd`](zstd.md)
 Exposes standard Zstandard (RFC 8878) frame compression and decompression over the `zstd` crate

@@ -167,6 +167,13 @@ function createRequire(fromFile, parentModule) {
         if (typeof specifier !== "string") {
             throw invalidArgType("request", "string", specifier);
         }
+        if (specifier.startsWith("onde:plugin/")) {
+            const meta =
+                globalThis.__ln_host && typeof globalThis.__ln_host.pluginMeta === "function"
+                    ? globalThis.__ln_host.pluginMeta()
+                    : null;
+            return meta && Array.isArray(meta.roots) ? meta.roots.map((root) => root.dir) : [];
+        }
         const resolution = privileged.resolve(specifier, fromFile, "require");
         return resolution.type === "builtin" || resolution.type === "onde"
             ? null

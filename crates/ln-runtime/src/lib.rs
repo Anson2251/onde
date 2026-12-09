@@ -138,6 +138,12 @@ pub struct Config {
     /// in `ln-cli` (it is argument parsing, m7-plan §4.6), and the runtime only hands this list to
     /// the JavaScript runner in `js/lib/test.js`.
     pub test_files: Option<Vec<String>>,
+    /// Override project-level plugin roots searched by `onde:plugin/<id>` (ADR-0012 §3.1).
+    ///
+    /// `None` (default) discovers `[<project>/plugins]` from the nearest ancestor of the entry
+    /// point (or cwd) containing `onde.plugins.json` or `package.json`. `ONDE_PLUGIN_PATH` and
+    /// `<exe-dir>/onde-plugins/` still precede this layer.
+    pub plugin_roots: Option<Vec<PathBuf>>,
 }
 
 /// The payload bytes a compiled app was linked with.
@@ -164,6 +170,7 @@ impl Config {
             payload: None,
             diagnostics: DiagnosticsConfig::default(),
             test_files: None,
+            plugin_roots: None,
         }
     }
 
@@ -562,10 +569,37 @@ impl Isolate {
             Some(policy) => ln_io::Permit::new(policy),
             None => ln_io::Permit::unconfined(),
         };
-        let modules = ModuleRuntime::new(
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            permit.clone(),
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let plugin_start = config
+            .argv
+            .get(1)
+            .map(PathBuf::from)
+            .and_then(|entry| {
+                let candidate = if entry.is_absolute() {
+                    entry
+                } else {
+                    cwd.join(entry)
+                };
+                if candidate.is_file() {
+                    candidate.parent().map(Path::to_path_buf)
+                } else if candidate.is_dir() {
+                    Some(candidate)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| cwd.clone());
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf));
+        let env_plugin_path = std::env::var_os("ONDE_PLUGIN_PATH");
+        let plugin_roots = ln_modules::default_plugin_roots(
+            &plugin_start,
+            exe_dir.as_deref(),
+            env_plugin_path.as_deref(),
+            config.plugin_roots.as_deref(),
         );
+        let modules = ModuleRuntime::with_plugin_roots(cwd, plugin_roots, permit.clone());
         let compile_cache = CompileCache::from_env().map(Rc::new);
         // Compiled mode is decided here, before any module can load: the loader reads this flag
         // on every resolution, and a payload that fails the engine check must stop the process

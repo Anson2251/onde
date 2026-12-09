@@ -31,6 +31,8 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 
 fn main() {
+    let target = std::env::var("TARGET").unwrap_or_else(|_| "unknown".to_owned());
+    println!("cargo:rustc-env=ONDE_TARGET={target}");
     let manifest = PathBuf::from(
         std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"),
     );
@@ -190,6 +192,7 @@ fn canonical_debug_name(relative: &Path) -> String {
             "ffi" => return "<onde:ffi>".to_owned(),
             "loop" => return "<onde:loop>".to_owned(),
             "lz4" => return "<onde:lz4>".to_owned(),
+            "plugin" => return "<onde:plugin>".to_owned(),
             "zstd" => return "<onde:zstd>".to_owned(),
             "fetch" => "internal/fetch",
             "loader" => "internal/loader",

@@ -170,6 +170,8 @@ pub(crate) fn builtin_asset(name: &str) -> Option<BuiltinAsset> {
         "onde:loop" => bundled_js!("lib/loop.js"),
         // Fast LZ4 block compression over `__ln_host.lz4`; always compiled in (~4 KiB).
         "onde:lz4" => bundled_js!("lib/lz4.js"),
+        // Plugin introspection over `fs` + `__ln_host.pluginMeta` (ADR-0012 §3.2).
+        "onde:plugin" => bundled_js!("lib/plugin.js"),
         // Synchronous zstd compression over `__ln_host.zstd`; gated behind `zstd` feature.
         #[cfg(feature = "zstd")]
         "onde:zstd" => bundled_js!("lib/zstd.js"),
@@ -234,13 +236,21 @@ pub(crate) enum PayloadFailure {
 }
 
 impl ModuleRuntime {
-    pub fn new(cwd: impl Into<PathBuf>, permit: ln_io::Permit) -> Rc<Self> {
+    pub fn with_plugin_roots(
+        cwd: impl Into<PathBuf>,
+        plugin_roots: Vec<ln_modules::PluginRoot>,
+        permit: ln_io::Permit,
+    ) -> Rc<Self> {
         Rc::new(ModuleRuntime {
-            resolver: Resolver::new(cwd),
+            resolver: Resolver::with_plugin_roots(cwd, plugin_roots),
             resolved: RefCell::new(HashMap::new()),
             payload: RefCell::new(None),
             permit,
         })
+    }
+
+    pub fn plugin_roots(&self) -> &[ln_modules::PluginRoot] {
+        self.resolver.plugin_roots()
     }
 
     /// The isolate's policy, for the read chokepoint.
@@ -889,6 +899,7 @@ mod tests {
         }
         assert!(has_builtin("onde:loop"));
         assert!(has_builtin("onde:lz4"));
+        assert!(has_builtin("onde:plugin"));
         if cfg!(feature = "zstd") {
             assert!(
                 has_builtin("onde:zstd"),

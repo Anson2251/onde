@@ -30,7 +30,10 @@ pub mod url;
 
 pub use builtin::{lookup as lookup_builtin, BUILTINS};
 pub use package::{PackageJson, PackageType};
-pub use resolve::{Format, Kind, Resolution, Resolver};
+pub use resolve::{
+    default_plugin_roots, discover_project_root, is_valid_plugin_id, Format, Kind, PluginRoot,
+    Resolution, Resolver,
+};
 pub use scan::scan_named_exports;
 
 /// A resolution error carrying the Node error code and a message ready for stderr.
