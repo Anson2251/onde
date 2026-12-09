@@ -792,3 +792,108 @@ fn plugin_root_precedence_and_errors() {
     assert!(err.message.contains("onde-plugins"), "{}", err.message);
     assert!(err.message.contains("plugins"), "{}", err.message);
 }
+
+#[test]
+fn bare_specifier_falls_back_to_plugins_and_detects_ambiguity() {
+    let fixture = Fixture::new("bare-plugin-fallback");
+    fixture.file("proj/package.json", r#"{"name":"app"}"#);
+    fixture.file("proj/node_modules/shadowed/index.js", "// from npm");
+    fixture.file("proj/plugins/@onde/shadowed/index.js", "// from plugin");
+    fixture.file("proj/plugins/@onde/gui-iup/index.js", "// from @onde");
+    fixture.file("proj/plugins/sys-strlen/index.js", "// unscoped plugin");
+    fixture.file("env-root/@onde/gui-iup/index.js", "// env override");
+    fixture.file("conflict-root/@acme/gui-iup/index.js", "// from @acme");
+    let entry = fixture.file("proj/app.js", "");
+
+    let roots = ln_modules::default_plugin_roots(&fixture.path("proj"), None, None, None);
+    let resolver = Resolver::with_plugin_roots(fixture.path("proj"), roots);
+
+    // 1. node_modules always wins over plugin fallback; onde:plugin/ still bypasses node_modules.
+    assert_file(
+        resolver.resolve("shadowed", &entry, Kind::Require).unwrap(),
+        &fixture.path("proj/node_modules/shadowed/index.js"),
+        Format::CommonJs,
+    );
+    assert_file(
+        resolver
+            .resolve("onde:plugin/@onde/shadowed", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("proj/plugins/@onde/shadowed/index.js"),
+        Format::CommonJs,
+    );
+
+    // 2. Exact scoped plugin ID and unique bare short name both resolve in CJS and ESM.
+    for spec in ["@onde/gui-iup", "gui-iup"] {
+        for kind in [Kind::Require, Kind::Import] {
+            assert_file(
+                resolver.resolve(spec, &entry, kind).unwrap(),
+                &fixture.path("proj/plugins/@onde/gui-iup/index.js"),
+                Format::CommonJs,
+            );
+        }
+    }
+    assert_file(
+        resolver
+            .resolve("sys-strlen", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("proj/plugins/sys-strlen/index.js"),
+        Format::CommonJs,
+    );
+
+    // 3. Subpaths never fall back into plugin internals.
+    assert_code(
+        resolver.resolve("gui-iup/index.js", &entry, Kind::Require),
+        "MODULE_NOT_FOUND",
+    );
+    assert_code(
+        resolver.resolve("@onde/gui-iup/index.js", &entry, Kind::Require),
+        "MODULE_NOT_FOUND",
+    );
+
+    // 4. Same plugin ID in multiple roots is shadowed by precedence, NOT ambiguous.
+    let env_roots = ln_modules::default_plugin_roots(
+        &fixture.path("proj"),
+        None,
+        Some(fixture.path("env-root").as_os_str()),
+        None,
+    );
+    let env_resolver = Resolver::with_plugin_roots(fixture.path("proj"), env_roots);
+    assert_file(
+        env_resolver
+            .resolve("gui-iup", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("env-root/@onde/gui-iup/index.js"),
+        Format::CommonJs,
+    );
+
+    // 5. Two different vendors sharing short name 'gui-iup' -> ERR_AMBIGUOUS_PLUGIN;
+    //    specifying the full vendor-scoped name disambiguates cleanly.
+    let conflict_roots = ln_modules::default_plugin_roots(
+        &fixture.path("proj"),
+        None,
+        Some(fixture.path("conflict-root").as_os_str()),
+        None,
+    );
+    let conflict_resolver = Resolver::with_plugin_roots(fixture.path("proj"), conflict_roots);
+    let err = conflict_resolver
+        .resolve("gui-iup", &entry, Kind::Require)
+        .unwrap_err();
+    assert_eq!(err.code, "ERR_AMBIGUOUS_PLUGIN");
+    assert!(err.message.contains("@acme/gui-iup"), "{}", err.message);
+    assert!(err.message.contains("@onde/gui-iup"), "{}", err.message);
+
+    assert_file(
+        conflict_resolver
+            .resolve("@acme/gui-iup", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("conflict-root/@acme/gui-iup/index.js"),
+        Format::CommonJs,
+    );
+    assert_file(
+        conflict_resolver
+            .resolve("@onde/gui-iup", &entry, Kind::Require)
+            .unwrap(),
+        &fixture.path("proj/plugins/@onde/gui-iup/index.js"),
+        Format::CommonJs,
+    );
+}

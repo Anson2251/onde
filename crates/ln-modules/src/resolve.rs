@@ -408,6 +408,104 @@ impl Resolver {
         .from_path(from_file))
     }
 
+    fn resolve_plugin_fallback(
+        &self,
+        name: &str,
+        from_file: &Path,
+        kind: Kind,
+        specifier: &str,
+    ) -> Option<ResolveResult<Resolution>> {
+        if !is_valid_plugin_id(name) {
+            return None;
+        }
+
+        // Scoped specifier (`@vendor/name`): direct root lookup, no scope scan needed.
+        if name.starts_with('@') {
+            for root in &self.plugin_roots {
+                let package_dir = root.dir.join(name);
+                if !package_dir.is_dir() {
+                    continue;
+                }
+                let package = match self.package_for_dir(&package_dir) {
+                    Ok(pkg) => pkg,
+                    Err(err) => return Some(Err(err)),
+                };
+                return Some(self.resolve_package(
+                    &package_dir,
+                    package,
+                    ".",
+                    from_file,
+                    kind,
+                    specifier,
+                ));
+            }
+            return None;
+        }
+
+        // Unscoped short name (`gui-iup`): collect distinct active plugin IDs across roots
+        // (exact unscoped `gui-iup` plus any `@<vendor>/gui-iup`). First root wins per ID.
+        let mut matches: Vec<(String, PathBuf)> = Vec::new();
+        for root in &self.plugin_roots {
+            let direct = root.dir.join(name);
+            if direct.is_dir() && !matches.iter().any(|(id, _)| id == name) {
+                matches.push((name.to_owned(), direct));
+            }
+
+            let Ok(entries) = fs::read_dir(&root.dir) else {
+                continue;
+            };
+            let mut scopes: Vec<String> = entries
+                .filter_map(|entry| entry.ok())
+                .filter_map(|entry| {
+                    let file_name = entry.file_name().into_string().ok()?;
+                    if file_name.starts_with('@') && entry.path().is_dir() {
+                        Some(file_name)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            scopes.sort();
+
+            for scope in scopes {
+                let scoped_dir = root.dir.join(&scope).join(name);
+                if !scoped_dir.is_dir() {
+                    continue;
+                }
+                let full_id = format!("{scope}/{name}");
+                if !matches.iter().any(|(id, _)| id == &full_id) {
+                    matches.push((full_id, scoped_dir));
+                }
+            }
+        }
+
+        match matches.len() {
+            0 => None,
+            1 => {
+                let (_, package_dir) = matches.remove(0);
+                let package = match self.package_for_dir(&package_dir) {
+                    Ok(pkg) => pkg,
+                    Err(err) => return Some(Err(err)),
+                };
+                Some(self.resolve_package(&package_dir, package, ".", from_file, kind, specifier))
+            }
+            _ => {
+                let mut ids: Vec<&str> = matches.iter().map(|(id, _)| id.as_str()).collect();
+                ids.sort_unstable();
+                Some(Err(ResolveFailure::new(
+                    "ERR_AMBIGUOUS_PLUGIN",
+                    format!(
+                        "Ambiguous plugin specifier '{specifier}': multiple plugins match '{name}' ({}). Specify the vendor-scoped name (for example '{}').",
+                        ids.join(", "),
+                        ids[0],
+                    ),
+                    specifier,
+                )
+                .from_path(from_file)))
+            }
+        }
+    }
+
     // --- bare specifiers -----------------------------------------------------------------------
 
     fn resolve_bare(
@@ -433,6 +531,14 @@ impl Resolver {
                 kind,
                 specifier,
             );
+        }
+
+        if bare.subpath == "." && !self.plugin_roots.is_empty() {
+            if let Some(result) =
+                self.resolve_plugin_fallback(&bare.name, from_file, kind, specifier)
+            {
+                return result;
+            }
         }
 
         Err(module_not_found(specifier, from_file, kind))

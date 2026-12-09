@@ -30,7 +30,7 @@ printf '{"name":"my-app","version":"1.0.0"}\n' > package.json
 Now any script inside `my-app/` can import the plugin with:
 
 ```js
-const gui = require("onde:plugin/@onde/gui-iup");
+const gui = require("gui-iup"); // or require("@onde/gui-iup") / require("onde:plugin/@onde/gui-iup")
 ```
 
 ---

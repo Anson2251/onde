@@ -4,7 +4,7 @@
 [IUP 4.1.0 (`gen2brain/iup-go`, MIT)](https://github.com/gen2brain/iup-go), `onde:ffi`,
 `onde:loop`, and `onde:plugin`.
 
-- **Specifier:** `require("onde:plugin/@onde/gui-iup")` / `import gui from "onde:plugin/@onde/gui-iup"`
+- **Specifier:** `require("gui-iup")`, `require("@onde/gui-iup")`, or `require("onde:plugin/@onde/gui-iup")` (and ESM `import`)
 - **Package format:** `onde-plugin/1` (`.tar.zst` archive installed via `tuckbox plugin`)
 - **Permission gate:** `--allow-ffi` + `--allow-fs-read=<project>` when running with `--permission`
 - **Design record:** [ADR-0017](adr/0017-gui-plugin.md) · [gui-plugin-plan.md](gui-plugin-plan.md)

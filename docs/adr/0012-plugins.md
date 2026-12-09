@@ -121,6 +121,15 @@ One new rule in `ln-modules`, on both the CJS and the ESM path:
   `onde:plugin/@acme/geo`. The exact specifier `onde:plugin` is the introspection module (§3.2) and
   takes precedence over the prefix. A plugin id takes no subpath: `onde:plugin/@acme/geo/extra` is
   `ERR_INVALID_MODULE_SPECIFIER`, so a typo is not reported as a missing plugin.
+* **Bare & scoped fallback (amended 2026-12-09).** On both CJS and ESM, if a bare or scoped
+  specifier with no subpath (e.g. `require("gui-iup")` or `require("@onde/gui-iup")`) does not
+  resolve in `node_modules`, the resolver falls back to the active plugin roots. An exact scoped
+  match (`@onde/gui-iup`) resolves directly; an unscoped short name (`gui-iup`) resolves when
+  exactly one distinct active plugin ID matches across unscoped and `@<vendor>/gui-iup` entries, or
+  fails with `ERR_AMBIGUOUS_PLUGIN` listing every conflicting vendor-scoped ID so the caller can
+  disambiguate. `node_modules` always takes precedence on bare specifiers; `onde:plugin/<id>`
+  remains the explicit specifier that bypasses `node_modules`. Subpaths never fall back into
+  plugins.
 * **Roots, in order.** Three layers, first match wins — the `#include` model, where an explicit path
   comes first and the trusted set is last:
   1. `ONDE_PLUGIN_PATH` (`:`-separated, `;` on Windows), the explicit path — what `-I` is to a

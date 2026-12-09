@@ -126,6 +126,57 @@ out="$("$onde" "$proj/sub/app.mjs")"
 [ "$out" = "load-all-ok" ] || { echo "FAIL load-all: $out" >&2; exit 1; }
 echo "ok        CJS + ESM load of C cdylib, Rust cdylib, and target:any plugins"
 
+# --- 4b. Bare & scoped plugin fallback + ambiguity detection -----------------------------------
+
+cat > "$proj/sub/fallback.mjs" <<'EOF'
+import assert from "node:assert";
+import { createRequire } from "node:module";
+import rustHashShort from "rust-hash";
+import rustHashScoped from "@test/rust-hash";
+
+const require = createRequire(import.meta.url);
+const cMathShort = require("c-math");
+const cMathScoped = require("@test/c-math");
+const sysStrlen = require("sys-strlen");
+
+assert.strictEqual(cMathShort, cMathScoped);
+assert.strictEqual(rustHashShort, rustHashScoped);
+assert.strictEqual(cMathShort.add(10, 32), 42);
+assert.strictEqual(sysStrlen.strlen("short"), 5);
+
+cMathShort.close();
+rustHashShort.close();
+sysStrlen.close();
+console.log("fallback-ok");
+EOF
+
+out="$("$onde" "$proj/sub/fallback.mjs")"
+[ "$out" = "fallback-ok" ] || { echo "FAIL fallback: $out" >&2; exit 1; }
+
+mkdir -p "$proj/alt-plugins/@other/c-math"
+printf 'module.exports = { vendor: "other" };\n' > "$proj/alt-plugins/@other/c-math/index.js"
+cat > "$proj/sub/ambiguous.js" <<'EOF'
+const assert = require("node:assert");
+let caught = null;
+try {
+  require("c-math");
+} catch (err) {
+  caught = err;
+}
+assert(caught && caught.code === "ERR_AMBIGUOUS_PLUGIN", `expected ERR_AMBIGUOUS_PLUGIN, got ${caught && caught.code}`);
+assert(caught.message.includes("@other/c-math") && caught.message.includes("@test/c-math"), caught.message);
+assert.strictEqual(require("@other/c-math").vendor, "other");
+const m = require("@test/c-math");
+assert.strictEqual(m.add(1, 2), 3);
+m.close();
+console.log("ambiguous-ok");
+EOF
+
+out="$(ONDE_PLUGIN_PATH="$proj/alt-plugins" "$onde" "$proj/sub/ambiguous.js")"
+[ "$out" = "ambiguous-ok" ] || { echo "FAIL ambiguous: $out" >&2; exit 1; }
+rm -rf "$proj/alt-plugins"
+echo "ok        bare & scoped plugin fallback + ERR_AMBIGUOUS_PLUGIN disambiguation"
+
 # --- 5. No upward walk across project boundaries -----------------------------------------------
 
 mkdir -p "$proj/child"

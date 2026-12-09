@@ -3,7 +3,8 @@
 Read-only plugin introspection module and `onde:plugin/<id>` module resolution rule.
 
 - **Specifier:** `require("onde:plugin")` / `import plugin from "onde:plugin"` (introspection);
-  `require("onde:plugin/<id>")` / `import ... from "onde:plugin/<id>"` (loading a plugin's JS glue)
+  `require("onde:plugin/<id>")`, `require("<id>")`, or `require("<short-name>")` (and ESM `import`)
+  to load a plugin's JS glue
 - **Cargo feature:** Always included
 - **Permission gate:** `onde:plugin` uses ordinary `fs.read`; native `dlopen` inside a plugin's
   glue uses `ffi.load` (`--allow-ffi`)
@@ -33,6 +34,24 @@ A plugin `<id>` must be an npm-style package name (`name` or `@scope/name`) with
 (`onde:plugin/@acme/geo/extra` throws `ERR_INVALID_MODULE_SPECIFIER`). Inside the matched
 `<root>/<id>/` directory, entry files resolve through `package.json` (`exports`, `main`, or
 `index.js`).
+
+## Bare & scoped fallback resolution
+
+When a normal bare or scoped specifier without a subpath (for example `require("gui-iup")`,
+`require("@onde/gui-iup")`, or ESM `import gui from "gui-iup"`) is **not** found in `node_modules`,
+`onde` falls back to the configured plugin roots:
+
+1. **Exact scoped/unscoped ID** (`@onde/gui-iup` or `sys-strlen`): resolves directly across the
+   plugin roots in precedence order.
+2. **Unscoped short name** (`gui-iup`): checks unscoped `gui-iup` and every `@<vendor>/gui-iup`
+   across the plugin roots (deduplicated per plugin ID by root precedence).
+   - **1 match:** resolves directly to that plugin.
+   - **2+ matches** (e.g. `@onde/gui-iup` and `@acme/gui-iup`): throws `ERR_AMBIGUOUS_PLUGIN`
+     listing the matching vendor-scoped names so the caller can disambiguate explicitly.
+   - **0 matches:** throws the standard `MODULE_NOT_FOUND` error.
+
+`node_modules` always takes precedence over bare/scoped fallback; use `onde:plugin/<id>` to bypass
+`node_modules` explicitly. Subpaths (e.g. `gui-iup/internal`) never fall back into plugins.
 
 ## Introspection API (`onde:plugin`)
 
@@ -99,4 +118,5 @@ console.log(geo.add(20, 22)); // 42
 | `ERR_PLUGIN_NOT_FOUND` | `onde:plugin.manifest(id)` / `resolve(id)` | Plugin `id` was not found in any readable root |
 | `ERR_MODULE_NOT_FOUND` | `require("onde:plugin/<id>")` / `import` | Plugin `id` was not found (message lists searched roots) |
 | `ERR_INVALID_MODULE_SPECIFIER` | `require("onde:plugin/...")` / `import` | Invalid plugin id or unexpected subpath (`onde:plugin/@acme/geo/extra`) |
+| `ERR_AMBIGUOUS_PLUGIN` | Bare `require("<name>")` / `import` | Multiple installed plugins across scopes match `<name>`; specify the full `@vendor/<name>` |
 | `ERR_UNSUPPORTED_DIR_IMPORT` | ESM `import "onde:plugin/<id>"` | `exports` target points to a directory |

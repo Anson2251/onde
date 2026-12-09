@@ -107,13 +107,17 @@ gui.run({ handleSignals: false }).then((code) => {
         assert.strictEqual(cjsRes.status, 0, `CJS e2e failed:\n${cjsRes.stdout}\n${cjsRes.stderr}`);
         assert.ok(cjsRes.stdout.includes("CJS_OK 4."), `unexpected CJS output: ${cjsRes.stdout}`);
 
-        // 2. ESM import("onde:plugin/@onde/gui-iup")
+        // 2. ESM import("onde:plugin/@onde/gui-iup") + bare/scoped fallback ("gui-iup", "@onde/gui-iup")
         const esmFile = path.join(projDir, "main.mjs");
         fs.writeFileSync(
             esmFile,
             `
 import assert from "assert";
 import gui from "onde:plugin/@onde/gui-iup";
+import guiShort from "gui-iup";
+import guiScoped from "@onde/gui-iup";
+assert.strictEqual(guiShort, gui);
+assert.strictEqual(guiScoped, gui);
 gui.open();
 assert.ok(gui.version().startsWith("4."));
 const lbl = gui.label("esm");
