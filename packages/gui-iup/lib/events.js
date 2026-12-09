@@ -138,35 +138,39 @@ function handleDispatchedEvent(targetPtr, callbackName, msgId, arg1, arg2) {
     const ev = buildEvent(target, callbackName, arg1, arg2);
     let result;
 
+    // Keep inDispatch true for the entire ffi.Callback frame so any quit() call (including
+    // default CLOSE_CB quitOnLastWindow) defers teardown until the trampoline unwinds.
     state.inDispatch = true;
     try {
-        if (msgId < 0) {
-            const fn = state.closures.get(msgId);
-            if (fn) result = fn(ev);
-        } else if (msgId > 0) {
-            if (state.dispatchHandler) {
-                const msg = state.messages.has(msgId) ? state.messages.get(msgId) : msgId;
-                result = state.dispatchHandler(msg, ev);
+        try {
+            if (msgId < 0) {
+                const fn = state.closures.get(msgId);
+                if (fn) result = fn(ev);
+            } else if (msgId > 0) {
+                if (state.dispatchHandler) {
+                    const msg = state.messages.has(msgId) ? state.messages.get(msgId) : msgId;
+                    result = state.dispatchHandler(msg, ev);
+                }
+            }
+        } catch (error) {
+            setImmediate(() => {
+                throw error;
+            });
+        }
+
+        if (callbackName === "CLOSE_CB") {
+            const vetoed = result === false || result === constants.IUP_IGNORE;
+            if (!vetoed) {
+                if (target && !target.destroyed) {
+                    target.destroy();
+                }
+                if (state.running && state.quitOnLastWindow && state.dialogs.size === 0) {
+                    quit(0);
+                }
             }
         }
-    } catch (error) {
-        setImmediate(() => {
-            throw error;
-        });
     } finally {
         state.inDispatch = false;
-    }
-
-    if (callbackName === "CLOSE_CB") {
-        const vetoed = result === false || result === constants.IUP_IGNORE;
-        if (!vetoed) {
-            if (target && !target.destroyed) {
-                target.destroy();
-            }
-            if (state.running && state.quitOnLastWindow && state.dialogs.size === 0) {
-                quit(0);
-            }
-        }
     }
 }
 
