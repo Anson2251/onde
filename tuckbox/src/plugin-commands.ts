@@ -2,7 +2,8 @@
  * `tuckbox plugin <subcommand>` implementations (ADR-0012 amended, local `.tar.zst` workflow).
  */
 
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { PluginLockEntry, SdkTarget } from "./types";
 import {
@@ -308,14 +309,66 @@ export function pluginRemove(ctx: PluginCommandContext, ids: readonly string[]):
   return 0;
 }
 
-/** `tuckbox plugin ls` — list locked plugins (and merge `onde:plugin.list()` when on onde). */
+/** Scan `<projectDir>/plugins/` for hand-vendored directories not tracked in `onde.plugins.lock`. */
+function scanVendoredPlugins(
+  projectDir: string,
+  lockedIds: ReadonlySet<string>,
+): Array<{ id: string; version: string; target: string }> {
+  const pluginsRoot = join(projectDir, "plugins");
+  if (!existsSync(pluginsRoot)) return [];
+
+  const found: Array<{ id: string; dir: string }> = [];
+  for (const name of readdirSync(pluginsRoot).sort()) {
+    if (name.startsWith(".")) continue;
+    const full = join(pluginsRoot, name);
+    if (!lstatSync(full).isDirectory()) continue;
+    if (name.startsWith("@")) {
+      for (const child of readdirSync(full).sort()) {
+        if (child.startsWith(".")) continue;
+        const childDir = join(full, child);
+        if (lstatSync(childDir).isDirectory()) {
+          found.push({ id: `${name}/${child}`, dir: childDir });
+        }
+      }
+    } else {
+      found.push({ id: name, dir: full });
+    }
+  }
+
+  const vendored: Array<{ id: string; version: string; target: string }> = [];
+  for (const item of found) {
+    if (lockedIds.has(item.id)) continue;
+    let version = "unversioned";
+    let target = "unknown";
+    const manifestPath = join(item.dir, "onde.plugin.json");
+    if (existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+          version?: unknown;
+          target?: unknown;
+        };
+        if (typeof parsed.version === "string") version = parsed.version;
+        if (typeof parsed.target === "string") target = parsed.target;
+      } catch {
+        // Keep unversioned/unknown for unreadable/corrupt vendored manifests.
+      }
+    }
+    vendored.push({ id: item.id, version, target });
+  }
+  return vendored;
+}
+
+/** `tuckbox plugin ls` — list locked plugins, hand-vendored plugins, and built-ins on onde. */
 export function pluginLs(ctx: PluginCommandContext): number {
   const lock = readPluginLock(ctx.dir);
   const locked = [...(lock?.plugins ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const lockedIds = new Set(locked.map((e) => e.id));
+  const vendored = scanVendoredPlugins(ctx.dir, lockedIds);
   const live = tryOndePluginList();
+  const builtins = live?.filter((r) => r.builtin) ?? [];
+  const builtinIds = new Set(builtins.map((r) => r.id));
 
-  if (locked.length === 0 && (live === null || live.length === 0)) {
+  if (locked.length === 0 && vendored.length === 0 && builtins.length === 0) {
     ctx.out("(no plugins installed)");
     return 0;
   }
@@ -323,23 +376,20 @@ export function pluginLs(ctx: PluginCommandContext): number {
   for (const entry of locked) {
     const verified = verifyPluginEntry(ctx.dir, entry);
     const status = verified.ok ? "ok" : "drifted";
-    const liveMatch = live?.find((r) => r.id === entry.id && !r.builtin);
-    const shadowNote =
-      liveMatch !== undefined && !liveMatch.active && liveMatch.reason === "shadowed"
-        ? " [shadowed]"
-        : "";
+    const shadowNote = builtinIds.has(entry.id) ? " [shadowed]" : "";
     ctx.out(`${entry.id}@${entry.version} (${entry.target}) [${status}]${shadowNote}`);
   }
 
-  if (live !== null) {
-    for (const record of live) {
-      if (!record.builtin && lockedIds.has(record.id)) continue;
-      const tag = record.builtin ? "built-in" : "vendored";
-      const ver = record.manifest?.version ?? "unversioned";
-      const target = record.manifest?.target ?? "unknown";
-      const note = record.reason !== null ? ` [${record.reason}]` : "";
-      ctx.out(`${record.id}@${ver} (${target}) [${tag}]${note}`);
-    }
+  for (const item of vendored) {
+    const shadowNote = builtinIds.has(item.id) ? " [shadowed]" : "";
+    ctx.out(`${item.id}@${item.version} (${item.target}) [vendored]${shadowNote}`);
+  }
+
+  for (const record of builtins) {
+    const ver = record.manifest?.version ?? "unversioned";
+    const target = record.manifest?.target ?? "unknown";
+    const note = record.reason !== null ? ` [${record.reason}]` : "";
+    ctx.out(`${record.id}@${ver} (${target}) [built-in]${note}`);
   }
 
   return 0;

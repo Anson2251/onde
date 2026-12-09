@@ -1,0 +1,9 @@
+{
+  "format": "onde-plugin/1",
+  "name": "sys-strlen",
+  "version": "0.1.0",
+  "target": "any",
+  "engines": {
+    "onde": ">=0.1.0"
+  }
+}

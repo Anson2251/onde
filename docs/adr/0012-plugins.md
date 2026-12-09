@@ -1,8 +1,9 @@
 # ADR-0012: Plugin packages — `.tar.zst` directory format, no runtime loader, `tuckbox plugin` installer
 
-- Status: proposed (2026-11-26; revised 2026-11-27 — loader dropped; revised 2026-12-09 — `.tar.zst`
-  packages via `onde:zstd`, `tuckbox plugin` subcommand keeping npm commands intact, `target: "any"`
-  for pure-JS / system-FFI plugins, local-first phasing with remote downloading deferred). M12 (1.2).
+- Status: **accepted (2026-12-09)** (proposed 2026-11-26; revised 2026-11-27 — loader dropped;
+  amended 2026-12-09 — `.tar.zst` packages via `onde:zstd`, `tuckbox plugin` subcommand keeping npm
+  commands intact, `target: "any"` for pure-JS / system-FFI plugins, local-first phasing with remote
+  downloading deferred). M12 (1.2).
 - Date: 2026-11-26, revised 2026-11-27, amended 2026-12-09
 - Related: [0010 FFI](0010-ffi-dlopen.md), [0011 permissions](0011-permissions.md),
   [plugins-plan.md](../plugins-plan.md), [ffi-plan.md](../ffi-plan.md), [tuckbox.md](../tuckbox.md),

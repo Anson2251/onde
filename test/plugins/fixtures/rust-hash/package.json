@@ -1,0 +1,5 @@
+{
+  "name": "@test/rust-hash",
+  "version": "1.0.0",
+  "main": "index.js"
+}

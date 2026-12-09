@@ -52,6 +52,13 @@ without trusting today's registry metadata.
 | `tuckbox add <name>[@range]…` | add to `dependencies`, then install |
 | `tuckbox remove <name>…` | drop from `dependencies`/`devDependencies`, then install |
 | `tuckbox ls` | print the resolved tree from the lockfile |
+| `tuckbox plugin pack [dir]` | validate `onde.plugin.json` + `package.json` and pack a deterministic `.tar.zst` archive |
+| `tuckbox plugin add <archive.tar.zst>…` | verify and unpack local `.tar.zst` plugin archives into `plugins/<id>/`, writing `onde.plugins.json` and `onde.plugins.lock` |
+| `tuckbox plugin install` | materialize all plugins declared in `onde.plugins.json` and update `onde.plugins.lock` |
+| `tuckbox plugin ci` | strictly replay `onde.plugins.lock`, checking declaration agreement and archive/file SHA-256 |
+| `tuckbox plugin verify` | verify every installed file in `plugins/<id>/` against `onde.plugins.lock` and report drifted paths |
+| `tuckbox plugin remove <id>…` | remove managed plugins (refuses `ERR_PLUGIN_UNOWNED` on hand-vendored directories) |
+| `tuckbox plugin ls` | list locked, hand-vendored, and (under `onde`) built-in/shadowed plugins |
 
 Flags: `--registry <url>` (default `https://registry.npmjs.org`), `--prod` (skip
 `devDependencies`), `--verbose`. Exit codes: `0` success, `1` a failure the user can act on
