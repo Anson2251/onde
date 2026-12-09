@@ -1,31 +1,38 @@
 #!/usr/bin/env bash
-# Benchmark the GUI plugin's loop architectures with one methodology.
+# Benchmark @onde/gui-iup's loop architecture with one methodology.
 #
 #   ./bench/run.sh              # 3 reps, 3 s each
 #   REPS=5 BENCH_MS=5000 ./bench/run.sh
 #
-# Arms:
-#   floor      a window with no loop at all (startup floor)
-#   source     the onde:loop blocking source: the AppKit run loop with the waker
-#
-# Each arm runs idle (TICK_MS=0) and with a 20 ms native IUP timer, which is what makes timer
-# accuracy and dispatch latency visible. CPU comes from /usr/bin/time; timer and latency numbers
-# come from the run itself (the shim timestamps every queued message).
+# Automatically packs & installs @onde/gui-iup into a temporary ONDE_PLUGIN_PATH if not
+# already installed under examples/gui-counter/plugins/.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+example_dir="$(cd "$here/.." && pwd)"
 root="$(cd "$here/../../.." && pwd)"
-onde="${ONDE:-$root/target/debug/onde}"
+onde="${ONDE:-$root/target/release/onde}"
 reps="${REPS:-3}"
 bench_ms="${BENCH_MS:-3000}"
 
 if [ ! -x "$onde" ]; then
-    echo "no onde binary at '$onde'; run 'cargo build' or set ONDE=" >&2
+    echo "no onde binary at '$onde'; run 'cargo build --release -p ln-cli' or set ONDE=" >&2
     exit 2
 fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+plugin_env=""
+if [ ! -d "$example_dir/plugins/@onde/gui-iup" ]; then
+    archive="$work/gui-iup.tar.zst"
+    ONDE="$onde" "$root/packages/gui-iup/scripts/pack.sh" --out "$archive" >/dev/null
+    mkdir -p "$work/proj"
+    printf '{"name":"bench","version":"1.0.0"}\n' > "$work/proj/package.json"
+    (cd "$work/proj" && "$onde" "$root/tuckbox/bin/tuckbox.js" plugin add "$archive" >/dev/null)
+    plugin_env="ONDE_PLUGIN_PATH=$work/proj/plugins"
+fi
+
 rows="$work/rows.csv"
 : > "$rows"
 
@@ -34,7 +41,7 @@ arm() {
     local rep
     for rep in $(seq 1 "$reps"); do
         local timefile="$work/time.txt" outfile="$work/out.json"
-        env $envs BENCH_MS="$bench_ms" TICK_MS="$tick" \
+        env $plugin_env $envs BENCH_MS="$bench_ms" TICK_MS="$tick" \
             /usr/bin/time -p "$onde" "$here/idle.js" >"$outfile" 2>"$timefile"
         local user sys json
         user=$(awk '/^user/ {print $2}' "$timefile")

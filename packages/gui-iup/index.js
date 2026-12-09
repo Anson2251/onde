@@ -1,0 +1,112 @@
+"use strict";
+
+// @onde/gui-iup — Native desktop GUI plugin for onde (ADR-0017).
+
+const { constants, libPath, symbols } = require("./lib/binding");
+const {
+    makeEnum,
+    Align,
+    Expand,
+    Resize,
+    Orientation,
+    DialogType,
+    MessageType,
+    MessageButtons,
+} = require("./lib/enums");
+const { open, close, run, quit, setDispatch } = require("./lib/events");
+const widgets = require("./lib/widgets");
+const { h, mount, app } = require("./lib/declarative");
+const { factory } = require("./lib/factory");
+
+function version() {
+    return symbols.IupVersion();
+}
+
+function show(el) {
+    open();
+    return el.show();
+}
+
+function popup(el, x, y) {
+    open();
+    return el.popup(x, y);
+}
+
+const diagnostics = Object.freeze({
+    latency: () => JSON.parse(symbols.gui_latency()),
+    resetLatency: () => symbols.gui_latency_reset(),
+    wakes: () => Number(symbols.gui_wait_count()),
+    resetWakes: () => symbols.gui_wait_reset(),
+    signalWrites: () => Number(symbols.gui_signal_writes()),
+    queueCount: () => symbols.gui_queue_count(),
+    libPath,
+});
+
+module.exports = {
+    // Lifecycle
+    open,
+    close,
+    run,
+    quit,
+    show,
+    popup,
+    version,
+
+    // Event dispatch & typed enums
+    dispatch: setDispatch,
+    enum: makeEnum,
+    Align,
+    Expand,
+    Resize,
+    Orientation,
+    DialogType,
+    MessageType,
+    MessageButtons,
+    constants,
+
+    // Attribute helpers
+    setAttribute: widgets.setAttribute,
+    getAttribute: widgets.getAttribute,
+
+    // Tier-1 containers & layout
+    dialog: widgets.dialog,
+    vbox: widgets.vbox,
+    hbox: widgets.hbox,
+    grid: widgets.grid,
+    frame: widgets.frame,
+    scroll: widgets.scroll,
+    tabs: widgets.tabs,
+    split: widgets.split,
+    fill: widgets.fill,
+    space: widgets.space,
+
+    // Tier-1 controls
+    label: widgets.label,
+    button: widgets.button,
+    text: widgets.text,
+    toggle: widgets.toggle,
+    list: widgets.list,
+    progress: widgets.progress,
+    slider: widgets.slider,
+    separator: widgets.separator,
+
+    // Menus & predefined dialogs
+    menu: widgets.menu,
+    submenu: widgets.submenu,
+    item: widgets.item,
+    menuSeparator: widgets.menuSeparator,
+    fileDialog: widgets.fileDialog,
+    messageDialog: widgets.messageDialog,
+
+    // Non-visual
+    timer: widgets.timer,
+
+    // Declarative UI & dynamic collection factory
+    h,
+    mount,
+    app,
+    factory,
+
+    // Diagnostics
+    diagnostics,
+};

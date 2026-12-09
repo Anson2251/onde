@@ -1,0 +1,170 @@
+"use strict";
+
+// Native library resolution and safe FFI declarations for @onde/gui-iup (ADR-0017).
+//
+// Invariants enforced here:
+//   1. `IupSetAttribute` is NEVER declared (it stores raw caller pointers that dangle
+//      after temporary FFI buffers are freed); every attribute write goes through
+//      `IupStoreAttribute`, which copies.
+//   2. `IupMainLoop` and `IupLoopStepWait` are NEVER declared; onde:loop owns scheduling.
+//   3. Native library path is resolved via onde:plugin.manifest() + onde:plugin.resolve()
+//      rather than hardcoding platform filenames or __dirname.
+
+const path = require("path");
+const ffi = require("onde:ffi");
+
+const PLUGIN_ID = "@onde/gui-iup";
+const IH = ffi.Ptr;
+
+// IUP return codes and popup/show position constants (iup.h).
+const constants = Object.freeze({
+    IUP_ERROR: 1,
+    IUP_NOERROR: 0,
+    IUP_OPENED: -1,
+    IUP_IGNORE: -1,
+    IUP_DEFAULT: -2,
+    IUP_CLOSE: -3,
+    IUP_CONTINUE: -4,
+    IUP_CENTER: 0xffff,
+    IUP_LEFT: 0xfffe,
+    IUP_RIGHT: 0xfffd,
+    IUP_MOUSEPOS: 0xfffc,
+    IUP_CURRENT: 0xfffb,
+    IUP_CENTERPARENT: 0xfffa,
+});
+
+// Must match GuiCallbackKind in shim/gui_shim.h.
+const CB_KIND = Object.freeze({
+    VOID: 0,
+    CLOSE: 1,
+    INT: 2,
+    INT2: 3,
+    LIST_ACTION: 4,
+    INT_STR: 5,
+});
+
+function defaultLibFilename() {
+    if (process.platform === "darwin") return "libonde_gui.dylib";
+    if (process.platform === "win32") return "onde_gui.dll";
+    return "libonde_gui.so";
+}
+
+function resolveLibPath() {
+    if (process.env.ONDE_GUI_LIB) {
+        return path.resolve(process.env.ONDE_GUI_LIB);
+    }
+
+    try {
+        const plugin = require("onde:plugin");
+        const dir = plugin.resolve(PLUGIN_ID);
+        const manifest = plugin.manifest(PLUGIN_ID);
+        const rel =
+            manifest &&
+            manifest.artifacts &&
+            manifest.artifacts.native &&
+            manifest.artifacts.native.dylib;
+        if (rel) {
+            return path.join(dir, rel);
+        }
+        return path.join(dir, "lib", defaultLibFilename());
+    } catch (error) {
+        if (!error || error.code !== "ERR_PLUGIN_NOT_FOUND") {
+            throw error;
+        }
+    }
+
+    // Local development fallback when required directly from repository source.
+    return path.resolve(__dirname, defaultLibFilename());
+}
+
+const SYMBOLS = {
+    // --- Portable shim (gui_shim.h) ---
+    gui_open: { args: [], ret: ffi.i32 },
+    gui_close: { args: [], ret: ffi.voidType },
+    gui_dispatch: { args: [IH], ret: ffi.voidType },
+    gui_on: { args: [IH, ffi.cstring, ffi.i32, ffi.i32], ret: ffi.i32 },
+    gui_off: { args: [IH, ffi.cstring], ret: ffi.voidType },
+    gui_forget: { args: [IH], ret: ffi.voidType },
+    gui_wait_until: { args: [ffi.i32, ffi.isize, ffi.isize], ret: ffi.i32 },
+    gui_drain: { args: [ffi.i32], ret: ffi.i32 },
+    gui_queue_count: { args: [], ret: ffi.i32 },
+    gui_latency: { args: [], ret: ffi.cstring },
+    gui_latency_reset: { args: [], ret: ffi.voidType },
+    gui_wait_count: { args: [], ret: ffi.i64 },
+    gui_wait_reset: { args: [], ret: ffi.voidType },
+    gui_signal_writes: { args: [], ret: ffi.i64 },
+
+    // --- Safe IUP 4.1.0 core ---
+    IupVersion: { args: [], ret: ffi.cstring },
+    // Deliberately omitted: IupSetAttribute, IupMainLoop, IupLoopStepWait.
+    IupStoreAttribute: { args: [IH, ffi.cstring, ffi.cstring], ret: ffi.voidType },
+    IupGetAttribute: { args: [IH, ffi.cstring], ret: ffi.cstring },
+    IupSetStrAttributeId: { args: [IH, ffi.cstring, ffi.i32, ffi.cstring], ret: ffi.voidType },
+    IupGetAttributeId: { args: [IH, ffi.cstring, ffi.i32], ret: ffi.cstring },
+    IupSetAttributeHandle: { args: [IH, ffi.cstring, IH], ret: ffi.voidType },
+    IupGetAttributeHandle: { args: [IH, ffi.cstring], ret: IH },
+
+    // Hierarchy & display
+    IupShow: { args: [IH], ret: ffi.i32 },
+    IupShowXY: { args: [IH, ffi.i32, ffi.i32], ret: ffi.i32 },
+    IupPopup: { args: [IH, ffi.i32, ffi.i32], ret: ffi.i32 },
+    IupHide: { args: [IH], ret: ffi.i32 },
+    IupMap: { args: [IH], ret: ffi.i32 },
+    IupUnmap: { args: [IH], ret: ffi.voidType },
+    IupDestroy: { args: [IH], ret: ffi.voidType },
+    IupAppend: { args: [IH, IH], ret: IH },
+    IupInsert: { args: [IH, IH, IH], ret: IH },
+    IupDetach: { args: [IH], ret: ffi.voidType },
+    IupRefresh: { args: [IH], ret: ffi.voidType },
+    IupRefreshChildren: { args: [IH], ret: ffi.voidType },
+    IupGetChild: { args: [IH, ffi.i32], ret: IH },
+    IupGetChildCount: { args: [IH], ret: ffi.i32 },
+    IupGetParent: { args: [IH], ret: IH },
+    IupGetDialog: { args: [IH], ret: IH },
+
+    // Tier-1 containers
+    IupDialog: { args: [IH], ret: IH },
+    IupVbox: { args: [IH], varargs: true, ret: IH },
+    IupHbox: { args: [IH], varargs: true, ret: IH },
+    IupGridBox: { args: [IH], varargs: true, ret: IH },
+    IupFrame: { args: [IH], ret: IH },
+    IupScrollBox: { args: [IH], ret: IH },
+    IupTabs: { args: [IH], varargs: true, ret: IH },
+    IupSplit: { args: [IH, IH], ret: IH },
+    IupFill: { args: [], ret: IH },
+    IupSpace: { args: [], ret: IH },
+
+    // Tier-1 controls
+    IupLabel: { args: [ffi.cstring], ret: IH },
+    IupButton: { args: [ffi.cstring], ret: IH },
+    IupText: { args: [], ret: IH },
+    IupToggle: { args: [ffi.cstring], ret: IH },
+    IupList: { args: [], ret: IH },
+    IupProgressBar: { args: [], ret: IH },
+    IupVal: { args: [ffi.cstring], ret: IH },
+    IupSeparator: { args: [], ret: IH },
+
+    // Menus & predefined dialogs
+    IupMenu: { args: [IH], varargs: true, ret: IH },
+    IupSubmenu: { args: [ffi.cstring, IH], ret: IH },
+    IupMenuItem: { args: [ffi.cstring], ret: IH },
+    IupMenuSeparator: { args: [], ret: IH },
+    IupFileDlg: { args: [], ret: IH },
+    IupMessageDlg: { args: [], ret: IH },
+
+    // Non-visual
+    IupTimer: { args: [], ret: IH },
+};
+
+const libPath = resolveLibPath();
+const lib = ffi.dlopen(libPath, SYMBOLS);
+
+module.exports = {
+    PLUGIN_ID,
+    IH,
+    CB_KIND,
+    constants,
+    libPath,
+    lib,
+    symbols: lib.symbols,
+};

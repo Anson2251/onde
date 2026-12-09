@@ -58,7 +58,8 @@ compression and compile caching. Provides both a safe-by-default size-prepended 
 Provides read-only introspection over configured plugin roots (`roots()`, `list()`, `manifest(id)`,
 `resolve(id)`) without ever loading or evaluating a plugin, alongside the `onde:plugin/<id>` module
 resolution rule (`ONDE_PLUGIN_PATH` → `<exe-dir>/onde-plugins/` → `<project>/plugins/`). See
-[ADR-0012](../adr/0012-plugins.md).
+[ADR-0012](../adr/0012-plugins.md) and the first-party native GUI plugin guide in
+[docs/gui-plugin.md](../gui-plugin.md).
 
 ### [`onde:zstd`](zstd.md)
 Exposes standard Zstandard (RFC 8878) frame compression and decompression over the `zstd` crate

@@ -1,0 +1,23 @@
+{
+  "name": "@onde/gui-iup",
+  "version": "0.1.0",
+  "description": "Native desktop GUI plugin for onde backed by IUP 4.1.0 and onde:loop",
+  "license": "MPL-2.0",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "lib/*.js",
+    "lib/libonde_gui.*",
+    "lib/onde_gui.dll",
+    "onde.plugin.json",
+    "LICENSE"
+  ],
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  }
+}

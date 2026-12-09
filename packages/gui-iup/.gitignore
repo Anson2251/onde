@@ -1,0 +1,6 @@
+.build/
+lib/libonde_gui.dylib
+lib/libonde_gui.so
+lib/onde_gui.dll
+lib/onde_gui.lib
+lib/onde_gui.exp

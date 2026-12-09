@@ -1,0 +1,712 @@
+"use strict";
+
+// Declarative VNode builder (`h`), reconciler (`mount`), and Elm-style MVU (`app`)
+// built on top of @onde/gui-iup's typed widget layer and single C shim dispatcher.
+
+const { symbols } = require("./binding");
+const { Expand } = require("./enums");
+const { state, handleKey, open, run, quit, setDispatch } = require("./events");
+const widgets = require("./widgets");
+
+const {
+    Element,
+    TYPED_PROPS,
+    unwrapElement,
+    applyAutoMinSize,
+    setAttribute,
+    setTypedProperty,
+    setListItems,
+} = widgets;
+
+const VNODE = Symbol("onde.gui.vnode");
+
+const SKIP_PATCH_PROPS = new Set(["key", "ref", "children", "child"]);
+
+// --- Child flattening & VNode creation ---------------------------------------------------------
+
+function flattenChildren(input, out = []) {
+    if (input === null || input === undefined || typeof input === "boolean") {
+        return out;
+    }
+    if (Array.isArray(input)) {
+        for (const item of input) flattenChildren(item, out);
+        return out;
+    }
+    out.push(input);
+    return out;
+}
+
+function isVNode(value) {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        (Boolean(value[VNODE]) ||
+            typeof value.type === "string" ||
+            typeof value.type === "function")
+    );
+}
+
+function isExternalMount(value) {
+    return (
+        value instanceof Element ||
+        (typeof value === "object" && value !== null && value.element instanceof Element)
+    );
+}
+
+function h(type, props, ...rest) {
+    if (typeof type !== "string" && typeof type !== "function") {
+        throw new TypeError(
+            `h(type, ...) requires a widget name or component function, got ${typeof type}`,
+        );
+    }
+    let normProps = props;
+    let rawChildren = rest;
+
+    // Allow h("vbox", [child1, child2]) without an empty props object.
+    if (Array.isArray(props) || isVNode(props) || isExternalMount(props)) {
+        rawChildren = [props, ...rest];
+        normProps = null;
+    }
+
+    const p = normProps ? { ...normProps } : {};
+    const key = p.key !== undefined ? p.key : undefined;
+    if ("key" in p) delete p.key;
+
+    let children;
+    if (rawChildren.length > 0) {
+        children = flattenChildren(rawChildren);
+    } else if (p.children !== undefined) {
+        children = flattenChildren(p.children);
+        delete p.children;
+    } else if (p.child !== undefined) {
+        children = flattenChildren(p.child);
+        delete p.child;
+    } else {
+        children = [];
+    }
+
+    // For text-first widgets like h("button", { onClick }, "Save"), fold a single string child into text.
+    if (
+        typeof type === "string" &&
+        (type === "label" || type === "button" || type === "toggle" || type === "item") &&
+        children.length === 1 &&
+        typeof children[0] === "string"
+    ) {
+        if (p.text === undefined && p.title === undefined) {
+            p.text = children[0];
+        }
+        children = [];
+    }
+
+    return {
+        [VNODE]: true,
+        type,
+        key,
+        props: p,
+        children,
+    };
+}
+
+// Convenience shorthands: h.dialog(...), h.vbox(...), h.button(...), etc.
+function textFirst(type) {
+    return (textOrProps, props) => {
+        if (
+            typeof textOrProps === "object" &&
+            textOrProps !== null &&
+            !Array.isArray(textOrProps)
+        ) {
+            return h(type, textOrProps);
+        }
+        return h(type, {
+            ...props,
+            text: textOrProps === undefined ? "" : String(textOrProps),
+        });
+    };
+}
+
+function containerShorthand(type) {
+    return (propsOrChildren, children) => {
+        if (
+            Array.isArray(propsOrChildren) ||
+            isVNode(propsOrChildren) ||
+            isExternalMount(propsOrChildren)
+        ) {
+            return h(type, null, propsOrChildren);
+        }
+        return h(type, propsOrChildren || null, children);
+    };
+}
+
+function leafShorthand(type) {
+    return (props) => h(type, props || null);
+}
+
+h.dialog = containerShorthand("dialog");
+h.vbox = containerShorthand("vbox");
+h.hbox = containerShorthand("hbox");
+h.grid = containerShorthand("grid");
+h.tabs = containerShorthand("tabs");
+h.menu = (children) => h("menu", null, children);
+h.frame = (propsOrChild, childOrProps) => {
+    if (isVNode(propsOrChild) || isExternalMount(propsOrChild)) {
+        return h("frame", childOrProps || null, propsOrChild);
+    }
+    return h("frame", propsOrChild || null, childOrProps);
+};
+h.scroll = (propsOrChild, childOrProps) => {
+    if (isVNode(propsOrChild) || isExternalMount(propsOrChild)) {
+        return h("scroll", childOrProps || null, propsOrChild);
+    }
+    return h("scroll", propsOrChild || null, childOrProps);
+};
+h.split = (propsOrChildren, child1, child2) => {
+    if (Array.isArray(propsOrChildren)) {
+        return h("split", child1 || null, propsOrChildren);
+    }
+    return h("split", propsOrChildren || null, child1, child2);
+};
+h.submenu = (title, child, props) => h("submenu", { ...props, title: String(title) }, child);
+
+h.label = textFirst("label");
+h.button = textFirst("button");
+h.toggle = textFirst("toggle");
+h.item = textFirst("item");
+
+h.text = leafShorthand("text");
+h.list = leafShorthand("list");
+h.progress = leafShorthand("progress");
+h.slider = leafShorthand("slider");
+h.separator = () => h("separator", null);
+h.menuSeparator = () => h("menuSeparator", null);
+h.fill = () => h("fill", null);
+h.space = leafShorthand("space");
+
+// --- Native IUP child manipulation helpers -----------------------------------------------------
+
+function insertChildAt(parentHandle, childHandle, index) {
+    const ref = symbols.IupGetChild(parentHandle, index);
+    if (ref === null) {
+        symbols.IupAppend(parentHandle, childHandle);
+    } else {
+        symbols.IupInsert(parentHandle, ref, childHandle);
+    }
+    const dlg = symbols.IupGetDialog(parentHandle);
+    if (dlg !== null) {
+        symbols.IupMap(childHandle);
+    }
+}
+
+function refreshContainer(parentHandle) {
+    const dlg = symbols.IupGetDialog(parentHandle);
+    symbols.IupRefresh(dlg !== null ? dlg : parentHandle);
+    if (dlg !== null) {
+        const dlgEl = state.byHandle.get(handleKey(dlg));
+        if (dlgEl) applyAutoMinSize(dlgEl);
+    }
+}
+
+// --- Node resolution, mounting, patching & teardown --------------------------------------------
+
+function resolveNode(raw) {
+    if (isExternalMount(raw)) return raw;
+    if (!isVNode(raw)) {
+        throw new TypeError(`Expected a VNode or GUI element, got ${typeof raw}`);
+    }
+    let current = raw;
+    let depth = 0;
+    while (typeof current.type === "function") {
+        depth += 1;
+        if (depth > 64) {
+            throw new Error("Exceeded max component nesting depth (64)");
+        }
+        const compProps = { ...current.props, children: current.children };
+        const rendered = current.type(compProps, current.children);
+        if (!isVNode(rendered) && !isExternalMount(rendered)) {
+            throw new TypeError(
+                `Component "${current.type.name || "anonymous"}" must return a VNode`,
+            );
+        }
+        if (current.key !== undefined && isVNode(rendered) && rendered.key === undefined) {
+            current = { ...rendered, key: current.key };
+        } else {
+            current = rendered;
+        }
+    }
+    return current;
+}
+
+function applyRef(ref, value) {
+    if (!ref) return;
+    if (typeof ref === "function") {
+        ref(value);
+    } else if (typeof ref === "object") {
+        ref.current = value;
+    }
+}
+
+function shallowArrayEqual(a, b) {
+    if (a === b) return true;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+}
+
+function createWidgetFromVNode(node, childEls, menuEl) {
+    const props = node.props || {};
+    const opts = menuEl ? { ...props, menu: menuEl } : props;
+    const textVal = props.text !== undefined ? props.text : props.title;
+
+    switch (node.type) {
+        case "dialog":
+            return widgets.dialog({
+                ...opts,
+                children: childEls.length === 1 ? childEls[0] : childEls,
+            });
+        case "vbox":
+            return widgets.vbox(childEls, opts);
+        case "hbox":
+            return widgets.hbox(childEls, opts);
+        case "grid":
+            return widgets.grid(childEls, opts);
+        case "tabs":
+            return widgets.tabs(childEls, opts);
+        case "menu":
+            return widgets.menu(childEls);
+        case "frame":
+            return widgets.frame(childEls[0] || null, opts);
+        case "scroll":
+            return widgets.scroll(childEls[0] || null, opts);
+        case "split":
+            return widgets.split(childEls[0] || null, childEls[1] || null, opts);
+        case "submenu":
+            return widgets.submenu(props.title || "", childEls[0] || null);
+        case "fill":
+            return widgets.fill();
+        case "space":
+            return widgets.space(opts);
+        case "label":
+            return widgets.label(textVal, opts);
+        case "button":
+            return widgets.button(textVal, opts);
+        case "text":
+            return widgets.text(opts);
+        case "toggle":
+            return widgets.toggle(textVal, opts);
+        case "list":
+            return widgets.list(opts);
+        case "progress":
+            return widgets.progress(opts);
+        case "slider":
+            return widgets.slider(opts);
+        case "separator":
+            return widgets.separator();
+        case "item":
+            return widgets.item(textVal || "", opts);
+        case "menuSeparator":
+            return widgets.menuSeparator();
+        default:
+            throw new TypeError(`Unknown declarative widget type "${node.type}"`);
+    }
+}
+
+function mountNode(rawNode) {
+    open();
+    const node = resolveNode(rawNode);
+
+    if (isExternalMount(node)) {
+        return {
+            node,
+            el: unwrapElement(node, "mounted child"),
+            children: [],
+            menuInst: null,
+            external: true,
+        };
+    }
+
+    const props = node.props || {};
+    const children = [];
+    for (const childRaw of node.children || []) {
+        children.push(mountNode(childRaw));
+    }
+
+    let menuInst = null;
+    let menuEl = null;
+    if (node.type === "dialog" && props.menu !== undefined && props.menu !== null) {
+        if (isVNode(props.menu)) {
+            menuInst = mountNode(props.menu);
+            menuEl = menuInst.el;
+        } else {
+            menuEl = unwrapElement(props.menu, "dialog menu");
+        }
+    }
+
+    // For a dialog with multiple direct children, wrap them in a managed internal vbox so
+    // child reconciliation operates directly on that vbox.
+    let dialogWrapperEl = null;
+    let el;
+    if (node.type === "dialog" && children.length > 1) {
+        dialogWrapperEl = widgets.vbox(children.map((c) => c.el));
+        el = createWidgetFromVNode(node, [dialogWrapperEl], menuEl);
+    } else {
+        el = createWidgetFromVNode(
+            node,
+            children.map((c) => c.el),
+            menuEl,
+        );
+    }
+
+    applyRef(props.ref, el);
+
+    return {
+        node,
+        el,
+        containerEl: dialogWrapperEl || el,
+        children,
+        menuInst,
+        external: false,
+    };
+}
+
+function destroyInst(inst) {
+    if (!inst) return;
+    if (inst.external) return;
+
+    applyRef(inst.node && inst.node.props && inst.node.props.ref, null);
+    for (const child of inst.children) {
+        if (child.external) {
+            symbols.IupDetach(child.el.handle);
+        } else {
+            destroyInst(child);
+        }
+    }
+    inst.children = [];
+
+    if (inst.menuInst) {
+        destroyInst(inst.menuInst);
+        inst.menuInst = null;
+    }
+
+    if (!inst.el.destroyed) {
+        inst.el.destroy();
+    }
+}
+
+function patchProps(inst, prevProps, nextProps) {
+    const el = inst.el;
+
+    // Handle ref change.
+    if (prevProps.ref !== nextProps.ref) {
+        applyRef(prevProps.ref, null);
+        applyRef(nextProps.ref, el);
+    }
+
+    // Remove props that were present before and dropped now.
+    for (const key of Object.keys(prevProps)) {
+        if (SKIP_PATCH_PROPS.has(key) || key in nextProps) continue;
+        if (key === "menu" && el.kind === "dialog") {
+            setTypedProperty(el, "menu", null);
+            if (inst.menuInst) {
+                destroyInst(inst.menuInst);
+                inst.menuInst = null;
+            }
+            continue;
+        }
+        if (/^on[A-Z]/.test(key)) {
+            el.off(key);
+            continue;
+        }
+        if (key === "items" && el.kind === "list") {
+            setListItems(el, []);
+            continue;
+        }
+        const spec = TYPED_PROPS[key];
+        if (spec) {
+            if (key === "expand" && el.kind === "button") {
+                setAttribute(el, "EXPAND", Expand.No);
+            } else {
+                setAttribute(el, spec.attr, null);
+            }
+        }
+    }
+
+    // Apply added or changed props.
+    for (const key of Object.keys(nextProps)) {
+        if (SKIP_PATCH_PROPS.has(key)) continue;
+        const prevVal = prevProps[key];
+        const nextVal = nextProps[key];
+
+        if (key === "menu" && el.kind === "dialog") {
+            if (isVNode(nextVal)) {
+                if (inst.menuInst) {
+                    inst.menuInst = patchNode(inst.menuInst, nextVal);
+                } else {
+                    inst.menuInst = mountNode(nextVal);
+                    setTypedProperty(el, "menu", inst.menuInst.el);
+                }
+            } else if (!Object.is(prevVal, nextVal)) {
+                if (inst.menuInst) {
+                    destroyInst(inst.menuInst);
+                    inst.menuInst = null;
+                }
+                setTypedProperty(el, "menu", nextVal);
+            }
+            continue;
+        }
+
+        if (key === "items" && el.kind === "list") {
+            if (!shallowArrayEqual(prevVal, nextVal)) {
+                setListItems(el, nextVal);
+            }
+            continue;
+        }
+
+        if (Object.is(prevVal, nextVal)) continue;
+        setTypedProperty(el, key, nextVal);
+    }
+}
+
+function sameNodeKind(prevInst, nextNode) {
+    if (isExternalMount(nextNode)) {
+        return prevInst.external && prevInst.el === unwrapElement(nextNode, "child");
+    }
+    return !prevInst.external && prevInst.node.type === nextNode.type;
+}
+
+function patchChildren(parentInst, rawNextChildren) {
+    const containerEl = parentInst.containerEl || parentInst.el;
+    const parentHandle = containerEl.handle;
+    const prevChildren = parentInst.children;
+    const nextNodes = (rawNextChildren || []).map(resolveNode);
+
+    const prevKeyed = new Map();
+    const prevUnkeyed = [];
+    for (let i = 0; i < prevChildren.length; i++) {
+        const inst = prevChildren[i];
+        const k = !inst.external && inst.node ? inst.node.key : undefined;
+        if (k !== undefined) {
+            prevKeyed.set(k, inst);
+        } else {
+            prevUnkeyed.push({ index: i, inst, used: false });
+        }
+    }
+
+    const usedPrev = new Set();
+    const nextInsts = [];
+    let unkeyedCursor = 0;
+    let structureChanged = false;
+
+    for (let i = 0; i < nextNodes.length; i++) {
+        const nextNode = nextNodes[i];
+        const nextKey = !isExternalMount(nextNode) ? nextNode.key : undefined;
+        let matched = null;
+
+        if (nextKey !== undefined) {
+            const candidate = prevKeyed.get(nextKey);
+            if (candidate && sameNodeKind(candidate, nextNode)) {
+                matched = candidate;
+                usedPrev.add(candidate);
+            }
+        } else {
+            // Try positional match first, then next unused unkeyed slot of the same kind.
+            const positional = prevChildren[i];
+            if (
+                positional &&
+                !usedPrev.has(positional) &&
+                (positional.external || positional.node.key === undefined) &&
+                sameNodeKind(positional, nextNode)
+            ) {
+                matched = positional;
+                usedPrev.add(positional);
+            } else {
+                while (unkeyedCursor < prevUnkeyed.length) {
+                    const entry = prevUnkeyed[unkeyedCursor++];
+                    if (!usedPrev.has(entry.inst) && sameNodeKind(entry.inst, nextNode)) {
+                        matched = entry.inst;
+                        usedPrev.add(entry.inst);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (matched) {
+            const patched = patchNode(matched, nextNode);
+            nextInsts.push({ inst: patched, isNew: patched !== matched });
+            if (patched !== matched) structureChanged = true;
+        } else {
+            nextInsts.push({ inst: mountNode(nextNode), isNew: true });
+            structureChanged = true;
+        }
+    }
+
+    // Detach and destroy removed children.
+    for (const oldInst of prevChildren) {
+        if (usedPrev.has(oldInst)) continue;
+        structureChanged = true;
+        symbols.IupDetach(oldInst.el.handle);
+        if (!oldInst.external) {
+            destroyInst(oldInst);
+        }
+    }
+
+    // Synchronize order and insert new children into the native container.
+    for (let i = 0; i < nextInsts.length; i++) {
+        const { inst, isNew } = nextInsts[i];
+        const childHandle = inst.el.handle;
+        if (isNew) {
+            insertChildAt(parentHandle, childHandle, i);
+            structureChanged = true;
+        } else {
+            const currentAtPos = symbols.IupGetChild(parentHandle, i);
+            if (currentAtPos === null || currentAtPos.address !== childHandle.address) {
+                symbols.IupDetach(childHandle);
+                insertChildAt(parentHandle, childHandle, i);
+                structureChanged = true;
+            }
+        }
+    }
+
+    parentInst.children = nextInsts.map((entry) => entry.inst);
+    if (structureChanged) {
+        refreshContainer(parentHandle);
+    }
+}
+
+function patchNode(prevInst, rawNext) {
+    const nextNode = resolveNode(rawNext);
+    if (!sameNodeKind(prevInst, nextNode)) {
+        return mountNode(nextNode);
+    }
+    if (prevInst.external) {
+        return prevInst;
+    }
+
+    const prevProps = prevInst.node.props || {};
+    const nextProps = nextNode.props || {};
+    patchProps(prevInst, prevProps, nextProps);
+    patchChildren(prevInst, nextNode.children);
+    prevInst.node = nextNode;
+    if (prevInst.el.kind === "dialog") {
+        applyAutoMinSize(prevInst.el);
+    }
+    return prevInst;
+}
+
+// --- Public mount() and app() (MVU) ------------------------------------------------------------
+
+function mount(vnode) {
+    let inst = mountNode(vnode);
+    let destroyed = false;
+
+    return {
+        get root() {
+            return inst ? inst.el : null;
+        },
+        update(nextVNode) {
+            if (destroyed) {
+                throw new Error("Cannot update a destroyed mount");
+            }
+            const next = patchNode(inst, nextVNode);
+            if (next !== inst) {
+                destroyInst(inst);
+                inst = next;
+            }
+            return inst.el;
+        },
+        destroy() {
+            if (destroyed) return;
+            destroyed = true;
+            destroyInst(inst);
+            inst = null;
+        },
+    };
+}
+
+function app(spec) {
+    if (!spec || typeof spec !== "object") {
+        throw new TypeError("gui.app(spec) requires a spec object");
+    }
+    if (typeof spec.view !== "function") {
+        throw new TypeError("gui.app(spec) requires a view(model, ctx) function");
+    }
+
+    let model = typeof spec.init === "function" ? spec.init() : spec.init;
+    let renderScheduled = false;
+    let stopped = false;
+
+    const ctx = {
+        send,
+        quit(code = 0) {
+            stopped = true;
+            quit(code);
+        },
+    };
+
+    const mounted = mount(spec.view(model, ctx));
+
+    function flushRender() {
+        renderScheduled = false;
+        if (stopped) return;
+        mounted.update(spec.view(model, ctx));
+    }
+
+    function scheduleRender() {
+        if (renderScheduled || stopped) return;
+        renderScheduled = true;
+        queueMicrotask(flushRender);
+    }
+
+    function send(msg, ev) {
+        if (stopped) return;
+        if (typeof spec.update === "function") {
+            const next = spec.update(model, msg, ev || null, ctx);
+            if (next !== undefined && !Object.is(next, model)) {
+                model = next;
+                scheduleRender();
+            }
+        }
+    }
+
+    setDispatch((msg, ev) => {
+        if (ev && ev.callback === "CLOSE_CB" && typeof spec.onClose === "function") {
+            return spec.onClose(model, ev, ctx);
+        }
+        send(msg, ev);
+    });
+
+    if (spec.show !== false && mounted.root && mounted.root.kind === "dialog") {
+        mounted.root.show();
+    }
+
+    const done = run({
+        quitOnLastWindow: spec.quitOnLastWindow,
+        handleSignals: spec.handleSignals,
+    }).then((code) => {
+        stopped = true;
+        return code;
+    });
+
+    return {
+        send,
+        getModel: () => model,
+        mount: mounted,
+        quit: ctx.quit,
+        done,
+    };
+}
+
+module.exports = {
+    VNODE,
+    h,
+    mount,
+    app,
+    isVNode,
+    isExternalMount,
+    mountNode,
+    patchNode,
+    destroyInst,
+    insertChildAt,
+    refreshContainer,
+};

@@ -1,2 +1,4 @@
-plugin/lib/
-plugin/.build/
+plugins/
+.tuckbox/
+onde.plugins.json
+onde.plugins.lock

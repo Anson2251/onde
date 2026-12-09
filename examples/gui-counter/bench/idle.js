@@ -1,12 +1,12 @@
 "use strict";
 
-// One idle/benchmark arm for the GUI plugin. `bench/run.sh` drives the matrix; every knob is an
-// environment variable so a single file covers the floor, the pump and the loop source.
+// One idle/benchmark arm for @onde/gui-iup. `bench/run.sh` drives the matrix; every knob is an
+// environment variable so a single file covers the floor and the onde:loop blocking source.
 //
-//   BENCH_MS=3000 TICK_MS=20 ./target/debug/onde examples/gui-counter/bench/idle.js
+//   BENCH_MS=3000 TICK_MS=20 ./target/release/onde examples/gui-counter/bench/idle.js
 //   NO_LOOP=1 ...                         # window only: the startup floor
 
-const gui = require("../plugin/iup.js");
+const gui = require("onde:plugin/@onde/gui-iup");
 
 const Msg = gui.enum("Msg", { Tick: 1 });
 const duration = Number(process.env.BENCH_MS || 5000);
@@ -30,16 +30,21 @@ setTimeout(() => {
 }, 500);
 
 const finish = () => {
-    const gaps = ticks.slice(1).map((t, i) => t - ticks[i]).sort((a, b) => a - b);
-    console.log(JSON.stringify({
-        arm: noLoop ? "floor" : "source",
-        tickMs,
-        ticks: ticks.length,
-        tickMedian: gaps.length ? gaps[Math.floor(gaps.length / 2)] : null,
-        tickMax: gaps.length ? gaps[gaps.length - 1] : null,
-        latency: gui.diagnostics.latency(),
-        wakes: gui.diagnostics.wakes(),
-    }));
+    const gaps = ticks
+        .slice(1)
+        .map((t, i) => t - ticks[i])
+        .sort((a, b) => a - b);
+    console.log(
+        JSON.stringify({
+            arm: noLoop ? "floor" : "source",
+            tickMs,
+            ticks: ticks.length,
+            tickMedian: gaps.length ? gaps[Math.floor(gaps.length / 2)] : null,
+            tickMax: gaps.length ? gaps[gaps.length - 1] : null,
+            latency: gui.diagnostics.latency(),
+            wakes: gui.diagnostics.wakes(),
+        }),
+    );
 };
 
 setTimeout(() => {
@@ -51,4 +56,4 @@ setTimeout(() => {
     gui.quit(0);
 }, duration);
 
-if (!noLoop) gui.run().then((code) => process.exit(code));
+if (!noLoop) gui.run({ handleSignals: false }).then((code) => process.exit(code));
