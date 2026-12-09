@@ -1128,6 +1128,10 @@ fn target_libc() -> &'static str {
     {
         "libc.dylib"
     }
+    #[cfg(target_os = "windows")]
+    {
+        "ucrtbase.dll"
+    }
     #[cfg(all(target_os = "linux", target_env = "musl"))]
     {
         "libc.so"
@@ -1136,7 +1140,7 @@ fn target_libc() -> &'static str {
     {
         "libc.so.6"
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         "libc.so.6"
     }

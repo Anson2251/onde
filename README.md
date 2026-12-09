@@ -466,6 +466,7 @@ microtask queue has to be re-hosted carefully. Those are what this repository bu
 5. [docs/standalone-build.md](docs/standalone-build.md) for packaging an app as one executable.
 6. [docs/tuckbox.md](docs/tuckbox.md) for the demo: a package installer on onde.
 7. [docs/sqlite-plan.md](docs/sqlite-plan.md) for the `node:sqlite` contract and what is still open.
+8. [docs/onde/README.md](docs/onde/README.md) for the `onde:` extension modules (`onde:ffi`, `onde:loop`, `onde:lz4`).
 
 The decisions behind the structure (scheduler, event loop, module system, handles, HTTP codec) are
 in [docs/adr/](docs/adr/), and [internals.md](docs/internals.md) §5 gives the reading order.
