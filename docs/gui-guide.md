@@ -6,7 +6,7 @@ Welcome! This guide walks you from zero to building real native desktop apps in 
 No build step, no JSX compiler, and no bundled web browser required—your app renders real native OS
 widgets (Cocoa on macOS) in a ~1.5 MB plugin and sleeps at near-zero CPU when idle.
 
-> **Looking for the full API reference?** See [docs/gui-plugin.md](gui-plugin.md).
+> **Looking for the full API reference?** See [docs/gui-plugin.md](gui-plugin.md) and the [Widget Reference](gui-widgets.md).
 > **Want to jump straight into a real app?** Run [examples/gui-todo/](../examples/gui-todo/README.md).
 
 ---

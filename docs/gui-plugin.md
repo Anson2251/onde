@@ -8,6 +8,7 @@
 - **Package format:** `onde-plugin/1` (`.tar.zst` archive installed via `tuckbox plugin`)
 - **Permission gate:** `--allow-ffi` + `--allow-fs-read=<project>` when running with `--permission`
 - **Design record:** [ADR-0017](adr/0017-gui-plugin.md) · [gui-plugin-plan.md](gui-plugin-plan.md)
+- **Widget reference:** [docs/gui-widgets.md](gui-widgets.md) (all 25 widgets, props, enums, events, and examples)
 - **Beginner tutorial:** [docs/gui-guide.md](gui-guide.md) (step-by-step introduction to MVU and `gui.factory`) · [examples/gui-todo/](../examples/gui-todo/README.md)
 
 ## Platform Status
@@ -169,6 +170,8 @@ controls, and declarative MVU + factory demos.
   handler prevents the window from closing; otherwise the dialog is destroyed cleanly.
 
 ### Tier-1 Widgets
+
+See [docs/gui-widgets.md](gui-widgets.md) for the complete widget-by-widget reference (imperative & `h.*` signatures, props, enums, events, and examples).
 
 | Category | Constructors |
 | --- | --- |

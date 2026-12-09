@@ -474,7 +474,7 @@ microtask queue has to be re-hosted carefully. Those are what this repository bu
 6. [docs/tuckbox.md](docs/tuckbox.md) for the demo: a package installer on onde.
 7. [docs/sqlite-plan.md](docs/sqlite-plan.md) for the `node:sqlite` contract and what is still open.
 8. [docs/onde/README.md](docs/onde/README.md) for the `onde:` extension modules (`onde:ffi`, `onde:loop`, `onde:lz4`, `onde:plugin`, `onde:zstd`).
-9. [docs/gui-plugin.md](docs/gui-plugin.md) and [docs/gui-guide.md](docs/gui-guide.md) for the first-party native GUI plugin (`@onde/gui-iup`), MVU tutorial, and [Todo demo](examples/gui-todo/README.md).
+9. [docs/gui-plugin.md](docs/gui-plugin.md), [docs/gui-widgets.md](docs/gui-widgets.md), and [docs/gui-guide.md](docs/gui-guide.md) for the first-party native GUI plugin (`@onde/gui-iup`), widget reference, MVU tutorial, and [Todo demo](examples/gui-todo/README.md).
 
 The decisions behind the structure (scheduler, event loop, module system, handles, HTTP codec) are
 in [docs/adr/](docs/adr/), and [internals.md](docs/internals.md) §5 gives the reading order.
