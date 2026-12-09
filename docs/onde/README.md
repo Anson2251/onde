@@ -10,6 +10,7 @@ equivalent.
 | [`onde:ffi`](ffi.md) | `dlopen`-based native FFI with typed structs, callbacks, pointers, and safe inference | `ffi` (default on) | `ffi.load` (`--allow-ffi`) | [docs/onde/ffi.md](ffi.md) |
 | [`onde:loop`](loop.md) | Event-loop source hooks for integrating native pollable FDs or foreign run loops into onde's reactor | Always included | None | [docs/onde/loop.md](loop.md) |
 | [`onde:lz4`](lz4.md) | Fast synchronous LZ4 block compression and decompression (size-prepended and raw block) | Always included | None | [docs/onde/lz4.md](lz4.md) |
+| [`onde:zstd`](zstd.md) | Synchronous Zstandard (zstd) frame compression and decompression with output cap | `zstd` (default on) | None | [docs/onde/zstd.md](zstd.md) |
 
 ## Namespace rules
 
@@ -51,3 +52,10 @@ compression and compile caching. Provides both a safe-by-default size-prepended 
 (`compress` / `decompress` with a pre-allocation `maxOutputLength` cap) and a raw block API
 (`compressBlock` / `decompressBlock`) for external format interop. See
 [ADR-0015](../adr/0015-lz4-stdlib-bytecode.md).
+
+### [`onde:zstd`](zstd.md)
+Exposes standard Zstandard (RFC 8878) frame compression and decompression over the `zstd` crate
+(`compress` / `decompress` with a bounded `maxOutputLength` cap). Used for `.tar.zst` plugin
+archives in `tuckbox plugin` and interoperable with Node's `zlib.zstdDecompressSync()`. Gated
+behind the `zstd` Cargo feature (default on in `ln-cli` and `ln-runtime`). See
+[ADR-0012](../adr/0012-plugins.md).

@@ -71,6 +71,7 @@ default = [
     "zlib-payload",
     "ffi",
     "repl",
+    "zstd",
 ]
 # Interactive REPL evaluation seam (`Isolate::eval_repl`, ADR-0016). On by default in `ln-runtime`
 # and `ln-cli`; omitted from `ln-embed` (which builds with `default-features = false`).

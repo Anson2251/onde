@@ -747,7 +747,7 @@ it is 150 LOC of C plus binding regeneration, and the cost is in the rebase disc
 | [0009](adr/0009-async-context.md) | Async context: host-owned job queue, per-job tags, engine hooks | accepted (M6) |
 | [0010](adr/0010-ffi-dlopen.md) | `dlopen` FFI: `libffi`, optional declarations, decoded structs; gated | accepted (M10, in 1.0) |
 | [0011](adr/0011-permissions.md) | Permissions: opt-in policy file and `--allow-*` flags, allow-lists only, enforced at the host boundary; 1.0 ships it off by default | accepted (M8) |
-| [0012](adr/0012-plugins.md) | Plugin packages: a directory format with no runtime loader, tuckbox as the installer | proposed (M12, 1.2) |
+| [0012](adr/0012-plugins.md) | Plugin packages: `.tar.zst` directory format (`onde:zstd`), no runtime loader, `tuckbox plugin` local-first installer, `onde:plugin` resolver & introspection | proposed (M12, 1.2) |
 | [0013](adr/0013-web-platform.md) | The web platform (fetch, WebSocket, Web Streams, Blob/FormData) is JavaScript over the existing transport; one streaming zlib capability; no undici dispatcher surface | proposed (M11, 1.1) |
 | [0014](adr/0014-loop-sources.md) | Loop sources: a reusable wait hook (`onde:loop`) with a poll shape and a run-loop shape, joined by a waker so native loops can share the loop's only blocking point | proposed |
 | [0015](adr/0015-lz4-stdlib-bytecode.md) | Embedded stdlib as LZ4-compressed QuickJS bytecode in release builds (keeps debug on source; `zstd` stays opt-in for large `ondec` payloads) | accepted |

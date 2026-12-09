@@ -81,6 +81,7 @@ const KNOWN_HOST = new Set([
     "write",
     "writeFd",
     "zlib",
+    "zstd",
 ]);
 
 // Every `__ln_*` global the bootstrap installs. `__ln_host` is here; `__ln_loader` must not be.

@@ -59,7 +59,7 @@ pub const BUILTINS: &[&str] = &[
 /// `node_modules` and end as `MODULE_NOT_FOUND`, and `module.builtinModules` must not list an
 /// extension as a Node builtin. `node:` is not an option either — that would claim a Node
 /// namespace onde does not implement ([ffi-plan.md](../../../docs/ffi-plan.md) §10).
-pub const ONDE_MODULES: &[&str] = &["ffi", "loop", "lz4"];
+pub const ONDE_MODULES: &[&str] = &["ffi", "loop", "lz4", "zstd"];
 
 /// Resolve an `onde:` specifier to its canonical name (without the prefix).
 pub fn lookup_onde(specifier: &str) -> Option<&'static str> {
@@ -125,6 +125,7 @@ mod tests {
         assert_eq!(lookup_onde("onde:ffi"), Some("ffi"));
         assert_eq!(lookup_onde("onde:loop"), Some("loop"));
         assert_eq!(lookup_onde("onde:lz4"), Some("lz4"));
+        assert_eq!(lookup_onde("onde:zstd"), Some("zstd"));
         assert_eq!(lookup_onde("onde:nope"), None);
         assert_eq!(lookup_onde("ffi"), None);
         // A bare name must not reach the extension through the Node table either.

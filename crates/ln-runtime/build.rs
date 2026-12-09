@@ -190,6 +190,7 @@ fn canonical_debug_name(relative: &Path) -> String {
             "ffi" => return "<onde:ffi>".to_owned(),
             "loop" => return "<onde:loop>".to_owned(),
             "lz4" => return "<onde:lz4>".to_owned(),
+            "zstd" => return "<onde:zstd>".to_owned(),
             "fetch" => "internal/fetch",
             "loader" => "internal/loader",
             "process" => "internal/process",

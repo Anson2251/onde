@@ -141,6 +141,7 @@ Every optional module is a Cargo feature, and all of them are on by default:
 | `ffi` | `onde:ffi` | the system libffi (`-lffi`) through `libloading` |
 | `node-zlib` | `zlib` | zlib |
 | `repl` | interactive REPL (`onde`, `onde -i`) | `ln-repl` (zero new deps; `libc::termios` on Unix) |
+| `zstd` | `onde:zstd` | `zstd` 0.13 (C `libzstd` compressor and decompressor) |
 
 `zlib-payload` and `zstd-payload` are not modules: they carry the payload decoders a compiled app
 needs for `--compress zlib` and `--compress zstd`.
@@ -230,6 +231,7 @@ The baseline is the minimal release build, `--no-default-features` at 3.7 MB; th
 | `node-sqlite` | `node:sqlite` | +2.1 MB | the bundled SQLite 3.53.2 amalgamation |
 | `ffi` | `onde:ffi` | +170 KB | the system libffi (`-lffi`) |
 | `repl` | interactive REPL (`onde`, `onde -i`) | +48 KB | `ln-repl` (zero new deps; `libc::termios` on Unix) |
+| `zstd` | `onde:zstd` | +536 KB | `zstd` 0.13 (C `libzstd` compressor and decompressor) |
 
 The measured costs add up to the full build, and each is measured as a step on the ladder rather
 than by subtracting from the full build, so they are what a size-trimmed build actually pays when
@@ -246,6 +248,11 @@ the figure moves with the platform package rather than with our code. `repl` was
 7,425,056 without on the full feature set (+48,432 bytes, ≈ +48 KB, 0.65%), and 3,861,712 bytes
 with it versus 3,796,192 without on the minimal `--no-default-features` baseline (+65,520 bytes,
 ≈ +64 KiB, 1.7%). It adds no third-party crates and is omitted from `ln-embed` compiled apps.
+`zstd` was measured on 2026-12-09 the same way: 8,009,952 bytes with it and 7,473,584 without on
+the full feature set (+536,368 bytes, ≈ +524 KiB, 7.2%), and 4,348,816 bytes with it versus
+3,796,192 without on the minimal baseline (+552,624 bytes, ≈ +540 KiB, 14.6%). It pulls in both
+the `libzstd` compressor and decompressor (unlike `ln-embed`'s `zstd-payload`, which links only the
+decompressor).
 
 `node-net` does **not** remove tokio, and the table does not claim it does: the fs offload pool,
 child-process IPC and signals use tokio whatever the module flags say, so tokio and `mio` stay in

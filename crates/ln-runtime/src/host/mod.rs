@@ -67,6 +67,8 @@ mod text;
 mod worker;
 #[cfg(feature = "node-zlib")]
 pub(crate) mod zlib;
+#[cfg(feature = "zstd")]
+mod zstd;
 
 /// All state a host function may touch.
 pub(crate) struct HostState {
@@ -509,6 +511,7 @@ pub(crate) fn install<'js>(
         features.set("zlib", cfg!(feature = "node-zlib"))?;
         features.set("sqlite", cfg!(feature = "node-sqlite"))?;
         features.set("ffi", cfg!(feature = "ffi"))?;
+        features.set("zstd", cfg!(feature = "zstd"))?;
         host.set("features", features)?;
     }
 
@@ -915,6 +918,8 @@ pub(crate) fn install<'js>(
     #[cfg(feature = "node-zlib")]
     zlib::install(ctx, &host, state)?;
     lz4::install(ctx, &host, state)?;
+    #[cfg(feature = "zstd")]
+    zstd::install(ctx, &host, state)?;
 
     // --- the database (node:sqlite) ---------------------------------------------------------
 

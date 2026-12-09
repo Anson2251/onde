@@ -87,6 +87,7 @@ pub(crate) fn builtin_unavailable_message(name: &str) -> Option<String> {
         "net" | "http" | "dns" if !cfg!(feature = "node-net") => "node-net",
         "tls" | "https" if !cfg!(feature = "node-tls") => "node-tls",
         "onde:ffi" if !cfg!(feature = "ffi") => "ffi",
+        "onde:zstd" if !cfg!(feature = "zstd") => "zstd",
         _ => return None,
     };
     Some(disabled_builtin_message(name, feature))
@@ -94,8 +95,13 @@ pub(crate) fn builtin_unavailable_message(name: &str) -> Option<String> {
 
 /// The wording is separate so a default build can test it without disabling a feature.
 fn disabled_builtin_message(name: &str, feature: &str) -> String {
+    let display = if name.starts_with("onde:") {
+        name.to_owned()
+    } else {
+        format!("node:{name}")
+    };
     format!(
-        "node:{name} is not available: the `{feature}` feature is not enabled in this build. \
+        "{display} is not available: the `{feature}` feature is not enabled in this build. \
          Rebuild without `--no-default-features` (or with `--features {feature}`) to include it."
     )
 }
@@ -164,6 +170,9 @@ pub(crate) fn builtin_asset(name: &str) -> Option<BuiltinAsset> {
         "onde:loop" => bundled_js!("lib/loop.js"),
         // Fast LZ4 block compression over `__ln_host.lz4`; always compiled in (~4 KiB).
         "onde:lz4" => bundled_js!("lib/lz4.js"),
+        // Synchronous zstd compression over `__ln_host.zstd`; gated behind `zstd` feature.
+        #[cfg(feature = "zstd")]
+        "onde:zstd" => bundled_js!("lib/zstd.js"),
         "internal/loader" | "loader" => bundled_js!("lib/loader.js"),
         "internal/errors" => bundled_js!("lib/internal/errors.js"),
         "internal/bytes" => bundled_js!("lib/internal/bytes.js"),
@@ -880,6 +889,18 @@ mod tests {
         }
         assert!(has_builtin("onde:loop"));
         assert!(has_builtin("onde:lz4"));
+        if cfg!(feature = "zstd") {
+            assert!(
+                has_builtin("onde:zstd"),
+                "the zstd feature is on but modules::builtin_asset has no arm for onde:zstd"
+            );
+            assert_eq!(ln_modules::lookup_builtin("zstd"), None);
+            assert_eq!(
+                ln_modules::builtin::lookup_onde("onde:zstd"),
+                Some("zstd"),
+                "the resolver and the source arm must agree on the canonical name"
+            );
+        }
     }
 
     /// `internal/errors` is the shared JS error vocabulary: embedded and reachable from the
