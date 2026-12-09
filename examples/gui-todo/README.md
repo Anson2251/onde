@@ -27,7 +27,23 @@ From the repository root:
 ./target/release/onde examples/gui-todo/app.js
 ```
 
-Tasks save automatically to `examples/gui-todo/todos.json` (override with `TODO_FILE=/path/to/file.json` or disable with `TODO_NO_SAVE=1`).
+Tasks save automatically to `examples/gui-todo/todos.json` when run from source, or to the OS app-data directory when bundled (e.g. `~/Library/Application Support/Onde Todo/todos.json` on macOS). Override with `TODO_FILE=/path/to/file.json` or disable with `TODO_NO_SAVE=1`.
+
+## Bundle as a Standalone App (`ondec bundle`)
+
+After building the SDK (`make sdk`), bundle the Todo app with `@onde/gui-iup` JS glue compiled into the executable and only `onde.plugin.json` + `libonde_gui.dylib` staged on disk:
+
+```sh
+# Portable directory
+./target/release/ondec bundle examples/gui-todo/app.js --sdk dist/sdk/0.1.0/aarch64-apple-darwin -o dist/todo
+
+# Portable ZIP archive (preserves +x permissions)
+./target/release/ondec bundle examples/gui-todo/app.js --sdk dist/sdk/0.1.0/aarch64-apple-darwin -o dist/todo.zip
+
+# Native macOS .app bundle (ad-hoc signed)
+./target/release/ondec bundle examples/gui-todo/app.js --sdk dist/sdk/0.1.0/aarch64-apple-darwin \
+  -o dist/Todo.app --name Todo --bundle-id com.onde.todo --sign codesign:-
+```
 
 ## Read the Guide
 

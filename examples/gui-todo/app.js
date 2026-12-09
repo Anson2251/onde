@@ -14,12 +14,35 @@
 //   ./target/release/onde examples/gui-todo/app.js
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const gui = require("gui-iup");
 
 const { h } = gui;
 
-const STORE_PATH = process.env.TODO_FILE || path.join(__dirname, "todos.json");
+function resolveDefaultStorePath() {
+    if (process.env.TODO_FILE) {
+        return process.env.TODO_FILE;
+    }
+    // In unbundled dev mode `__dirname` is an absolute source path; in a compiled/bundled app
+    // `__dirname` is a relative payload key (e.g. "."), so save to a user-writable app-data dir
+    // rather than inside the app bundle or read-only working directory.
+    if (typeof __dirname === "string" && path.isAbsolute(__dirname)) {
+        return path.join(__dirname, "todos.json");
+    }
+    const home = os.homedir();
+    if (process.platform === "darwin" && home) {
+        return path.join(home, "Library", "Application Support", "Onde Todo", "todos.json");
+    }
+    if (process.platform === "win32") {
+        const base = process.env.APPDATA || (home ? path.join(home, "AppData", "Roaming") : os.tmpdir());
+        return path.join(base, "Onde Todo", "todos.json");
+    }
+    const xdg = process.env.XDG_DATA_HOME || (home ? path.join(home, ".local", "share") : os.tmpdir());
+    return path.join(xdg, "onde-todo", "todos.json");
+}
+
+const STORE_PATH = resolveDefaultStorePath();
 const SAVE_ENABLED = process.env.TODO_NO_SAVE !== "1";
 
 const DEFAULT_TASKS = [
@@ -75,7 +98,10 @@ function createTodoApp(options = {}) {
         persistTimer = setTimeout(() => {
             persistTimer = null;
             fs.promises
-                .writeFile(storePath, JSON.stringify(tasks, null, 2) + "\n", "utf8")
+                .mkdir(path.dirname(storePath), { recursive: true })
+                .then(() =>
+                    fs.promises.writeFile(storePath, JSON.stringify(tasks, null, 2) + "\n", "utf8"),
+                )
                 .then(() => app.send({ type: "saved" }))
                 .catch((err) => app.send({ type: "status", text: `Save failed: ${err.message}` }));
         }, 120);

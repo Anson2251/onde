@@ -363,6 +363,21 @@ impl Resolver {
 
     // --- plugin specifiers (`onde:plugin/<id>`) ------------------------------------------------
 
+    /// Resolve a plugin specifier (`onde:plugin/<id>`, `@scope/name`, or bare short name) against
+    /// `self.plugin_roots` without touching `node_modules` or relative paths. Used by compiled
+    /// payloads when plugin JS is left external (`--no-bundle-plugins`).
+    pub fn resolve_plugin_only(
+        &self,
+        specifier: &str,
+        kind: Kind,
+    ) -> Option<ResolveResult<Resolution>> {
+        let from_file = Path::new("<payload>");
+        if let Some(plugin_id) = specifier.strip_prefix("onde:plugin/") {
+            return Some(self.resolve_plugin(plugin_id, from_file, kind, specifier));
+        }
+        self.resolve_plugin_fallback(specifier, from_file, kind, specifier)
+    }
+
     fn resolve_plugin(
         &self,
         plugin_id: &str,
@@ -1338,6 +1353,13 @@ pub fn default_plugin_roots(
 
     if let Some(dir) = exe_dir {
         push_unique(dir.join("onde-plugins"), true);
+        // Inside a macOS `.app` bundle, `Contents/MacOS/` may hold only executables for codesign;
+        // plugins and resources live in `Contents/Resources/onde-plugins/`.
+        if dir.file_name().and_then(|name| name.to_str()) == Some("MacOS") {
+            if let Some(contents) = dir.parent() {
+                push_unique(contents.join("Resources").join("onde-plugins"), true);
+            }
+        }
     }
 
     if let Some(custom) = override_project_roots {

@@ -560,40 +560,36 @@ Because `tuckbox` runs under both Node and `onde`, its dual-runtime test harness
 verifies the entire local plugin lifecycle identically on both runtimes, with an onde-only test for
 the `onde:plugin.list()` merge once WP3 lands.
 
-## 9. Deferred, with the mechanism recorded
+## 9. Compiled apps (`ondec`) and deferred work
 
-**Compiled apps (`ondec`).** The single-file path is unchanged: an app with no plugins is still one
-executable. An app with plugins is `app` plus `app`'s **built-in root** (§3.3): `onde-plugins/<id>/`
-beside the executable. The three alternatives do not exist. A second Rust `staticlib` is the
-2,283-symbol wall (§1.2). Embedding a `cdylib` means extracting and re-signing it at first use, which
-on macOS means library validation on a file this process just wrote. And shipping no native code
-means there is no plugin.
+**Compiled apps (`ondec`) — implemented.** The single-file path is unchanged: an app with no
+plugins is still one executable (`ondec build`). Apps with plugins use `ondec bundle` (or
+`ondec build --bundle-plugins`), which builds the executable and stages `onde-plugins/<id>/`
+beside it (or in `Contents/Resources/onde-plugins/<id>/` inside a macOS `.app` bundle, so
+`Contents/MacOS/` holds only signed executables for `codesign`). The three alternatives do not
+exist: a second Rust `staticlib` hits the 2,283-symbol wall (§1.2), embedding a `cdylib` fails
+macOS library validation on a runtime-extracted file, and shipping no native code means no plugin.
 
-So what ondec does has nothing to do with native formats:
+What `ondec` does:
 
-1. **Bundle the glue as an ordinary module.** `require("onde:plugin/<id>")` is a static specifier but
-   not a package name, so ondec resolves it at build time with the same roots rule (§3.1) and hands
-   the file to rolldown. A *declared* id comes from the lock's `dir` (§3.4) rather than from
-   `ONDE_PLUGIN_PATH`, so a build depends on the project and not on the operator's environment. A
-   computed specifier still cannot be bundled — that is compat.md D64,
-   unchanged. Because the glue is bundled, no payload key is written for the id: the app's own module
-   is the artifact and the dylib is data.
-2. **Stage the declared plugins, and only those.** The ids in `onde.plugins.json` (§3.4), each
-   directory copied whole to `onde-plugins/<id>/` beside the output, and signed there when `--sign`
-   names an identity (below). Not every plugin on disk: the build output must not depend on whatever
-   happens to be in the developer's `plugins/`, and the lock (§3.4) is what makes the staged set
-   reproducible.
-
-   One directory, not one bag of libraries. Two plugins can legitimately ship a `libcore.dylib`, a
-   plugin may bring data files beside its artifact, and an `@loader_path` reference survives only if
-   its layout does — flattening breaks all three at once. Copying the directory whole also keeps
-   `onde:plugin.list()` working in a compiled app, because the manifest travels with it.
-3. **Register the namespace, not the ids.** Payload mode answers builtins from names alone, and its
-   key table only resolves relative and absolute specifiers, so `onde:plugin` — and `onde:ffi`
-   beside it — is registered the way every `onde:` module is, and that registration is the whole
-   addition. `onde:plugin/<id>` is never added to the payload table: step 1 bundled it, so nothing
-   reaches the resolver at run time, and a per-id table would be a second copy of the lock that has
-   to be kept in step with it.
+1. **Bundle the glue into the payload (`--bundle-plugins`, default ON for `ondec bundle`, opt-in
+   for `ondec build`).** A rolldown `resolve_id` hook resolves `onde:plugin/<id>`, `@scope/name`,
+   and unambiguous short names (keeping `node_modules` precedence intact) to each declared
+   plugin's JS entry point so the glue is compiled into the executable's bytecode payload. Passing
+   `--no-bundle-plugins` leaves plugin specifiers external and stages full plugin directories.
+2. **Validate once at bundle time and stage binary-only plugins.** `ondec` reads
+   `onde.plugins.json` (plus optional `--plugin <id-or-dir>` overrides, or `--no-plugins` to
+   opt out), validates `format`, `name`, `target`, and declared artifact paths once at build time,
+   and stages only `onde.plugin.json` plus declared `artifacts.native.dylib` /
+   `artifacts.wasm.module` files when JS glue is bundled (zero `.js` files on disk). The compiled
+   app performs **zero** additional runtime validation on startup.
+3. **Output formats and bottom-up signing.** `ondec bundle` emits portable directories (`dir`,
+   default), Unix-permission-preserving `.zip` archives (`--format zip` / `-o *.zip`), and native
+   macOS `.app` bundles (`--format app` / `-o *.app` with `Info.plist`). When `--sign` is set,
+   staged native binaries are signed first, then the executable, then the outer `.app` bundle.
+4. **Register the `onde:*` namespace in compiled mode.** `ln-embed` enables `ffi` by default,
+   `ondec` links `-lffi`, and payload mode resolves `onde:ffi`, `onde:loop`, `onde:lz4`,
+   `onde:plugin`, and `onde:zstd` directly without adding per-plugin keys to the payload table.
 
 That imposes exactly one rule on plugin authors, and it is worth stating here rather than discovering
 it: **a glue resolves its own directory through `onde:plugin.resolve(id)` (§3.2), never through

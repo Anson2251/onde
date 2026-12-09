@@ -22,6 +22,7 @@
 //! the project root (`src/main.js`), not after the project (`main.js`), so a bundle keeps the
 //! shape a user recognises. Chunks go under `chunks/`.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -29,7 +30,22 @@ use rolldown::{
     Bundler, BundlerOptions, CodeSplittingMode, InputItem, OutputFormat, Platform,
     RawMinifyOptions, SourceMapType,
 };
-use rolldown_common::Output;
+use rolldown_common::{Output, ResolvedExternal};
+use rolldown_plugin::{
+    HookResolveIdArgs, HookResolveIdOutput, HookResolveIdReturn, HookUsage, Plugin, PluginContext,
+    PluginContextResolveOptions,
+};
+
+use crate::plugins::{self, DiscoveredPlugin};
+
+/// Built-in `onde:*` modules provided by `libonde.a` at runtime (always left external).
+const ONDE_BUILTINS: [&str; 5] = [
+    "onde:ffi",
+    "onde:loop",
+    "onde:lz4",
+    "onde:plugin",
+    "onde:zstd",
+];
 
 /// One bundled ES module, before compilation.
 #[derive(Debug, Clone)]
@@ -70,6 +86,11 @@ pub struct Options {
     pub minify: bool,
     /// `--sourcemap`.
     pub sourcemap: bool,
+    /// Validated plugins discovered for this build.
+    pub plugins: Vec<DiscoveredPlugin>,
+    /// When true, bundle plugin JS glue into the payload; when false, mark matched plugin
+    /// specifiers external so the runtime loads their JS from `<exe-dir>/onde-plugins/`.
+    pub bundle_plugins: bool,
 }
 
 /// Bundle the entries.
@@ -122,12 +143,22 @@ pub fn bundle(options: &Options) -> Result<Bundle, String> {
         minify: options.minify.then_some(RawMinifyOptions::Bool(true)),
         ..Default::default()
     };
-    if !options.externals.is_empty() {
-        bundler_options.external = Some(options.externals.clone().into());
-    }
+    let mut externals: Vec<String> = ONDE_BUILTINS.iter().map(|s| (*s).to_owned()).collect();
+    externals.extend(options.externals.iter().cloned());
+    bundler_options.external = Some(externals.into());
 
-    let mut bundler = Bundler::new(bundler_options)
-        .map_err(|error| format!("cannot configure the bundler: {error}"))?;
+    let mut bundler = if options.plugins.is_empty() {
+        Bundler::new(bundler_options)
+    } else {
+        Bundler::with_plugins(
+            bundler_options,
+            vec![Plugin::new_shared(OndePluginResolver {
+                plugins: options.plugins.clone(),
+                bundle_plugins: options.bundle_plugins,
+            })],
+        )
+    }
+    .map_err(|error| format!("cannot configure the bundler: {error}"))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -244,9 +275,9 @@ fn is_module_filename(filename: &str) -> bool {
         .any(|extension| filename.ends_with(extension))
 }
 
-/// The project root: `--outbase`, else the nearest directory with a `package.json`, else the
-/// entry's directory.
-fn project_root(options: &Options) -> Result<PathBuf, String> {
+/// The project root: `--outbase`, else the nearest directory with a `package.json` or
+/// `onde.plugins.json`, else the entry's directory.
+pub fn project_root(options: &Options) -> Result<PathBuf, String> {
     if let Some(outbase) = &options.outbase {
         let canonical = outbase
             .canonicalize()
@@ -258,7 +289,7 @@ fn project_root(options: &Options) -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot read {}: {error}", options.entries[0].display()))?;
     let mut directory = first.parent().map(Path::to_path_buf);
     while let Some(current) = directory {
-        if current.join("package.json").is_file() {
+        if current.join("package.json").is_file() || current.join("onde.plugins.json").is_file() {
             return Ok(current);
         }
         directory = current.parent().map(Path::to_path_buf);
@@ -267,6 +298,87 @@ fn project_root(options: &Options) -> Result<PathBuf, String> {
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from(".")))
+}
+
+/// Rolldown plugin that resolves `onde:plugin/<id>`, `@scope/name`, and unambiguous short plugin
+/// names, keeping `node_modules` precedence intact.
+#[derive(Debug)]
+struct OndePluginResolver {
+    plugins: Vec<DiscoveredPlugin>,
+    bundle_plugins: bool,
+}
+
+impl Plugin for OndePluginResolver {
+    fn name(&self) -> Cow<'static, str> {
+        Cow::Borrowed("onde-plugin-resolver")
+    }
+
+    fn register_hook_usage(&self) -> HookUsage {
+        HookUsage::ResolveId
+    }
+
+    async fn resolve_id(
+        &self,
+        ctx: &PluginContext,
+        args: &HookResolveIdArgs<'_>,
+    ) -> HookResolveIdReturn {
+        if args.is_entry {
+            return Ok(None);
+        }
+
+        // Explicit `onde:plugin/<id>` never consults node_modules.
+        if args.specifier.starts_with("onde:plugin/") {
+            let entry = match plugins::resolve_specifier(&self.plugins, args.specifier) {
+                Ok(Some(entry)) => entry,
+                Ok(None) => return Ok(None),
+                Err(msg) => return Err(std::io::Error::other(msg).into()),
+            };
+            return Ok(Some(self.plugin_resolution(args.specifier, &entry)));
+        }
+
+        // Fast path: ignore anything that cannot match a declared plugin.
+        let candidate = plugins::resolve_specifier(&self.plugins, args.specifier);
+        if matches!(candidate, Ok(None)) {
+            return Ok(None);
+        }
+
+        // Bare/scoped specifiers consult node_modules (and user externals) first.
+        let delegated = ctx
+            .resolve(
+                args.specifier,
+                args.importer,
+                Some(PluginContextResolveOptions {
+                    import_kind: args.kind,
+                    is_entry: args.is_entry,
+                    skip_self: true,
+                    ..Default::default()
+                }),
+            )
+            .await?;
+        if let Ok(resolved) = delegated {
+            return Ok(Some(HookResolveIdOutput::from_resolved_id(resolved)));
+        }
+
+        match candidate {
+            Ok(Some(entry)) => Ok(Some(self.plugin_resolution(args.specifier, &entry))),
+            Ok(None) => Ok(None),
+            Err(msg) => Err(std::io::Error::other(msg).into()),
+        }
+    }
+}
+
+impl OndePluginResolver {
+    fn plugin_resolution(&self, specifier: &str, entry: &Path) -> HookResolveIdOutput {
+        if self.bundle_plugins {
+            HookResolveIdOutput::from_id(entry.to_string_lossy().as_ref())
+        } else {
+            HookResolveIdOutput {
+                id: specifier.into(),
+                external: Some(ResolvedExternal::Bool(true)),
+                ..Default::default()
+            }
+        }
+    }
 }
 
 /// The payload key for an absolute path: relative to `outbase`, POSIX separators, no `./`.
@@ -498,5 +610,66 @@ mod tests {
         assert_eq!(strip_extension("src/main.test.ts"), "src/main.test");
         assert_eq!(strip_extension("src/.hidden"), "src/.hidden");
         assert_eq!(strip_extension("main"), "main");
+    }
+
+    #[test]
+    fn keeps_onde_builtins_external_and_bundles_plugin_glue() {
+        let dir = fixture(&[
+            ("package.json", r#"{"name":"app","type":"commonjs"}"#),
+            (
+                "main.js",
+                "const demo = require('demo-plugin');\nconsole.log(demo.greet());\n",
+            ),
+            (
+                "plugins/@onde/demo-plugin/onde.plugin.json",
+                r#"{"format":"onde-plugin/1","name":"@onde/demo-plugin","target":"any"}"#,
+            ),
+            (
+                "plugins/@onde/demo-plugin/package.json",
+                r#"{"main":"index.js"}"#,
+            ),
+            (
+                "plugins/@onde/demo-plugin/index.js",
+                "const plugin = require('onde:plugin');\nexports.greet = () => 'bundled:' + typeof plugin.resolve;\n",
+            ),
+        ]);
+
+        let entry = dir.path().join("plugins/@onde/demo-plugin/index.js");
+        let plugin = DiscoveredPlugin {
+            id: "@onde/demo-plugin".to_owned(),
+            dir: dir.path().join("plugins/@onde/demo-plugin"),
+            entry,
+            target: "any".to_owned(),
+            native_dylib: None,
+            wasm_module: None,
+        };
+
+        let bundled = bundle(&Options {
+            entries: vec![dir.path().join("main.js")],
+            plugins: vec![plugin.clone()],
+            bundle_plugins: true,
+            ..Default::default()
+        })
+        .expect("bundles with plugin glue");
+        let code = &bundled.chunks[0].code;
+        assert!(code.contains("bundled:"), "plugin JS was inlined: {code}");
+        assert!(
+            code.contains("onde:plugin"),
+            "onde:plugin stays external: {code}"
+        );
+
+        let unbundled = bundle(&Options {
+            entries: vec![dir.path().join("main.js")],
+            plugins: vec![plugin],
+            bundle_plugins: false,
+            ..Default::default()
+        })
+        .expect("bundles with external plugin");
+        let ext_code = &unbundled.chunks[0].code;
+        assert!(
+            !ext_code.contains("bundled:"),
+            "plugin JS stays external: {ext_code}"
+        );
+        assert!(ext_code.contains("demo-plugin"), "{ext_code}");
     }
 }

@@ -263,3 +263,182 @@ fn print_command_describes_the_link_without_running_it() {
     );
     assert!(!binary.exists(), "--print-command must not link");
 }
+
+fn bundle_cmd(sdk: &Sdk, project: &Path, entry: &str, output: &Path, extra: &[&str]) -> Output {
+    let mut command = ondec();
+    command
+        .arg("bundle")
+        .arg(project.join(entry))
+        .args(["--sdk", &sdk.path().display().to_string()])
+        .args(["-o", &output.display().to_string()])
+        .args(extra);
+    command.output().expect("run ondec bundle")
+}
+
+fn plugin_project() -> tempfile::TempDir {
+    let host = Target::host().unwrap();
+    let manifest = format!(
+        r#"{{"format":"onde-plugin/1","name":"@acme/greet","target":"{}","artifacts":{{"wasm":{{"module":"bin/hello.wasm"}}}}}}"#,
+        host.tuple
+    );
+    project(&[
+        ("package.json", r#"{"name":"demo","type":"commonjs"}"#),
+        (
+            "onde.plugins.json",
+            r#"{"format":"onde-plugin-set/1","plugins":{"@acme/greet":"0.1.0"}}"#,
+        ),
+        (
+            "main.js",
+            "const greet = require('greet');\nconsole.log(greet.hello());\n",
+        ),
+        ("plugins/@acme/greet/onde.plugin.json", &manifest),
+        ("plugins/@acme/greet/package.json", r#"{"main":"index.js"}"#),
+        ("plugins/@acme/greet/bin/hello.wasm", "WASM_BYTES"),
+        (
+            "plugins/@acme/greet/index.js",
+            "const fs = require('node:fs');\n\
+             const path = require('node:path');\n\
+             const plugin = require('onde:plugin');\n\
+             exports.hello = () => {\n\
+               const dir = plugin.resolve('@acme/greet');\n\
+               const m = plugin.manifest('@acme/greet');\n\
+               const data = fs.readFileSync(path.join(dir, m.artifacts.wasm.module), 'utf8');\n\
+               return `${m.name}:${data}`;\n\
+             };\n",
+        ),
+    ])
+}
+
+#[test]
+fn build_with_bundle_plugins_stages_binary_only_and_runs_standalone() {
+    let Some(sdk) = Sdk::stage() else { return };
+    let proj = plugin_project();
+    let out = tempfile::tempdir().expect("tempdir");
+    let binary = out.path().join("demo");
+
+    let built = build(&sdk, proj.path(), "main.js", &binary, &["--bundle-plugins"]);
+    assert_success(&built, "ondec build --bundle-plugins");
+
+    // Binary-only staging: manifest + declared artifact only, zero JS files.
+    let staged_plugin = out.path().join("onde-plugins/@acme/greet");
+    assert!(staged_plugin.join("onde.plugin.json").is_file());
+    assert!(staged_plugin.join("bin/hello.wasm").is_file());
+    assert!(!staged_plugin.join("index.js").exists());
+    assert!(!staged_plugin.join("package.json").exists());
+
+    drop(proj);
+    drop(sdk);
+
+    let output = run(&binary, &[]);
+    assert_success(&output, "run compiled plugin app");
+    assert_eq!(stdout(&output), "@acme/greet:WASM_BYTES\n");
+}
+
+#[test]
+fn bundle_dir_zip_and_no_bundle_plugins_work_standalone() {
+    let Some(sdk) = Sdk::stage() else { return };
+    let proj = plugin_project();
+    let out = tempfile::tempdir().expect("tempdir");
+
+    // 1. Portable directory bundle (default: JS glue bundled, binary-only staging).
+    let dir_out = out.path().join("demo-dir");
+    let built = bundle_cmd(&sdk, proj.path(), "main.js", &dir_out, &["--name", "demo"]);
+    assert_success(&built, "ondec bundle dir");
+    assert!(!dir_out.join("onde-plugins/@acme/greet/index.js").exists());
+
+    // 2. ZIP archive bundle (auto-detected from .zip suffix).
+    let zip_out = out.path().join("demo.zip");
+    let built_zip = bundle_cmd(&sdk, proj.path(), "main.js", &zip_out, &[]);
+    assert_success(&built_zip, "ondec bundle zip");
+    assert!(zip_out.is_file());
+
+    // 3. Opt-out --no-bundle-plugins: full plugin directory staged on disk.
+    let full_out = out.path().join("demo-full");
+    let built_full = bundle_cmd(
+        &sdk,
+        proj.path(),
+        "main.js",
+        &full_out,
+        &["--no-bundle-plugins", "--name", "demo"],
+    );
+    assert_success(&built_full, "ondec bundle --no-bundle-plugins");
+    assert!(full_out.join("onde-plugins/@acme/greet/index.js").is_file());
+
+    #[cfg(target_os = "macos")]
+    let app_out = {
+        let app_out = out.path().join("Demo.app");
+        let built_app = bundle_cmd(
+            &sdk,
+            proj.path(),
+            "main.js",
+            &app_out,
+            &["--sign", "codesign:-"],
+        );
+        assert_success(&built_app, "ondec bundle .app");
+        assert!(app_out.join("Contents/Info.plist").is_file());
+        assert!(app_out
+            .join("Contents/Resources/onde-plugins/@acme/greet/bin/hello.wasm")
+            .is_file());
+        assert!(!app_out
+            .join("Contents/Resources/onde-plugins/@acme/greet/index.js")
+            .exists());
+        let verify = Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(&app_out)
+            .output()
+            .expect("codesign verify");
+        assert_success(&verify, "codesign --verify --deep --strict");
+        app_out
+    };
+
+    // Delete project and SDK before running any bundled binary.
+    drop(proj);
+    drop(sdk);
+
+    let dir_run = run(&dir_out.join("demo"), &[]);
+    assert_success(&dir_run, "run dir bundle");
+    assert_eq!(stdout(&dir_run), "@acme/greet:WASM_BYTES\n");
+
+    let full_run = run(&full_out.join("demo"), &[]);
+    assert_success(&full_run, "run --no-bundle-plugins bundle");
+    assert_eq!(stdout(&full_run), "@acme/greet:WASM_BYTES\n");
+
+    #[cfg(target_os = "macos")]
+    {
+        let app_run = run(&app_out.join("Contents/MacOS/Demo"), &[]);
+        assert_success(&app_run, "run macOS .app bundle");
+        assert_eq!(stdout(&app_run), "@acme/greet:WASM_BYTES\n");
+    }
+}
+
+#[test]
+fn bundle_rejects_mismatched_plugin_target_at_build_time() {
+    let Some(sdk) = Sdk::stage() else { return };
+    let proj = project(&[
+        ("package.json", r#"{"name":"demo","type":"commonjs"}"#),
+        (
+            "onde.plugins.json",
+            r#"{"format":"onde-plugin-set/1","plugins":{"@acme/wrong":"0.1.0"}}"#,
+        ),
+        ("main.js", "console.log('hi');\n"),
+        (
+            "plugins/@acme/wrong/onde.plugin.json",
+            r#"{"format":"onde-plugin/1","name":"@acme/wrong","target":"x86_64-pc-windows-msvc"}"#,
+        ),
+        ("plugins/@acme/wrong/package.json", r#"{"main":"index.js"}"#),
+        ("plugins/@acme/wrong/index.js", "module.exports = {};\n"),
+    ]);
+    let out = tempfile::tempdir().expect("tempdir");
+    let dir_out = out.path().join("bad-bundle");
+    let built = bundle_cmd(&sdk, proj.path(), "main.js", &dir_out, &[]);
+    assert!(
+        !built.status.success(),
+        "mismatched target must fail at build time"
+    );
+    let err = String::from_utf8_lossy(&built.stderr);
+    assert!(err.contains("does not match build target"), "{err}");
+    assert!(
+        !dir_out.exists(),
+        "no output directory may be written on failure"
+    );
+}

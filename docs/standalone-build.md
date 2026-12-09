@@ -14,9 +14,11 @@ What exists in the tree:
 | payload format | `crates/ln-payload` | header/table/bodies, structural validation, key resolution, `Builder`, `compress` |
 | compiled mode | `crates/ln-runtime` | payload resolver/loader, `Config::payload`, `Isolate::run_payload`, exit 78 on a stamp mismatch |
 | C ABI | `crates/ln-embed` | `staticlib` (`libonde.a`), `onde_main_payload`/`onde_engine_stamp`/`onde_version`, `include/onde.h`, `#[used]` marker |
-| build tool | `crates/ondec` | clap CLI, rolldown frontend, payload encoder, generated C, cc/link/strip/sign, SDK cache/download, wrappe staging |
+| build tool | `crates/ondec` | clap CLI (`build`, `bundle`, `sdk`), rolldown frontend + plugin resolver, payload encoder, generated C, cc/link/strip/sign, ZIP/macOS `.app` bundling, SDK cache/download, wrappe staging |
 
-Verified on `aarch64-apple-darwin` (Apple clang 21, Apple `ld`): ESM and CJS entries, `node:` and
+Verified on `aarch64-apple-darwin` (Apple clang 21, Apple `ld`): ESM and CJS entries, `node:`/`onde:`
+builtins, `ondec build --bundle-plugins` and `ondec bundle` (`dir`, `zip`, signed macOS `.app`
+bundles with binary-only plugin staging in `onde-plugins/` / `Contents/Resources/onde-plugins/`),
 payload-key imports, `import.meta` from keys, Node SEA's argv shape, `--embed section`, all three
 payload codecs, `--no-bytecode`, `--strip-source`, `--print-command`, and a 4.3 MB stripped
 executable that starts in ~15 ms.

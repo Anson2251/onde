@@ -24,6 +24,7 @@ use std::time::Instant;
 use crate::emit::{self, Embed};
 use crate::frontend;
 use crate::payload::{self, Asset};
+use crate::plugins::{self, DiscoveredPlugin};
 use crate::sdk;
 use crate::sign;
 use crate::target::Target;
@@ -66,6 +67,21 @@ pub struct Request {
     pub verbose: bool,
     /// Wrappe backend options.
     pub wrappe: crate::wrappe::Options,
+    /// `--bundle-plugins`: bundle plugin JS glue into the executable and stage binary-only
+    /// plugin artifacts alongside the output.
+    pub bundle_plugins: bool,
+    /// Explicit `--plugin <id-or-dir>` entries.
+    pub plugins: Vec<String>,
+    /// `--no-plugins`: skip auto-discovering `onde.plugins.json`.
+    pub no_plugins: bool,
+}
+
+/// Summary of a compiled, linked, and (optionally) stripped executable before signing.
+#[derive(Debug)]
+pub(crate) struct BuiltExecutable {
+    pub modules: usize,
+    pub payload_bytes: usize,
+    pub exe_bytes: u64,
 }
 
 /// Which packaging mechanism produces the executable.
@@ -97,9 +113,115 @@ pub fn run(request: &Request) -> Result<(), String> {
         Some(tuple) => Target::parse(tuple)?,
         None => Target::host()?,
     };
+    let output = output_path(request, &target);
+
+    let discovered = if request.bundle_plugins || !request.plugins.is_empty() {
+        let root = frontend::project_root(&request.frontend)?;
+        plugins::discover(&plugins::DiscoverOptions {
+            project_root: root,
+            target: target.tuple.clone(),
+            auto_discover: !request.no_plugins,
+            explicit: request.plugins.clone(),
+        })?
+    } else {
+        Vec::new()
+    };
+
+    if request.packager == Packager::Wrappe {
+        let mut frontend_opts = request.frontend.clone();
+        frontend_opts.plugins = discovered;
+        frontend_opts.bundle_plugins = request.bundle_plugins;
+        let frontend::Bundle {
+            chunks,
+            maps,
+            warnings,
+            ..
+        } = frontend::bundle(&frontend_opts)?;
+        for warning in &warnings {
+            eprintln!("ondec: warning: {warning}");
+        }
+        return crate::wrappe::pack(request, &target, &output, &chunks, &maps, started);
+    }
+
+    let built = build_executable(request, &target, &output, &discovered)?;
+
+    let stage_dir = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let sign_spec = sign::Spec::parse(&request.sign)?;
+    if !discovered.is_empty() {
+        if request.print_command {
+            for plugin in &discovered {
+                if let Some(rel) = &plugin.native_dylib {
+                    let dst = stage_dir.join("onde-plugins").join(&plugin.id).join(rel);
+                    sign::run(&sign_spec, &dst, &target, true)?;
+                }
+            }
+        } else {
+            let staged = plugins::stage_plugins(&discovered, stage_dir, request.bundle_plugins)?;
+            verbose(
+                request,
+                &format!(
+                    "staged {} plugin(s) into {} ({} file(s), {})",
+                    discovered.len(),
+                    staged.root.display(),
+                    staged.files_copied,
+                    if request.bundle_plugins {
+                        "binary-only"
+                    } else {
+                        "full"
+                    }
+                ),
+            );
+            for binary in &staged.native_binaries {
+                if sign_spec != sign::Spec::None {
+                    verbose(
+                        request,
+                        &format!("sign plugin binary: {}", binary.display()),
+                    );
+                }
+                sign::run(&sign_spec, binary, &target, false)?;
+            }
+        }
+    }
+
+    if request.print_command {
+        sign::run(&sign_spec, &output, &target, true)?;
+        return Ok(());
+    }
+    verbose(request, &format!("sign: {}", request.sign));
+    sign::run(&sign_spec, &output, &target, false)?;
+
+    let plugin_note = if discovered.is_empty() {
+        String::new()
+    } else {
+        format!(", {} plugin(s)", discovered.len())
+    };
+    println!(
+        "ondec: built {} ({}) — {} module(s), {} payload, {} executable{plugin_note}, {:.1}s",
+        output.display(),
+        target,
+        built.modules,
+        human(built.payload_bytes),
+        human(built.exe_bytes as usize),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// Compile, encode, emit, link, strip, and write maps for a single linked executable at `output`.
+/// Does not stage plugins or run signing; callers stage plugins and sign bottom-up.
+pub(crate) fn build_executable(
+    request: &Request,
+    target: &Target,
+    output: &Path,
+    discovered: &[DiscoveredPlugin],
+) -> Result<BuiltExecutable, String> {
     // Resolve the toolchain first: a build that would fail at the link has no business bundling
     // or downloading anything.
-    let toolchain = Toolchain::resolve(&target, &request.toolchain)?;
+    let toolchain = Toolchain::resolve(target, &request.toolchain)?;
     verbose(
         request,
         &format!(
@@ -110,15 +232,24 @@ pub fn run(request: &Request) -> Result<(), String> {
         ),
     );
 
-    let output = output_path(request, &target);
+    if let Some(parent) = output.parent() {
+        if !parent.as_os_str().is_empty() && !request.print_command {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        }
+    }
 
     // 2. The frontend. Keys come from the bundler's filenames relative to the project root.
+    let mut frontend_opts = request.frontend.clone();
+    frontend_opts.plugins = discovered.to_vec();
+    frontend_opts.bundle_plugins = request.bundle_plugins;
+
     let frontend::Bundle {
         chunks,
         entry,
         maps,
         warnings,
-    } = frontend::bundle(&request.frontend)?;
+    } = frontend::bundle(&frontend_opts)?;
     for warning in &warnings {
         eprintln!("ondec: warning: {warning}");
     }
@@ -128,14 +259,10 @@ pub fn run(request: &Request) -> Result<(), String> {
     );
 
     // 3. Compile every module. This is parse-only: no loader, no evaluation, its own isolate.
-    let assets = compile(&chunks, request, &target)?;
-
-    if request.packager == Packager::Wrappe {
-        return crate::wrappe::pack(request, &target, &output, &chunks, &maps, started);
-    }
+    let assets = compile(&chunks, request, target)?;
 
     // 4. The SDK: cache, download, sha256, ABI stamp.
-    let sdk = sdk::resolve(&target, &request.sdk)?;
+    let sdk = sdk::resolve(target, &request.sdk)?;
     verbose(
         request,
         &format!("sdk {} ({})", sdk.dir.display(), sdk.stamp.summary()),
@@ -168,7 +295,7 @@ pub fn run(request: &Request) -> Result<(), String> {
         .prefix("ondec-build-")
         .tempdir()
         .map_err(|error| format!("cannot create a build directory: {error}"))?;
-    let (c_file, assembly, section_file) = write_sources(&temp, request, &target, &image, &entry)?;
+    let (c_file, assembly, section_file) = write_sources(&temp, request, target, &image, &entry)?;
 
     // 7. One compiler invocation.
     let command = toolchain.link_command(&LinkJob {
@@ -177,7 +304,7 @@ pub fn run(request: &Request) -> Result<(), String> {
         section_file: section_file.as_deref(),
         include_dir: &sdk.dir,
         archive: &sdk.archive,
-        output: &output,
+        output,
     });
     if request.print_command {
         println!("{}", Toolchain::render(&command));
@@ -186,9 +313,9 @@ pub fn run(request: &Request) -> Result<(), String> {
         toolchain.run(&command)?;
     }
 
-    // 8. Strip, write maps, sign. Nothing after signing may touch the file.
+    // 8. Strip and write maps. Signing is handled by the caller after plugin staging.
     if request.strip {
-        let strip = crate::toolchain::strip_command(&output);
+        let strip = crate::toolchain::strip_command(output);
         if request.print_command {
             println!("{}", Toolchain::render(&strip));
         } else {
@@ -197,16 +324,8 @@ pub fn run(request: &Request) -> Result<(), String> {
         }
     }
 
-    if !maps.is_empty() {
-        write_maps(&output, &maps)?;
-    }
-
-    let sign_spec = sign::Spec::parse(&request.sign)?;
-    if request.print_command {
-        sign::run(&sign_spec, &output, &target, request.print_command)?;
-    } else {
-        verbose(request, &format!("sign: {}", request.sign));
-        sign::run(&sign_spec, &output, &target, request.print_command)?;
+    if !maps.is_empty() && !request.print_command {
+        write_maps(output, &maps)?;
     }
 
     if request.keep_temp {
@@ -214,23 +333,19 @@ pub fn run(request: &Request) -> Result<(), String> {
         eprintln!("ondec: kept the build directory at {}", path.display());
     }
 
-    if request.print_command {
-        return Ok(());
-    }
+    let exe_bytes = if request.print_command {
+        0
+    } else {
+        fs::metadata(output)
+            .map(|metadata| metadata.len())
+            .unwrap_or(0)
+    };
 
-    let size = fs::metadata(&output)
-        .map(|metadata| metadata.len())
-        .unwrap_or(0);
-    println!(
-        "ondec: built {} ({}) — {} module(s), {} payload, {} executable, {:.1}s",
-        output.display(),
-        target,
-        summary.modules,
-        human(image.len()),
-        human(size as usize),
-        started.elapsed().as_secs_f64()
-    );
-    Ok(())
+    Ok(BuiltExecutable {
+        modules: summary.modules,
+        payload_bytes: image.len(),
+        exe_bytes,
+    })
 }
 
 fn compile(
@@ -403,6 +518,9 @@ mod tests {
             keep_temp: false,
             verbose: false,
             wrappe: crate::wrappe::Options::default(),
+            bundle_plugins: false,
+            plugins: Vec::new(),
+            no_plugins: false,
         };
         let target = Target::parse("aarch64-apple-darwin").unwrap();
         assert_eq!(output_path(&request, &target), PathBuf::from("main"));
@@ -434,6 +552,9 @@ mod tests {
             keep_temp: false,
             verbose: false,
             wrappe: crate::wrappe::Options::default(),
+            bundle_plugins: false,
+            plugins: Vec::new(),
+            no_plugins: false,
         };
         assert_eq!(output_path(&request, &target), PathBuf::from("app.exe"));
     }

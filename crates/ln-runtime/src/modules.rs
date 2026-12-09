@@ -354,7 +354,9 @@ impl js::loader::Resolver for EsmResolver {
         _attributes: Option<js::loader::ImportAttributes<'js>>,
     ) -> js::Result<String> {
         if let Some(payload) = self.state.payload() {
-            return resolve_in_payload(ctx, &payload, base, name);
+            if !self.state.resolved.borrow().contains_key(base) {
+                return resolve_in_payload(ctx, &self.state, &payload, base, name);
+            }
         }
 
         match self
@@ -389,11 +391,13 @@ impl js::loader::Loader for EsmLoader {
         name: &str,
         _attributes: Option<js::loader::ImportAttributes<'js>>,
     ) -> js::Result<js::Module<'js, js::module::Declared>> {
-        if let Some(payload) = self.state.payload() {
-            return load_from_payload(ctx, &payload, name);
-        }
-
         let resolution = self.state.resolved.borrow().get(name).cloned();
+
+        if let Some(payload) = self.state.payload() {
+            if resolution.is_none() {
+                return load_from_payload(ctx, &payload, name);
+            }
+        }
 
         if let Some(resolution) = resolution {
             return match resolution {
@@ -441,10 +445,26 @@ impl js::loader::Loader for EsmLoader {
 /// a dependency the bundler left unresolved.
 fn resolve_in_payload<'js>(
     ctx: &js::Ctx<'js>,
+    state: &ModuleRuntime,
     image: &PayloadImage,
     base: &str,
     specifier: &str,
 ) -> js::Result<String> {
+    if let Some(onde) = ln_modules::builtin::lookup_onde(specifier) {
+        return Ok(format!("onde:{onde}"));
+    }
+    if specifier.starts_with("onde:plugin/") {
+        if let Some(result) = state.resolver.resolve_plugin_only(specifier, Kind::Import) {
+            return record_plugin_resolution(ctx, state, result);
+        }
+    }
+    if ln_modules::builtin::is_onde_prefixed(specifier) {
+        return Err(throw_node_error(
+            ctx,
+            "ERR_UNKNOWN_BUILTIN_MODULE",
+            &format!("No such built-in module: {specifier}"),
+        ));
+    }
     if let Some(builtin) = ln_modules::builtin::lookup(specifier) {
         return Ok(format!("node:{builtin}"));
     }
@@ -458,12 +478,37 @@ fn resolve_in_payload<'js>(
 
     let base_key = payload_key(base);
     let Some(key) = ln_payload::resolve_key(base_key, specifier) else {
+        // Bare or scoped specifiers can resolve to an unbundled plugin staged alongside the app.
+        if let Some(result) = state.resolver.resolve_plugin_only(specifier, Kind::Import) {
+            return record_plugin_resolution(ctx, state, result);
+        }
         return Err(missing_payload_module(ctx, specifier, base_key, None));
     };
     if image.payload.contains(&key) {
         Ok(payload_url(&key))
     } else {
         Err(missing_payload_module(ctx, specifier, base_key, Some(&key)))
+    }
+}
+
+fn record_plugin_resolution<'js>(
+    ctx: &js::Ctx<'js>,
+    state: &ModuleRuntime,
+    result: Result<Resolution, ln_modules::ResolveFailure>,
+) -> js::Result<String> {
+    match result {
+        Ok(resolution @ Resolution::File { .. }) => {
+            let path = resolution.path().expect("file resolution has a path");
+            let canonical = file_url::path_to_file_url(path);
+            state
+                .resolved
+                .borrow_mut()
+                .insert(canonical.clone(), resolution);
+            Ok(canonical)
+        }
+        Ok(Resolution::Builtin(builtin)) => Ok(format!("node:{builtin}")),
+        Ok(Resolution::Onde(module)) => Ok(format!("onde:{module}")),
+        Err(failure) => Err(throw_node_error(ctx, failure.code, &failure.message)),
     }
 }
 
@@ -491,10 +536,13 @@ fn load_from_payload<'js>(
     image: &PayloadImage,
     name: &str,
 ) -> js::Result<js::Module<'js, js::module::Declared>> {
-    // QuickJS asks for `node:` names directly (import statements in bytecode are not re-resolved
-    // through the resolver), so the builtin path has to exist here too.
+    // QuickJS asks for `node:` and `onde:` names directly (import statements in bytecode are not
+    // re-resolved through the resolver), so the builtin paths have to exist here too.
     if let Some(builtin) = name.strip_prefix("node:") {
         return load_builtin(ctx, name, builtin);
+    }
+    if name.starts_with("onde:") {
+        return load_builtin(ctx, name, name);
     }
 
     let key = payload_key(name);

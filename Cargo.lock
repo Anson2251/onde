@@ -1510,13 +1510,17 @@ name = "ondec"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "crc32fast",
  "flate2",
  "ln-abi",
  "ln-engine",
+ "ln-modules",
  "ln-payload",
  "lz4_flex",
  "rolldown",
  "rolldown_common",
+ "rolldown_plugin",
+ "serde_json",
  "sha2",
  "tempfile",
  "tokio",

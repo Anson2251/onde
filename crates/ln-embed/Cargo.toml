@@ -25,6 +25,7 @@ default = [
     "node-crypto",
     "node-sqlite",
     "node-zlib",
+    "ffi",
 ]
 zstd-payload = ["ln-runtime/zstd"]
 # A compiled app may be built with `--compress zlib`, so the SDK keeps the inflater even when the
@@ -38,6 +39,7 @@ node-tls = ["ln-runtime/node-tls"]
 node-crypto = ["ln-runtime/node-crypto"]
 node-sqlite = ["ln-runtime/node-sqlite"]
 node-zlib = ["ln-runtime/node-zlib"]
+ffi = ["ln-runtime/ffi"]
 
 [dependencies]
 ln-runtime = { path = "../ln-runtime", default-features = false }

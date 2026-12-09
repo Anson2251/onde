@@ -160,10 +160,11 @@ impl Target {
     /// anything else.
     pub fn link_libs(&self) -> &'static [&'static str] {
         match self.libc {
-            // libSystem, libc and libm are implicit through the driver on macOS; only iconv has
-            // to be named, and naming the others makes `ld` warn about duplicate libraries.
-            Libc::Darwin => &["-liconv"],
+            // libSystem, libc and libm are implicit through the driver on macOS; iconv and ffi
+            // ship in the macOS SDK and must be named explicitly.
+            Libc::Darwin => &["-liconv", "-lffi"],
             Libc::Gnu => &[
+                "-lffi",
                 "-lgcc_s",
                 "-lutil",
                 "-lrt",
@@ -174,7 +175,7 @@ impl Target {
             ],
             // musl has thread, dl and math inside libc; the statically linked result is the point
             // of this cell.
-            Libc::Musl => &["-lc"],
+            Libc::Musl => &["-lffi", "-lc"],
             Libc::Msvc => &["advapi32.lib", "userenv.lib", "ws2_32.lib", "ntdll.lib"],
         }
     }

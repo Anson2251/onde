@@ -1,11 +1,12 @@
 //! `ondec` — the onde deployment compiler.
 //!
 //! Bundle a JavaScript app, compile it to QuickJS bytecode, and link it with the onde runtime into
-//! one executable. This tool is host-only and is not part of the SDK: the built app links
-//! `libonde.a` and never contains the bundler or this binary.
+//! a standalone executable or plugin-bearing bundle. This tool is host-only and is not part of the
+//! SDK: the built app links `libonde.a` and never contains the bundler or this binary.
 //!
 //! ```text
 //! ondec build src/main.js -o app
+//! ondec bundle examples/gui-todo/app.js -o dist/Todo.app
 //! ondec sdk install --target x86_64-unknown-linux-musl
 //! ```
 
@@ -13,22 +14,21 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
-use ondec::build_cmd;
-use ondec::build_cmd::{Packager, Request};
+use ondec::build_cmd::{self, Packager, Request};
+use ondec::bundle_cmd::{self, BundleFormat, BundleRequest};
 use ondec::emit::Embed;
 use ondec::frontend;
 use ondec::payload;
 use ondec::sdk;
 use ondec::target::Target;
 use ondec::toolchain;
-use ondec::wrappe;
-use ondec::wrappe::Unpack;
+use ondec::wrappe::{self, Unpack};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "ondec",
     version,
-    about = "Build a standalone onde app: bundle JavaScript into one executable",
+    about = "Build a standalone onde app: bundle JavaScript into one executable or app bundle",
     disable_help_subcommand = true
 )]
 struct Cli {
@@ -43,12 +43,15 @@ struct Cli {
 enum Command {
     /// Bundle a JavaScript app and link it with the onde runtime
     Build(Build),
+    /// Build a standalone app bundle (directory, .zip, or macOS .app) with plugins staged
+    Bundle(Bundle),
     /// Inspect, install and verify the SDK
     Sdk(Sdk),
 }
 
+/// Shared compile, SDK, toolchain, compression, and signing flags for `build` and `bundle`.
 #[derive(Debug, Args)]
-struct Build {
+struct CommonBuildArgs {
     /// The app's entry point
     #[arg(value_name = "ENTRY")]
     entry: PathBuf,
@@ -57,35 +60,11 @@ struct Build {
     #[arg(long, value_name = "TUPLE")]
     target: Option<String>,
 
-    /// Where to write the executable (default: the entry's name)
-    #[arg(short = 'o', long = "out", value_name = "FILE")]
-    output: Option<PathBuf>,
-
-    /// How the app is packaged: link, or wrappe (no C toolchain, unpacks at run time)
-    #[arg(long, value_name = "link|wrappe", default_value = "link")]
-    packager: String,
-
-    /// The `onde` binary to embed with --packager wrappe
-    #[arg(long, value_name = "PATH")]
-    runtime: Option<PathBuf>,
-
-    /// The wrappe command
-    #[arg(long, value_name = "PATH", default_value = "wrappe")]
-    wrappe: String,
-
-    /// Copy a file or directory into the wrappe payload (repeatable)
-    #[arg(long = "asset", value_name = "PATH")]
-    assets: Vec<PathBuf>,
-
-    /// Where wrappe unpacks: temp, local or cwd
-    #[arg(long, value_name = "temp|local|cwd", default_value = "temp")]
-    unpack_target: String,
-
     /// Additional entry point, repeatable (workers, CLI tools)
     #[arg(long = "entry", value_name = "FILE")]
     extra_entries: Vec<PathBuf>,
 
-    /// Project root for payload keys (default: the nearest package.json)
+    /// Project root for payload keys and plugin discovery (default: nearest package.json / onde.plugins.json)
     #[arg(long, value_name = "DIR")]
     outbase: Option<PathBuf>,
 
@@ -113,6 +92,14 @@ struct Build {
     #[arg(long = "strip-source")]
     strip_source: bool,
 
+    /// Include an onde plugin by installed ID or directory path (repeatable)
+    #[arg(long = "plugin", value_name = "ID_OR_DIR")]
+    plugins: Vec<String>,
+
+    /// Skip auto-discovering plugins declared in onde.plugins.json
+    #[arg(long = "no-plugins")]
+    no_plugins: bool,
+
     /// Use this unpacked SDK instead of the cache or a download
     #[arg(long, value_name = "DIR")]
     sdk: Option<PathBuf>,
@@ -129,7 +116,7 @@ struct Build {
     #[arg(long, value_name = "URL")]
     sdk_base_url: Option<String>,
 
-    /// Compress the payload: none, zlib[:level] or zstd[:level] (default level: zlib 6, zstd 9)
+    /// Compress the payload: none, zlib[:level], zstd[:level], or lz4
     #[arg(
         long,
         value_name = "CODEC[:LEVEL]",
@@ -176,7 +163,7 @@ struct Build {
     #[arg(long, overrides_with = "no_strip")]
     strip: bool,
 
-    /// Sign the executable: none, codesign:<identity>, signtool:<cert>, @<template>
+    /// Sign the executable (and staged plugin binaries): none, codesign:<identity>, signtool:<cert>, @<template>
     #[arg(long, value_name = "SPEC", default_value = "none")]
     sign: String,
 
@@ -191,6 +178,82 @@ struct Build {
     /// One line per step
     #[arg(short = 'v', long)]
     verbose: bool,
+}
+
+#[derive(Debug, Args)]
+struct Build {
+    #[command(flatten)]
+    common: CommonBuildArgs,
+
+    /// Where to write the executable (default: the entry's name)
+    #[arg(short = 'o', long = "out", value_name = "FILE")]
+    output: Option<PathBuf>,
+
+    /// Bundle plugin JS glue into the executable and stage binary-only plugin artifacts beside it
+    #[arg(long = "bundle-plugins")]
+    bundle_plugins: bool,
+
+    /// How the app is packaged: link, or wrappe (no C toolchain, unpacks at run time)
+    #[arg(long, value_name = "link|wrappe", default_value = "link")]
+    packager: String,
+
+    /// The `onde` binary to embed with --packager wrappe
+    #[arg(long, value_name = "PATH")]
+    runtime: Option<PathBuf>,
+
+    /// The wrappe command
+    #[arg(long, value_name = "PATH", default_value = "wrappe")]
+    wrappe: String,
+
+    /// Copy a file or directory into the wrappe payload (repeatable)
+    #[arg(long = "asset", value_name = "PATH")]
+    assets: Vec<PathBuf>,
+
+    /// Where wrappe unpacks: temp, local or cwd
+    #[arg(long, value_name = "temp|local|cwd", default_value = "temp")]
+    unpack_target: String,
+}
+
+#[derive(Debug, Args)]
+struct Bundle {
+    #[command(flatten)]
+    common: CommonBuildArgs,
+
+    /// Output path: directory, .zip archive, or macOS .app bundle
+    #[arg(short = 'o', long = "out", value_name = "PATH")]
+    output: Option<PathBuf>,
+
+    /// Bundle format: dir, zip, or app (default: inferred from -o extension, else dir)
+    #[arg(long, value_name = "dir|zip|app")]
+    format: Option<String>,
+
+    /// Executable / application name inside the bundle (default: -o stem or entry stem)
+    #[arg(long, value_name = "NAME")]
+    name: Option<String>,
+
+    /// macOS CFBundleIdentifier for --format app (default: com.onde.<name>)
+    #[arg(long = "bundle-id", value_name = "ID")]
+    bundle_id: Option<String>,
+
+    /// macOS CFBundleVersion / CFBundleShortVersionString for --format app
+    #[arg(
+        long = "bundle-version",
+        value_name = "VERSION",
+        default_value = "0.1.0"
+    )]
+    bundle_version: String,
+
+    /// Copy a file or directory beside the bundled executable (repeatable)
+    #[arg(long = "asset", value_name = "PATH")]
+    assets: Vec<PathBuf>,
+
+    /// Stage full plugin directories on disk instead of bundling plugin JS glue into the executable
+    #[arg(long = "no-bundle-plugins", overrides_with = "bundle_plugins")]
+    no_bundle_plugins: bool,
+
+    /// Bundle plugin JS glue into the executable so only binary artifacts are staged (the default)
+    #[arg(long = "bundle-plugins", overrides_with = "no_bundle_plugins")]
+    bundle_plugins: bool,
 }
 
 #[derive(Debug, Args)]
@@ -284,67 +347,112 @@ fn run() -> i32 {
 fn execute(cli: Cli) -> Result<(), String> {
     match cli.command {
         Command::Build(build) => run_build(build),
+        Command::Bundle(bundle) => run_bundle(bundle),
         Command::Sdk(sdk) => run_sdk(sdk),
     }
 }
 
-fn run_build(build: Build) -> Result<(), String> {
-    let packager = Packager::parse(&build.packager)?;
-    let embed = Embed::parse(&build.embed)?;
-    let unpack = Unpack::parse(&build.unpack_target)?;
+fn into_request(
+    common: CommonBuildArgs,
+    output: Option<PathBuf>,
+    packager: Packager,
+    bundle_plugins: bool,
+    wrappe_opts: wrappe::Options,
+) -> Result<Request, String> {
+    let embed = Embed::parse(&common.embed)?;
+    let mut entries = Vec::with_capacity(1 + common.extra_entries.len());
+    entries.push(common.entry);
+    entries.extend(common.extra_entries.iter().cloned());
 
-    let mut entries = Vec::with_capacity(1 + build.extra_entries.len());
-    entries.push(build.entry);
-    entries.extend(build.extra_entries.iter().cloned());
-
-    let request = Request {
+    Ok(Request {
         entry: entries[0].clone(),
-        target: build.target,
-        output: build.output,
+        target: common.target,
+        output,
         packager,
         frontend: frontend::Options {
             entries,
-            outbase: build.outbase,
-            externals: build.externals,
-            splitting: build.splitting,
-            minify: build.minify,
-            sourcemap: build.sourcemap,
+            outbase: common.outbase,
+            externals: common.externals,
+            splitting: common.splitting,
+            minify: common.minify,
+            sourcemap: common.sourcemap,
+            plugins: Vec::new(),
+            bundle_plugins,
         },
         sdk: sdk::Options {
-            dir: build.sdk,
-            version: build.sdk_version,
-            no_fetch: build.no_fetch,
-            base_url: build.sdk_base_url,
+            dir: common.sdk,
+            version: common.sdk_version,
+            no_fetch: common.no_fetch,
+            base_url: common.sdk_base_url,
         },
         toolchain: toolchain::Options {
-            cc: build.cc,
-            family: build.cc_family,
-            cflags: build.cflags,
-            ldflags: build.ldflags,
-            sysroot: build.sysroot,
+            cc: common.cc,
+            family: common.cc_family,
+            cflags: common.cflags,
+            ldflags: common.ldflags,
+            sysroot: common.sysroot,
         },
-        strip_source: build.strip_source,
-        no_bytecode: build.no_bytecode,
+        strip_source: common.strip_source,
+        no_bytecode: common.no_bytecode,
         embed,
-        compression: if build.no_compress {
+        compression: if common.no_compress {
             None
         } else {
-            payload::CompressionSetting::parse(&build.compress)?
+            payload::CompressionSetting::parse(&common.compress)?
         },
-        strip: !build.no_strip,
-        sign: build.sign,
-        print_command: build.print_command,
-        keep_temp: build.keep_temp,
-        verbose: build.verbose,
-        wrappe: wrappe::Options {
-            program: build.wrappe,
-            runtime: build.runtime,
-            assets: build.assets,
-            unpack,
-        },
-    };
+        strip: !common.no_strip,
+        sign: common.sign,
+        print_command: common.print_command,
+        keep_temp: common.keep_temp,
+        verbose: common.verbose,
+        wrappe: wrappe_opts,
+        bundle_plugins,
+        plugins: common.plugins,
+        no_plugins: common.no_plugins,
+    })
+}
 
+fn run_build(build: Build) -> Result<(), String> {
+    let packager = Packager::parse(&build.packager)?;
+    let unpack = Unpack::parse(&build.unpack_target)?;
+    let wrappe_opts = wrappe::Options {
+        program: build.wrappe,
+        runtime: build.runtime,
+        assets: build.assets,
+        unpack,
+    };
+    let request = into_request(
+        build.common,
+        build.output,
+        packager,
+        build.bundle_plugins,
+        wrappe_opts,
+    )?;
     build_cmd::run(&request)
+}
+
+fn run_bundle(bundle: Bundle) -> Result<(), String> {
+    let format = match &bundle.format {
+        Some(value) => Some(BundleFormat::parse(value)?),
+        None => None,
+    };
+    let bundle_plugins = !bundle.no_bundle_plugins;
+    let request = into_request(
+        bundle.common,
+        bundle.output,
+        Packager::Link,
+        bundle_plugins,
+        wrappe::Options::default(),
+    )?;
+    let bundle_request = BundleRequest {
+        build: request,
+        format,
+        name: bundle.name,
+        bundle_id: bundle.bundle_id,
+        bundle_version: bundle.bundle_version,
+        assets: bundle.assets,
+    };
+    bundle_cmd::run(&bundle_request)
 }
 
 fn target_for(tuple: Option<&str>) -> Result<Target, String> {

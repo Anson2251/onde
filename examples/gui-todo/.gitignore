@@ -1,5 +1,6 @@
 plugins/
 .tuckbox/
+dist/
 onde.plugins.json
 onde.plugins.lock
 todos.json
