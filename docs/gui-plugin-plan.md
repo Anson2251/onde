@@ -356,3 +356,76 @@ Goal: verify the complete `tuckbox plugin` workflow end-to-end and upgrade `exam
   catalog work.
 - **macOS Developer ID notarization & `ondec --gui` bundling:** handled as part of release
   engineering once official binaries are published.
+
+---
+
+## 5. Implementation Notes & Backend Quirks Fixed
+
+Recorded from Phase 1 implementation and interactive end-to-end testing on macOS (`examples/gui-todo`),
+with each fix tagged by whether it applies universally across all IUP backends or only to Cocoa:
+
+### Universal (Cocoa, GTK, and Win32)
+
+1. **Auto-enforced minimum window size (`MINSIZE`):**
+   - Cocoa (`iupcocoa_dialog.m`), GTK (`iupgtk_dialog.c`), and Win32 (`iupwin_dialog.c`) all default
+     `MINSIZE` to `"1x1"`, letting users shrink dialogs past their widgets.
+   - `applyAutoMinSize()` in `lib/widgets.js` computes `child.NATURALSIZE + (RASTERSIZE - CLIENTSIZE)`
+     after `show()`, `showXY()`, `refresh()`, and declarative dialog updates, taking `max()` with any
+     explicit `minSize` unless `shrink: true` is set.
+2. **Clear `USERSIZE` after `IupShow()` / `IupShowXY()`:**
+   - In shared IUP core (`iup_layout.c`), setting an initial `size` (`RASTERSIZE`) on a dialog also
+     populates `USERSIZE`, which freezes the inner container's minimum layout size at the initial window
+     size. Dragging smaller than the initial size then clips rightmost/bottommost widgets even when
+     `MINSIZE` is smaller.
+   - Clearing `IupStoreAttribute(dlg, "USERSIZE", null)` immediately after `IupShow` / `IupShowXY`
+     preserves the initial window size while letting the child tree reflow cleanly down to `MINSIZE`.
+3. **Non-inheritable box `margin` / `gap` (`NMARGIN` / `NGAP`):**
+   - In shared `iup_box.c`, `MARGIN` and `GAP` inherit into every nested `vbox`/`hbox`/`grid`, causing
+     double padding on inner rows. Mapping `margin` → `NMARGIN` and `gap` → `NGAP` on box containers
+     keeps spacing scoped to the box it was set on.
+4. **Unified point/pixel sizing (`size` → `RASTERSIZE`):**
+   - IUP's `SIZE` attribute uses character units (`1/4 charW × 1/8 charH`, ~1.75×–2× pixels on macOS),
+     whereas `RASTERSIZE`, `MINSIZE`, and `MAXSIZE` use pixels/points on every backend. Mapping `size`
+     to `RASTERSIZE` keeps `size`, `minSize`, and `maxSize` in one consistent unit (`el.set("SIZE", ...)`
+     remains available as the raw escape hatch).
+5. **Recompute layout on declarative dialog updates (`refreshContainer`):**
+   - Changing a label/button `TITLE` does not update the enclosing container's `NATURALSIZE` until
+     `IupRefresh(dlg)` runs. `patchNode` calls `refreshContainer()` on dialog updates so `MINSIZE`
+     expands immediately when dynamic text grows.
+6. **`CLOSE_CB` teardown inside FFI callback frame (`lib/events.js`):**
+   - Closing the last window triggers `quit(0)` from inside `handleDispatchedEvent`, while the single
+     `ffi.Callback` dispatcher trampoline is still on the stack. Keeping `state.inDispatch = true`
+     across the `CLOSE_CB` branch ensures `quit(0)` always defers `dispatchCallback.close()` via
+     `setImmediate` instead of throwing `ERR_FFI_LIVE_REFERENCES`.
+7. **Controlled `text` value guard (`lib/widgets.js`):**
+   - Writing `VALUE` to `IupText` resets the caret; `setTypedProperty` skips redundant writes when
+     `getAttribute(el, "VALUE") === nextStr`.
+8. **Static archive build without LTO bitcode (`scripts/build.sh`):**
+   - IUP's `CMakeLists.txt` enables `CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE` unconditionally,
+     producing LTO bitcode in `libiup.a` that crashes AppleClang's `-Wl,-force_load` linker pass.
+     Building with `-DCMAKE_BUILD_TYPE=RelWithDebInfo` followed by `strip -x` on `libonde_gui.dylib`
+     produces a clean `-O2` single-file dylib (~1.5 MB).
+
+### Cocoa-specific (macOS)
+
+1. **Unconditional `MINSIZE` / `MAXSIZE` re-application after `IupRefresh()`:**
+   - `cocoaDialogLayoutUpdateMethod` (`iupcocoa_dialog.m`) resets `[the_window setContentMinSize:1x1]`
+     and `contentMaxSize` on every `IupRefresh()` and only restores them when `RESIZE=NO`.
+   - `applyAutoMinSize()` unconditionally calls `IupStoreAttribute(dlg, "MINSIZE", ...)` (and
+     `MAXSIZE` when set) after every `show()`/`refresh()` rather than skipping unchanged values.
+     Harmless on GTK and Win32 (where Win32 enforces `MINSIZE` dynamically in `WM_GETMINMAXINFO`).
+2. **Label `FONT` / `ALIGNMENT` reset on `TITLE` updates:**
+   - IUP's Cocoa label driver drops attributed-string styling on `TITLE` writes; `setAttribute` caches
+     and re-applies `FONT`/`ALIGNMENT` behind `if (process.platform === "darwin")`.
+
+### Notes for Phase 2 (Linux) & Phase 3 (Windows)
+
+- **Win32 DPI scaling (`RASTERSIZE` / `MINSIZE`):** On macOS Cocoa, `NSWindow` coordinates are
+  DPI-independent logical points; on Win32 with Per-Monitor DPI v2 enabled, verify whether IUP's Win32
+  driver scales `RASTERSIZE`/`MINSIZE` automatically or whether `applyAutoMinSize()` / `size` needs a
+  DPI scale factor when Phase 3 lands.
+- **Declarative + Factory + Bare Plugin Resolution:** `lib/declarative.js` (`h`, `mount`, `app`),
+  `lib/factory.js` (`factory`), `index.d.ts`, `examples/gui-todo/`, `docs/gui-guide.md`, and bare/scoped
+  plugin fallback (`require("gui-iup")` / `require("@onde/gui-iup")` with `ERR_AMBIGUOUS_PLUGIN` in
+  `crates/ln-modules`) are all complete and cross-platform.
+
