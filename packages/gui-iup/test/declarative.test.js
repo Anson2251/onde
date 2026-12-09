@@ -254,9 +254,78 @@ async function testMvuApp() {
     assert.strictEqual(code, 5);
 }
 
+async function testExtendedDeclarativeWidgets() {
+    const tblRef = { current: null };
+    const zboxRef = { current: null };
+    const expRef = { current: null };
+
+    function render(step) {
+        return h.dialog({ title: "Extended Declarative" }, [
+            h.vbox({ gap: 6 }, [
+                h.zbox({ ref: zboxRef, valuePos: step }, [h.label("Page 0"), h.label("Page 1")]),
+                h.expander(
+                    { ref: expRef, title: "Section", state: step === 0 ? "open" : "close" },
+                    h.radio(h.hbox([h.toggle("One"), h.toggle("Two")])),
+                ),
+                h.multiBox({ gapHoriz: 4, gapVert: 4 }, [
+                    h.link("https://onde.dev", "Onde"),
+                    h.dial({ orientation: "circular", value: 0.25 }),
+                ]),
+                h.backgroundBox({ bgColor: "245 245 245" }, h.datePick({ value: "2026/12/09" })),
+                h.sbox({ direction: "east" }, h.calendar({ value: "2026/12/09" })),
+                h.detachBox({}, h.tree({ addExpanded: true })),
+                h.cbox([h.colorBar({ numCells: 4 }), h.colorBrowser({ rgb: "10 20 30" })]),
+                h.table({
+                    ref: tblRef,
+                    headers: ["Col A", "Col B"],
+                    rows: step === 0 ? [["r1", "v1"]] : [["r1", "v1"], ["r2", "v2"]],
+                    showGrid: true,
+                }),
+            ]),
+        ]);
+    }
+
+    const m = gui.mount(render(0));
+    assert.strictEqual(m.root.map(), 0);
+    assert.strictEqual(zboxRef.current.valuePos, "0");
+    assert.strictEqual(expRef.current.state, "open");
+    assert.strictEqual(tblRef.current.numlin, "1");
+    assert.strictEqual(tblRef.current.getId2("IDVALUE", 1, 2), "v1");
+
+    m.update(render(1));
+    assert.strictEqual(zboxRef.current.valuePos, "1");
+    assert.strictEqual(expRef.current.state, "close");
+    assert.strictEqual(tblRef.current.numlin, "2");
+    assert.strictEqual(tblRef.current.getId2("IDVALUE", 2, 2), "v2");
+
+    m.destroy();
+
+    // Regression: detachBox reparenting into a floating window must survive MVU re-renders
+    // without crashing Cocoa's tracking-area cleanup or yanking the floating box back.
+    const dbRef = { current: null };
+    const renderDetach = (n) =>
+        h.dialog({ title: "Detach Regression" }, [
+            h.frame(
+                { title: "Holder" },
+                h.detachBox(
+                    { ref: dbRef, showGrip: true, restoreWhenClosed: true },
+                    h.label(`Detached ${n}`),
+                ),
+            ),
+        ]);
+    const dm = gui.mount(renderDetach(0));
+    dm.root.map();
+    dbRef.current.set("DETACH", null);
+    dm.update(renderDetach(1));
+    dbRef.current.set("RESTORE", null);
+    dm.update(renderDetach(2));
+    dm.destroy();
+}
+
 async function main() {
     await testMountAndReconcile();
     await testFactory();
+    await testExtendedDeclarativeWidgets();
     await testMvuApp();
     console.log("declarative.test.js: PASS");
 }

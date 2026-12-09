@@ -171,15 +171,36 @@ static int gui_offer(
 
 /* --- Typed trampolines per (callback name, C arity) --- */
 
-static int gui_trampoline_action_void(Ihandle* ih)
-{
-    return gui_offer(ih, "ACTION", 0, 0, IUP_DEFAULT);
-}
+#define GUI_TRAMPOLINE_VOID(fn, cb) \
+    static int fn(Ihandle* ih) { return gui_offer(ih, cb, 0, 0, IUP_DEFAULT); }
+#define GUI_TRAMPOLINE_INT(fn, cb) \
+    static int fn(Ihandle* ih, int a) { return gui_offer(ih, cb, (int32_t)a, 0, IUP_DEFAULT); }
+#define GUI_TRAMPOLINE_INT2(fn, cb) \
+    static int fn(Ihandle* ih, int a, int b) { \
+        return gui_offer(ih, cb, (int32_t)a, (int32_t)b, IUP_DEFAULT); \
+    }
+#define GUI_TRAMPOLINE_STR(fn, cb) \
+    static int fn(Ihandle* ih, char* s) { (void)s; return gui_offer(ih, cb, 0, 0, IUP_DEFAULT); }
+#define GUI_TRAMPOLINE_INT_STR(fn, cb) \
+    static int fn(Ihandle* ih, int a, char* s) { \
+        (void)s; return gui_offer(ih, cb, (int32_t)a, 0, IUP_DEFAULT); \
+    }
+#define GUI_TRAMPOLINE_INT2_STR(fn, cb) \
+    static int fn(Ihandle* ih, int a, int b, char* s) { \
+        (void)s; return gui_offer(ih, cb, (int32_t)a, (int32_t)b, IUP_DEFAULT); \
+    }
+#define GUI_TRAMPOLINE_INT3(fn, cb) \
+    static int fn(Ihandle* ih, int a, int b, int c) { \
+        return gui_offer(ih, cb, (int32_t)a, (int32_t)((b & 0xFFFF) | ((c & 0xFFFF) << 16)), IUP_DEFAULT); \
+    }
+#define GUI_TRAMPOLINE_PTR_INT2(fn, cb) \
+    static int fn(Ihandle* ih, Ihandle* other, int x, int y) { \
+        (void)other; return gui_offer(ih, cb, (int32_t)x, (int32_t)y, IUP_DEFAULT); \
+    }
 
-static int gui_trampoline_action_int(Ihandle* ih, int state)
-{
-    return gui_offer(ih, "ACTION", (int32_t)state, 0, IUP_DEFAULT);
-}
+GUI_TRAMPOLINE_VOID(gui_trampoline_action_void, "ACTION")
+GUI_TRAMPOLINE_INT(gui_trampoline_action_int, "ACTION")
+GUI_TRAMPOLINE_STR(gui_trampoline_action_str, "ACTION")
 
 static int gui_trampoline_action_list(Ihandle* ih, char* text, int item, int state)
 {
@@ -187,10 +208,7 @@ static int gui_trampoline_action_list(Ihandle* ih, char* text, int item, int sta
     return gui_offer(ih, "ACTION", (int32_t)item, (int32_t)state, IUP_DEFAULT);
 }
 
-static int gui_trampoline_action_cb(Ihandle* ih)
-{
-    return gui_offer(ih, "ACTION_CB", 0, 0, IUP_DEFAULT);
-}
+GUI_TRAMPOLINE_VOID(gui_trampoline_action_cb, "ACTION_CB")
 
 static int gui_trampoline_close_cb(Ihandle* ih)
 {
@@ -199,31 +217,36 @@ static int gui_trampoline_close_cb(Ihandle* ih)
     return gui_offer(ih, "CLOSE_CB", 0, 0, IUP_IGNORE);
 }
 
-static int gui_trampoline_valuechanged_cb(Ihandle* ih)
-{
-    return gui_offer(ih, "VALUECHANGED_CB", 0, 0, IUP_DEFAULT);
-}
-
-static int gui_trampoline_k_any(Ihandle* ih, int key)
-{
-    return gui_offer(ih, "K_ANY", (int32_t)key, 0, IUP_DEFAULT);
-}
-
-static int gui_trampoline_resize_cb(Ihandle* ih, int width, int height)
-{
-    return gui_offer(ih, "RESIZE_CB", (int32_t)width, (int32_t)height, IUP_DEFAULT);
-}
-
-static int gui_trampoline_dblclick_cb(Ihandle* ih, int item, char* text)
-{
-    (void)text;
-    return gui_offer(ih, "DBLCLICK_CB", (int32_t)item, 0, IUP_DEFAULT);
-}
-
-static int gui_trampoline_tabchangepos_cb(Ihandle* ih, int new_pos, int old_pos)
-{
-    return gui_offer(ih, "TABCHANGEPOS_CB", (int32_t)new_pos, (int32_t)old_pos, IUP_DEFAULT);
-}
+GUI_TRAMPOLINE_VOID(gui_trampoline_valuechanged_cb, "VALUECHANGED_CB")
+GUI_TRAMPOLINE_INT2(gui_trampoline_valuechanged_int2, "VALUECHANGED_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_k_any, "K_ANY")
+GUI_TRAMPOLINE_INT2(gui_trampoline_resize_cb, "RESIZE_CB")
+GUI_TRAMPOLINE_INT_STR(gui_trampoline_dblclick_cb, "DBLCLICK_CB")
+GUI_TRAMPOLINE_INT2(gui_trampoline_tabchangepos_cb, "TABCHANGEPOS_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_openclose_cb, "OPENCLOSE_CB")
+GUI_TRAMPOLINE_PTR_INT2(gui_trampoline_detached_cb, "DETACHED_CB")
+GUI_TRAMPOLINE_PTR_INT2(gui_trampoline_restored_cb, "RESTORED_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_show_cb, "SHOW_CB")
+GUI_TRAMPOLINE_INT2_STR(gui_trampoline_click_cb, "CLICK_CB")
+GUI_TRAMPOLINE_INT2(gui_trampoline_enteritem_cb, "ENTERITEM_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_rightclick_int, "RIGHTCLICK_CB")
+GUI_TRAMPOLINE_INT2(gui_trampoline_rightclick_int2, "RIGHTCLICK_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_sort_cb, "SORT_CB")
+GUI_TRAMPOLINE_INT2(gui_trampoline_selection_cb, "SELECTION_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_branchopen_cb, "BRANCHOPEN_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_branchclose_cb, "BRANCHCLOSE_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_executeleaf_cb, "EXECUTELEAF_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_executebranch_cb, "EXECUTEBRANCH_CB")
+GUI_TRAMPOLINE_INT_STR(gui_trampoline_rename_cb, "RENAME_CB")
+GUI_TRAMPOLINE_INT2(gui_trampoline_togglevalue_cb, "TOGGLEVALUE_CB")
+GUI_TRAMPOLINE_INT2(gui_trampoline_select_cb, "SELECT_CB")
+GUI_TRAMPOLINE_INT2(gui_trampoline_switch_cb, "SWITCH_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_extended_cb, "EXTENDED_CB")
+GUI_TRAMPOLINE_VOID(gui_trampoline_colorupdate_cb, "COLORUPDATE_CB")
+GUI_TRAMPOLINE_VOID(gui_trampoline_cancel_cb, "CANCEL_CB")
+GUI_TRAMPOLINE_INT3(gui_trampoline_trayclick_cb, "TRAYCLICK_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_notify_cb, "NOTIFY_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_dismiss_cb, "DISMISS_CB")
 
 #define GUI_ICALLBACK(fn) ((Icallback)(void (*)(void))(fn))
 
@@ -234,14 +257,19 @@ static Icallback gui_select_trampoline(const char* callback, int32_t kind)
         if (kind == GUI_CB_VOID) return GUI_ICALLBACK(gui_trampoline_action_void);
         if (kind == GUI_CB_INT) return GUI_ICALLBACK(gui_trampoline_action_int);
         if (kind == GUI_CB_LIST_ACTION) return GUI_ICALLBACK(gui_trampoline_action_list);
+        if (kind == GUI_CB_STR) return GUI_ICALLBACK(gui_trampoline_action_str);
         return NULL;
     }
     if (strcmp(callback, "ACTION_CB") == 0 && kind == GUI_CB_VOID)
         return GUI_ICALLBACK(gui_trampoline_action_cb);
     if (strcmp(callback, "CLOSE_CB") == 0 && kind == GUI_CB_CLOSE)
         return GUI_ICALLBACK(gui_trampoline_close_cb);
-    if (strcmp(callback, "VALUECHANGED_CB") == 0 && kind == GUI_CB_VOID)
-        return GUI_ICALLBACK(gui_trampoline_valuechanged_cb);
+    if (strcmp(callback, "VALUECHANGED_CB") == 0)
+    {
+        if (kind == GUI_CB_VOID) return GUI_ICALLBACK(gui_trampoline_valuechanged_cb);
+        if (kind == GUI_CB_INT2) return GUI_ICALLBACK(gui_trampoline_valuechanged_int2);
+        return NULL;
+    }
     if (strcmp(callback, "K_ANY") == 0 && kind == GUI_CB_INT)
         return GUI_ICALLBACK(gui_trampoline_k_any);
     if (strcmp(callback, "RESIZE_CB") == 0 && kind == GUI_CB_INT2)
@@ -250,6 +278,56 @@ static Icallback gui_select_trampoline(const char* callback, int32_t kind)
         return GUI_ICALLBACK(gui_trampoline_dblclick_cb);
     if (strcmp(callback, "TABCHANGEPOS_CB") == 0 && kind == GUI_CB_INT2)
         return GUI_ICALLBACK(gui_trampoline_tabchangepos_cb);
+    if (strcmp(callback, "OPENCLOSE_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_openclose_cb);
+    if (strcmp(callback, "DETACHED_CB") == 0 && kind == GUI_CB_PTR_INT2)
+        return GUI_ICALLBACK(gui_trampoline_detached_cb);
+    if (strcmp(callback, "RESTORED_CB") == 0 && kind == GUI_CB_PTR_INT2)
+        return GUI_ICALLBACK(gui_trampoline_restored_cb);
+    if (strcmp(callback, "SHOW_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_show_cb);
+    if (strcmp(callback, "CLICK_CB") == 0 && kind == GUI_CB_INT2_STR)
+        return GUI_ICALLBACK(gui_trampoline_click_cb);
+    if (strcmp(callback, "ENTERITEM_CB") == 0 && kind == GUI_CB_INT2)
+        return GUI_ICALLBACK(gui_trampoline_enteritem_cb);
+    if (strcmp(callback, "RIGHTCLICK_CB") == 0)
+    {
+        if (kind == GUI_CB_INT) return GUI_ICALLBACK(gui_trampoline_rightclick_int);
+        if (kind == GUI_CB_INT2) return GUI_ICALLBACK(gui_trampoline_rightclick_int2);
+        return NULL;
+    }
+    if (strcmp(callback, "SORT_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_sort_cb);
+    if (strcmp(callback, "SELECTION_CB") == 0 && kind == GUI_CB_INT2)
+        return GUI_ICALLBACK(gui_trampoline_selection_cb);
+    if (strcmp(callback, "BRANCHOPEN_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_branchopen_cb);
+    if (strcmp(callback, "BRANCHCLOSE_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_branchclose_cb);
+    if (strcmp(callback, "EXECUTELEAF_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_executeleaf_cb);
+    if (strcmp(callback, "EXECUTEBRANCH_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_executebranch_cb);
+    if (strcmp(callback, "RENAME_CB") == 0 && kind == GUI_CB_INT_STR)
+        return GUI_ICALLBACK(gui_trampoline_rename_cb);
+    if (strcmp(callback, "TOGGLEVALUE_CB") == 0 && kind == GUI_CB_INT2)
+        return GUI_ICALLBACK(gui_trampoline_togglevalue_cb);
+    if (strcmp(callback, "SELECT_CB") == 0 && kind == GUI_CB_INT2)
+        return GUI_ICALLBACK(gui_trampoline_select_cb);
+    if (strcmp(callback, "SWITCH_CB") == 0 && kind == GUI_CB_INT2)
+        return GUI_ICALLBACK(gui_trampoline_switch_cb);
+    if (strcmp(callback, "EXTENDED_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_extended_cb);
+    if (strcmp(callback, "COLORUPDATE_CB") == 0 && kind == GUI_CB_VOID)
+        return GUI_ICALLBACK(gui_trampoline_colorupdate_cb);
+    if (strcmp(callback, "CANCEL_CB") == 0 && kind == GUI_CB_VOID)
+        return GUI_ICALLBACK(gui_trampoline_cancel_cb);
+    if (strcmp(callback, "TRAYCLICK_CB") == 0 && kind == GUI_CB_INT3)
+        return GUI_ICALLBACK(gui_trampoline_trayclick_cb);
+    if (strcmp(callback, "NOTIFY_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_notify_cb);
+    if (strcmp(callback, "DISMISS_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_dismiss_cb);
     return NULL;
 }
 

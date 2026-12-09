@@ -173,6 +173,203 @@ async function main() {
     assert.strictEqual(resizeDlg.get("USERSIZE"), undefined);
     resizeDlg.destroy();
 
+    // Auto min size must also grow a dialog immediately on show() if its initial size is smaller
+    // than its content's computed MINSIZE (rather than staying clipped until first user resize).
+    const smallDlg = gui.dialog({
+        title: "Too Small Initial",
+        size: "120x80",
+        minSize: "340x240",
+        children: [gui.vbox([gui.label("Needs room")], { margin: "12x12" })],
+    });
+    smallDlg.show();
+    const [srw, srh] = smallDlg.get("RASTERSIZE").split("x").map(Number);
+    const [smw, smh] = smallDlg.get("MINSIZE").split("x").map(Number);
+    assert.ok(srw >= smw && srh >= smh, `expected ${srw}x${srh} >= ${smw}x${smh} immediately`);
+    assert.strictEqual(smallDlg.get("USERSIZE"), undefined);
+    smallDlg.destroy();
+
+    // 5b. Extended IUP widgets (23 newly wrapped containers, controls, dialogs, and utilities)
+    const z1 = gui.label("Card 1");
+    const z2 = gui.label("Card 2");
+    const zb = gui.zbox([z1, z2], { valuePos: 1 });
+    assert.strictEqual(zb.kind, "zbox");
+    assert.strictEqual(zb.valuePos, "1");
+
+    const rad = gui.radio(gui.vbox([gui.toggle("A"), gui.toggle("B")]));
+    assert.strictEqual(rad.kind, "radio");
+
+    const exp = gui.expander(gui.label("Details"), {
+        title: "More",
+        state: "close",
+        barPosition: "top",
+        onOpenClose: () => {},
+    });
+    assert.strictEqual(exp.state, "close");
+    assert.strictEqual(exp.barPosition, "top");
+    assert.throws(() => {
+        exp.state = "invalid";
+    }, TypeError);
+
+    const mb = gui.multiBox([gui.button("1"), gui.button("2")], {
+        orientation: "horizontal",
+        gapHoriz: 8,
+        gapVert: 4,
+        margin: "6x6",
+    });
+    assert.strictEqual(mb.kind, "multiBox");
+    assert.strictEqual(mb.gapHoriz, "8");
+
+    const cb = gui.cbox([gui.label("Pinned", { cx: 10, cy: 20 })]);
+    assert.strictEqual(cb.kind, "cbox");
+
+    const sb = gui.sbox(gui.label("Pane"), { direction: "east", barSize: 6, showGrip: true });
+    assert.strictEqual(sb.direction, "east");
+    assert.strictEqual(sb.showGrip, true);
+
+    const bg = gui.backgroundBox(gui.label("Tinted"), { bgColor: "240 240 245", border: true });
+    assert.strictEqual(bg.kind, "backgroundBox");
+
+    const db = gui.detachBox(gui.label("Dockable"), {
+        orientation: "vertical",
+        onDetached: () => {},
+        onRestored: () => {},
+    });
+    assert.strictEqual(db.kind, "detachBox");
+
+    const popAnchor = gui.button("Anchor");
+    const pop = gui.popover(gui.label("Tip content"), {
+        anchor: popAnchor,
+        placement: "bottom",
+        arrow: true,
+        autoHide: true,
+        onShow: () => {},
+    });
+    assert.strictEqual(pop.placement, "bottom");
+
+    const lnk = gui.link("https://example.com", "Example", { onClick: () => {} });
+    assert.strictEqual(lnk.url, "https://example.com");
+    assert.strictEqual(lnk.title, "Example");
+
+    const dp = gui.datePick({ value: "2026/12/09", onChange: () => {} });
+    assert.strictEqual(dp.kind, "datePick");
+
+    const cal = gui.calendar({ value: "2026/12/09", onChange: () => {} });
+    assert.strictEqual(cal.kind, "calendar");
+
+    const tr = gui.tree({
+        addExpanded: true,
+        showRename: true,
+        onSelect: () => {},
+        onBranchOpen: () => {},
+        onExecuteLeaf: () => {},
+    });
+    assert.strictEqual(tr.kind, "tree");
+    assert.strictEqual(tr.addExpanded, true);
+
+    const tbl = gui.table({
+        headers: ["Name", "Score"],
+        rows: [
+            ["Alice", 100],
+            ["Bob", 95],
+        ],
+        selectionMode: "single",
+        showGrid: true,
+        sortable: true,
+        alternateRows: true,
+        onClick: () => {},
+        onSelect: () => {},
+        onSort: () => {},
+        onChange: () => {},
+    });
+    assert.strictEqual(tbl.numcol, "2");
+    assert.strictEqual(tbl.numlin, "2");
+    assert.strictEqual(tbl.getId("TITLE", 1), "Name");
+    assert.strictEqual(tbl.getId2("IDVALUE", 2, 1), "Bob");
+    assert.strictEqual(tbl.getId2("IDVALUE", 1, 2), "100");
+    assert.strictEqual(tbl.selectionMode, "single");
+
+    const dl = gui.dial({ orientation: "circular", value: 0.5, density: 0.2, onChange: () => {} });
+    assert.strictEqual(dl.orientation, "circular");
+
+    const cbar = gui.colorBar({
+        orientation: "horizontal",
+        numCells: 8,
+        numParts: 2,
+        squared: true,
+        onSelect: () => {},
+    });
+    assert.strictEqual(cbar.numCells, "8");
+
+    const cbr = gui.colorBrowser({ rgb: "37 99 235", onChange: () => {} });
+    assert.strictEqual(cbr.rgb, "37 99 235");
+
+    const extDlg = gui.dialog({
+        title: "Extended Widgets",
+        children: [
+            zb,
+            rad,
+            exp,
+            mb,
+            cb,
+            sb,
+            bg,
+            db,
+            popAnchor,
+            lnk,
+            dp,
+            cal,
+            tr,
+            tbl,
+            dl,
+            cbar,
+            cbr,
+        ],
+    });
+    assert.strictEqual(extDlg.map(), 0);
+    tr.setId("TITLE", 0, "Root");
+    tr.setId("ADDLEAF", 0, "Leaf 1");
+    assert.strictEqual(tr.getId("TITLE", 0), "Root");
+    pop.destroy();
+    extDlg.destroy();
+
+    const cdlg = gui.colorDialog({ title: "Pick Color", value: "255 0 128", showAlpha: true });
+    assert.strictEqual(cdlg.title, "Pick Color");
+    cdlg.destroy();
+
+    const fontDlg = gui.fontDialog({ title: "Pick Font", value: "Helvetica, 14" });
+    assert.strictEqual(fontDlg.title, "Pick Font");
+    fontDlg.destroy();
+
+    const pdlg = gui.progressDialog({
+        title: "Working",
+        description: "Step 1",
+        totalCount: 10,
+        count: 3,
+        onCancel: () => {},
+    });
+    assert.strictEqual(pdlg.totalCount, "10");
+    assert.strictEqual(pdlg.count, "3");
+    pdlg.destroy();
+
+    const clip = gui.clipboard();
+    assert.strictEqual(clip.kind, "clipboard");
+    clip.destroy();
+
+    const trIcon = gui.tray({ title: "Onde", tip: "Onde Tray", onClick: () => {} });
+    assert.strictEqual(trIcon.tip, "Onde Tray");
+    trIcon.destroy();
+
+    const notif = gui.notify({
+        title: "Build Done",
+        body: "All tests passed",
+        silent: true,
+        onAction: () => {},
+        onDismiss: () => {},
+    });
+    assert.strictEqual(notif.title, "Build Done");
+    assert.strictEqual(notif.body, "All tests passed");
+    notif.destroy();
+
     // 6. Unified single dispatcher: Msg enum + inline closures + off() + quit() from handler
     const Msg = gui.enum("Msg", { TickMsg: 1 });
     let msgTicks = 0;

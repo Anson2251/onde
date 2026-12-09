@@ -8,7 +8,7 @@
 - **Package format:** `onde-plugin/1` (`.tar.zst` archive installed via `tuckbox plugin`)
 - **Permission gate:** `--allow-ffi` + `--allow-fs-read=<project>` when running with `--permission`
 - **Design record:** [ADR-0017](adr/0017-gui-plugin.md) · [gui-plugin-plan.md](gui-plugin-plan.md)
-- **Widget reference:** [docs/gui-widgets.md](gui-widgets.md) (all 25 widgets, props, enums, events, and examples)
+- **Widget reference:** [docs/gui-widgets.md](gui-widgets.md) (all 48 widgets, props, enums, events, and examples)
 - **Beginner tutorial:** [docs/gui-guide.md](gui-guide.md) (step-by-step introduction to MVU and `gui.factory`) · [examples/gui-todo/](../examples/gui-todo/README.md)
 
 ## Platform Status
@@ -175,10 +175,10 @@ See [docs/gui-widgets.md](gui-widgets.md) for the complete widget-by-widget refe
 
 | Category | Constructors |
 | --- | --- |
-| **Containers & layout** | `dialog`, `vbox`, `hbox`, `grid`, `frame`, `scroll`, `tabs`, `split`, `fill`, `space` |
-| **Controls** | `label`, `button`, `text`, `toggle`, `list`, `progress`, `slider`, `separator` |
-| **Menus & system dialogs** | `menu`, `submenu`, `item`, `menuSeparator`, `fileDialog`, `messageDialog` |
-| **Non-visual** | `timer` |
+| **Containers & layout** | `dialog`, `vbox`, `hbox`, `grid`, `zbox`, `multiBox`, `cbox`, `radio`, `frame`, `scroll`, `expander`, `sbox`, `backgroundBox`, `detachBox`, `popover`, `tabs`, `split`, `fill`, `space` |
+| **Controls** | `label`, `button`, `text`, `toggle`, `list`, `progress`, `slider`, `separator`, `link`, `datePick`, `calendar`, `tree`, `table`, `dial`, `colorBar`, `colorBrowser` |
+| **Menus & system dialogs** | `menu`, `submenu`, `item`, `menuSeparator`, `fileDialog`, `messageDialog`, `colorDialog`, `fontDialog`, `progressDialog` |
+| **System & non-visual** | `timer`, `clipboard`, `tray`, `notify` |
 
 Every widget returns a `Proxy` over `Element`:
 - Methods: `.get(attr)`, `.set(attr, value)`, `.on(event, fnOrMsg)`, `.off(event)`,

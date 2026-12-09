@@ -84,6 +84,44 @@ const ORIENTATION_SPEC = makeStringEnum("Orientation", [
     ["Vertical", "vertical", "VERTICAL"],
 ]);
 
+const DIAL_ORIENTATION_SPEC = makeStringEnum("DialOrientation", [
+    ["Horizontal", "horizontal", "HORIZONTAL"],
+    ["Vertical", "vertical", "VERTICAL"],
+    ["Circular", "circular", "CIRCULAR"],
+]);
+
+const EXPANDER_STATE_SPEC = makeStringEnum("ExpanderState", [
+    ["Open", "open", "OPEN"],
+    ["Close", "close", "CLOSE"],
+]);
+
+const BAR_POSITION_SPEC = makeStringEnum("BarPosition", [
+    ["Top", "top", "TOP"],
+    ["Bottom", "bottom", "BOTTOM"],
+    ["Left", "left", "LEFT"],
+    ["Right", "right", "RIGHT"],
+]);
+
+const DIRECTION_SPEC = makeStringEnum("Direction", [
+    ["North", "north", "NORTH"],
+    ["South", "south", "SOUTH"],
+    ["East", "east", "EAST"],
+    ["West", "west", "WEST"],
+]);
+
+const SELECTION_MODE_SPEC = makeStringEnum("SelectionMode", [
+    ["None", "none", "NONE"],
+    ["Single", "single", "SINGLE"],
+    ["Multiple", "multiple", "MULTIPLE"],
+]);
+
+const PLACEMENT_SPEC = makeStringEnum("Placement", [
+    ["Top", "top", "TOP"],
+    ["Bottom", "bottom", "BOTTOM"],
+    ["Left", "left", "LEFT"],
+    ["Right", "right", "RIGHT"],
+]);
+
 const DIALOG_TYPE_SPEC = makeStringEnum("DialogType", [
     ["Open", "open", "OPEN"],
     ["Save", "save", "SAVE"],
@@ -112,12 +150,22 @@ const ATTR_SPECS = {
     ORIENTATION: [ORIENTATION_SPEC],
     DIALOGTYPE: [DIALOG_TYPE_SPEC, MESSAGE_TYPE_SPEC],
     BUTTONS: [MESSAGE_BUTTONS_SPEC],
+    BARPOSITION: [BAR_POSITION_SPEC],
+    DIRECTION: [DIRECTION_SPEC],
+    SELECTIONMODE: [SELECTION_MODE_SPEC],
+    PLACEMENT: [PLACEMENT_SPEC],
 };
 
 function specsFor(attr, widgetKind) {
     if (attr === "DIALOGTYPE") {
         if (widgetKind === "fileDialog") return [DIALOG_TYPE_SPEC];
         if (widgetKind === "messageDialog") return [MESSAGE_TYPE_SPEC];
+    }
+    if (attr === "ORIENTATION" && widgetKind === "dial") {
+        return [DIAL_ORIENTATION_SPEC];
+    }
+    if (attr === "STATE" && widgetKind === "expander") {
+        return [EXPANDER_STATE_SPEC];
     }
     return ATTR_SPECS[attr] || null;
 }
@@ -170,6 +218,12 @@ module.exports = {
     Expand: EXPAND_SPEC.values,
     Resize: RESIZE_SPEC.values,
     Orientation: ORIENTATION_SPEC.values,
+    DialOrientation: DIAL_ORIENTATION_SPEC.values,
+    ExpanderState: EXPANDER_STATE_SPEC.values,
+    BarPosition: BAR_POSITION_SPEC.values,
+    Direction: DIRECTION_SPEC.values,
+    SelectionMode: SELECTION_MODE_SPEC.values,
+    Placement: PLACEMENT_SPEC.values,
     DialogType: DIALOG_TYPE_SPEC.values,
     MessageType: MESSAGE_TYPE_SPEC.values,
     MessageButtons: MESSAGE_BUTTONS_SPEC.values,

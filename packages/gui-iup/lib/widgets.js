@@ -8,6 +8,12 @@ const {
     Expand,
     Resize,
     Orientation,
+    DialOrientation,
+    ExpanderState,
+    BarPosition,
+    Direction,
+    SelectionMode,
+    Placement,
     DialogType,
     MessageType,
     MessageButtons,
@@ -57,6 +63,40 @@ const TYPED_PROPS = {
     visibleColumns: { attr: "VISIBLECOLUMNS" },
     visibleLines: { attr: "VISIBLELINES" },
     message: { attr: "VALUE" },
+    valuePos: { attr: "VALUEPOS" },
+    barSize: { attr: "BARSIZE" },
+    color: { attr: "COLOR" },
+    bgColor: { attr: "BGCOLOR" },
+    fgColor: { attr: "FGCOLOR" },
+    backColor: { attr: "BACKCOLOR" },
+    offsetX: { attr: "OFFSETX" },
+    offsetY: { attr: "OFFSETY" },
+    gapHoriz: { attr: "GAPHORIZ" },
+    gapVert: { attr: "GAPVERT" },
+    url: { attr: "URL" },
+    minDate: { attr: "MINDATE" },
+    maxDate: { attr: "MAXDATE" },
+    order: { attr: "ORDER" },
+    separator: { attr: "SEPARATOR" },
+    numlin: { attr: "NUMLIN" },
+    numcol: { attr: "NUMCOL" },
+    density: { attr: "DENSITY" },
+    rgb: { attr: "RGB" },
+    hsi: { attr: "HSI" },
+    numCells: { attr: "NUM_CELLS" },
+    numParts: { attr: "NUM_PARTS" },
+    alpha: { attr: "ALPHA" },
+    valueHex: { attr: "VALUEHEX" },
+    previewText: { attr: "PREVIEWTEXT" },
+    description: { attr: "DESCRIPTION" },
+    totalCount: { attr: "TOTALCOUNT" },
+    count: { attr: "COUNT" },
+    percent: { attr: "PERCENT" },
+    body: { attr: "BODY" },
+    icon: { attr: "ICON" },
+    timeout: { attr: "TIMEOUT" },
+    cx: { attr: "CX" },
+    cy: { attr: "CY" },
 
     // Validated enum attributes
     align: { attr: "ALIGNMENT" },
@@ -65,6 +105,11 @@ const TYPED_PROPS = {
     buttons: { attr: "BUTTONS" },
     dialogType: { attr: "DIALOGTYPE" },
     type: { attr: "DIALOGTYPE" },
+    state: { attr: "STATE" },
+    barPosition: { attr: "BARPOSITION" },
+    direction: { attr: "DIRECTION" },
+    selectionMode: { attr: "SELECTIONMODE" },
+    placement: { attr: "PLACEMENT" },
 
     // Boolean attributes (read as boolean, write as boolean)
     visible: { attr: "VISIBLE", bool: true },
@@ -81,6 +126,27 @@ const TYPED_PROPS = {
     marquee: { attr: "MARQUEE", bool: true },
     run: { attr: "RUN", bool: true },
     checked: { attr: "VALUE", onOff: true },
+    border: { attr: "BORDER", bool: true },
+    showGrip: { attr: "SHOWGRIP", bool: true },
+    restoreWhenClosed: { attr: "RESTOREWHENCLOSED", bool: true },
+    arrow: { attr: "ARROW", bool: true },
+    autoHide: { attr: "AUTOHIDE", bool: true },
+    weekNumbers: { attr: "WEEKNUMBERS", bool: true },
+    addExpanded: { attr: "ADDEXPANDED", bool: true },
+    showRename: { attr: "SHOWRENAME", bool: true },
+    showToggle: { attr: "SHOWTOGGLE", bool: true },
+    showGrid: { attr: "SHOWGRID", bool: true },
+    editable: { attr: "EDITABLE", bool: true },
+    sortable: { attr: "SORTABLE", bool: true },
+    alternateRows: { attr: "ALTERNATEROWS", bool: true },
+    stretchLast: { attr: "STRETCHLAST", bool: true },
+    flat: { attr: "FLAT", bool: true },
+    squared: { attr: "SQUARED", bool: true },
+    showSecondary: { attr: "SHOW_SECONDARY", bool: true },
+    showAlpha: { attr: "SHOWALPHA", bool: true },
+    showColorTable: { attr: "SHOWCOLORTABLE", bool: true },
+    silent: { attr: "SILENT", bool: true },
+    textAvailable: { attr: "TEXTAVAILABLE", bool: true },
 };
 
 function setAttribute(el, name, value) {
@@ -92,14 +158,26 @@ function setAttribute(el, name, value) {
     const encoded = encodeAttribute(attribute, value, el.kind);
     symbols.IupStoreAttribute(el.handle, attribute, encoded);
 
+    if (el.kind === "dialog" && attribute === "MINSIZE") {
+        el.explicitMinSize = parseWxH(encoded);
+        symbols.IupStoreAttribute(
+            el.handle,
+            "_ONDE_EXPLICIT_MINSIZE",
+            el.explicitMinSize ? `${el.explicitMinSize[0]}x${el.explicitMinSize[1]}` : "1x1",
+        );
+    }
+    if (el.kind === "dialog" && attribute === "MAXSIZE") {
+        el.explicitMaxSize = encoded;
+    }
+
     if (IS_DARWIN) {
-        if (attribute === "FONT" || attribute === "ALIGNMENT") {
+        if (attribute === "FONT" || attribute === "ALIGNMENT" || attribute === "FGCOLOR") {
             el.styles.set(attribute, encoded);
         }
         // IUP's Cocoa label driver resets attributed string styling on TITLE updates;
-        // clearing then re-applying cached FONT/ALIGNMENT preserves the style.
+        // clearing then re-applying cached FONT/ALIGNMENT/FGCOLOR preserves the style.
         if (attribute === "TITLE" && el.kind === "label") {
-            for (const style of ["FONT", "ALIGNMENT"]) {
+            for (const style of ["FONT", "ALIGNMENT", "FGCOLOR"]) {
                 const saved = el.styles.get(style);
                 if (saved === undefined) continue;
                 symbols.IupStoreAttribute(el.handle, style, null);
@@ -143,6 +221,13 @@ function applyAutoMinSize(el) {
     if (el.explicitMinSize) {
         minW = Math.max(minW, el.explicitMinSize[0]);
         minH = Math.max(minH, el.explicitMinSize[1]);
+        symbols.IupStoreAttribute(
+            el.handle,
+            "_ONDE_EXPLICIT_MINSIZE",
+            `${el.explicitMinSize[0]}x${el.explicitMinSize[1]}`,
+        );
+    } else {
+        symbols.IupStoreAttribute(el.handle, "_ONDE_EXPLICIT_MINSIZE", "1x1");
     }
 
     const next = `${minW}x${minH}`;
@@ -152,6 +237,23 @@ function applyAutoMinSize(el) {
     symbols.IupStoreAttribute(el.handle, "MINSIZE", next);
     if (el.explicitMaxSize) {
         symbols.IupStoreAttribute(el.handle, "MAXSIZE", el.explicitMaxSize);
+    }
+
+    // If the dialog is currently smaller than its computed minimum size (e.g. initial `size` was
+    // smaller than content, or dynamic content grew), grow it immediately rather than staying
+    // clipped until the user's first resize drag.
+    if (raster[0] < minW || raster[1] < minH) {
+        const targetW = Math.max(raster[0], minW);
+        const targetH = Math.max(raster[1], minH);
+        symbols.IupStoreAttribute(el.handle, "RASTERSIZE", `${targetW}x${targetH}`);
+        symbols.IupRefresh(el.handle);
+        // Clear USERSIZE again so shrinking later reflows down to MINSIZE, and re-apply
+        // MINSIZE/MAXSIZE because IupRefresh resets [NSWindow setContentMinSize:] on Cocoa.
+        symbols.IupStoreAttribute(el.handle, "USERSIZE", null);
+        symbols.IupStoreAttribute(el.handle, "MINSIZE", next);
+        if (el.explicitMaxSize) {
+            symbols.IupStoreAttribute(el.handle, "MAXSIZE", el.explicitMaxSize);
+        }
     }
 }
 
@@ -164,12 +266,33 @@ function setTypedProperty(el, key, value) {
         setListItems(el, value);
         return;
     }
-    if (key === "menu" && el.kind === "dialog") {
+    if (key === "headers" && el.kind === "table") {
+        setTableHeaders(el, value);
+        return;
+    }
+    if (key === "rows" && el.kind === "table") {
+        setTableRows(el, value);
+        return;
+    }
+    if (key === "text" && el.kind === "clipboard") {
+        setAttribute(el, "TEXT", value);
+        return;
+    }
+    if (key === "menu" && (el.kind === "dialog" || el.kind === "tray")) {
         if (value === null || value === undefined) {
             symbols.IupSetAttributeHandle(el.handle, "MENU", null);
         } else {
-            const menuEl = ensureElement(value, "dialog menu");
+            const menuEl = ensureElement(value, `${el.kind} menu`);
             symbols.IupSetAttributeHandle(el.handle, "MENU", menuEl.handle);
+        }
+        return;
+    }
+    if (key === "anchor" && el.kind === "popover") {
+        if (value === null || value === undefined) {
+            symbols.IupSetAttributeHandle(el.handle, "ANCHOR", null);
+        } else {
+            const anchorEl = ensureElement(value, "popover anchor");
+            symbols.IupSetAttributeHandle(el.handle, "ANCHOR", anchorEl.handle);
         }
         return;
     }
@@ -211,6 +334,11 @@ function setTypedProperty(el, key, value) {
         const nextStr = value === null || value === undefined ? "" : String(value);
         if (getAttribute(el, "VALUE") === nextStr) return;
     }
+    if (key === "rgb" && el.kind === "colorBrowser") {
+        // Avoid redundant HSI wheel re-rendering when MVU echoes back the current RGB value.
+        const nextStr = value === null || value === undefined ? "" : String(value);
+        if (getAttribute(el, "RGB") === nextStr) return;
+    }
 
     if (key === "minSize" && el.kind === "dialog") {
         el.explicitMinSize = value === null || value === undefined ? null : parseWxH(String(value));
@@ -219,12 +347,23 @@ function setTypedProperty(el, key, value) {
         el.explicitMaxSize = value === null || value === undefined ? null : String(value);
     }
 
-    if (key === "margin" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")) {
+    if (
+        key === "margin" &&
+        (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid" || el.kind === "multiBox")
+    ) {
         setAttribute(el, "NMARGIN", value);
         return;
     }
     if (key === "gap" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")) {
         setAttribute(el, "NGAP", value);
+        return;
+    }
+    if (key === "gapHoriz" && el.kind === "multiBox") {
+        setAttribute(el, "NGAPHORIZ", value);
+        return;
+    }
+    if (key === "gapVert" && el.kind === "multiBox") {
+        setAttribute(el, "NGAPVERT", value);
         return;
     }
 
@@ -235,19 +374,65 @@ function setTypedProperty(el, key, value) {
 }
 
 function getTypedProperty(el, key) {
+    if (key === "text" && el.kind === "clipboard") {
+        return getAttribute(el, "TEXT");
+    }
     const spec = TYPED_PROPS[key];
     if (!spec) return undefined;
     const attr =
-        key === "margin" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")
+        key === "margin" &&
+        (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid" || el.kind === "multiBox")
             ? "NMARGIN"
             : key === "gap" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")
               ? "NGAP"
-              : spec.attr;
+              : key === "gapHoriz" && el.kind === "multiBox"
+                ? "NGAPHORIZ"
+                : key === "gapVert" && el.kind === "multiBox"
+                  ? "NGAPVERT"
+                  : spec.attr;
     const val = getAttribute(el, attr);
     if (spec.onOff) return val === "ON";
     if (spec.enumBool) return val === Resize.Yes;
     if (spec.bool) return val === "YES";
     return val;
+}
+
+function setTableHeaders(el, headers) {
+    if (!Array.isArray(headers)) {
+        throw new TypeError("table headers must be an array");
+    }
+    symbols.IupStoreAttribute(el.handle, "NUMCOL", String(headers.length));
+    for (let c = 0; c < headers.length; c++) {
+        symbols.IupSetStrAttributeId(el.handle, "TITLE", c + 1, String(headers[c]));
+    }
+}
+
+function setTableRows(el, rows) {
+    if (!Array.isArray(rows)) {
+        throw new TypeError("table rows must be an array of row arrays");
+    }
+    let maxCols = Number(symbols.IupGetAttribute(el.handle, "NUMCOL") || 0);
+    for (const row of rows) {
+        if (Array.isArray(row) && row.length > maxCols) maxCols = row.length;
+    }
+    if (maxCols > 0) {
+        symbols.IupStoreAttribute(el.handle, "NUMCOL", String(maxCols));
+    }
+    symbols.IupStoreAttribute(el.handle, "NUMLIN", String(rows.length));
+    for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        if (!Array.isArray(row)) continue;
+        for (let c = 0; c < row.length; c++) {
+            const cell = row[c];
+            symbols.IupSetStrAttributeId2(
+                el.handle,
+                "IDVALUE",
+                r + 1,
+                c + 1,
+                cell === null || cell === undefined ? "" : String(cell),
+            );
+        }
+    }
 }
 
 function setListItems(el, items) {
@@ -280,6 +465,37 @@ class Element {
 
     get(name) {
         return getAttribute(this, name);
+    }
+
+    setId(name, id, value) {
+        symbols.IupSetStrAttributeId(
+            this.handle,
+            String(name).toUpperCase(),
+            id,
+            value === null || value === undefined ? null : String(value),
+        );
+        return this;
+    }
+
+    getId(name, id) {
+        const raw = symbols.IupGetAttributeId(this.handle, String(name).toUpperCase(), id);
+        return raw === null ? undefined : raw;
+    }
+
+    setId2(name, row, col, value) {
+        symbols.IupSetStrAttributeId2(
+            this.handle,
+            String(name).toUpperCase(),
+            row,
+            col,
+            value === null || value === undefined ? null : String(value),
+        );
+        return this;
+    }
+
+    getId2(name, row, col) {
+        const raw = symbols.IupGetAttributeId2(this.handle, String(name).toUpperCase(), row, col);
+        return raw === null ? undefined : raw;
     }
 
     on(event, handler) {
@@ -430,8 +646,12 @@ function applyCommonOptions(el, opts) {
     if (opts.align !== undefined) setTypedProperty(el, "align", opts.align);
     if (opts.visible !== undefined) setTypedProperty(el, "visible", opts.visible);
     if (opts.active !== undefined) setTypedProperty(el, "active", opts.active);
+    if (opts.fgColor !== undefined) setTypedProperty(el, "fgColor", opts.fgColor);
+    if (opts.bgColor !== undefined) setTypedProperty(el, "bgColor", opts.bgColor);
     if (opts.tip !== undefined) setTypedProperty(el, "tip", opts.tip);
     if (opts.tabTitle !== undefined) setTypedProperty(el, "tabTitle", opts.tabTitle);
+    if (opts.cx !== undefined) setTypedProperty(el, "cx", opts.cx);
+    if (opts.cy !== undefined) setTypedProperty(el, "cy", opts.cy);
     if (opts.onKey !== undefined) attachEvent(el, "key", opts.onKey);
 }
 
@@ -569,6 +789,126 @@ function space(options) {
     return el;
 }
 
+function zbox(children, options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(
+        symbols.IupZbox(...varargsChildren(children || [], "zbox", true)),
+        "zbox",
+    );
+    applyCommonOptions(el, opts);
+    if (opts.valuePos !== undefined) setTypedProperty(el, "valuePos", opts.valuePos);
+    if (opts.value !== undefined) setTypedProperty(el, "value", opts.value);
+    return el;
+}
+
+function radio(child, options) {
+    open();
+    const childHandle = child ? unwrapElement(child, "radio child").handle : null;
+    const el = wrapElement(symbols.IupRadio(childHandle), "radio");
+    applyCommonOptions(el, options);
+    return el;
+}
+
+function expander(child, options) {
+    open();
+    const opts = options || {};
+    const childHandle = child ? unwrapElement(child, "expander child").handle : null;
+    const el = wrapElement(symbols.IupExpander(childHandle), "expander");
+    applyCommonOptions(el, opts);
+    if (opts.title !== undefined) setTypedProperty(el, "title", opts.title);
+    if (opts.state !== undefined) setTypedProperty(el, "state", opts.state);
+    if (opts.barPosition !== undefined) setTypedProperty(el, "barPosition", opts.barPosition);
+    if (opts.barSize !== undefined) setTypedProperty(el, "barSize", opts.barSize);
+    if (opts.onAction !== undefined) attachEvent(el, "action", opts.onAction);
+    if (opts.onToggle !== undefined) attachEvent(el, "action", opts.onToggle);
+    if (opts.onOpenClose !== undefined) attachEvent(el, "openclose", opts.onOpenClose);
+    return el;
+}
+
+function multiBox(children, options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(
+        symbols.IupMultiBox(...varargsChildren(children || [], "multiBox", true)),
+        "multiBox",
+    );
+    applyCommonOptions(el, opts);
+    if (opts.orientation !== undefined) setTypedProperty(el, "orientation", opts.orientation);
+    if (opts.margin !== undefined) setTypedProperty(el, "margin", opts.margin);
+    if (opts.gapHoriz !== undefined) setTypedProperty(el, "gapHoriz", opts.gapHoriz);
+    if (opts.gapVert !== undefined) setTypedProperty(el, "gapVert", opts.gapVert);
+    return el;
+}
+
+function cbox(children, options) {
+    open();
+    const el = wrapElement(
+        symbols.IupCbox(...varargsChildren(children || [], "cbox", true)),
+        "cbox",
+    );
+    applyCommonOptions(el, options);
+    return el;
+}
+
+function sbox(child, options) {
+    open();
+    const opts = options || {};
+    const childHandle = child ? unwrapElement(child, "sbox child").handle : null;
+    const el = wrapElement(symbols.IupSbox(childHandle), "sbox");
+    applyCommonOptions(el, opts);
+    if (opts.direction !== undefined) setTypedProperty(el, "direction", opts.direction);
+    if (opts.color !== undefined) setTypedProperty(el, "color", opts.color);
+    if (opts.barSize !== undefined) setTypedProperty(el, "barSize", opts.barSize);
+    if (opts.showGrip !== undefined) setTypedProperty(el, "showGrip", opts.showGrip);
+    return el;
+}
+
+function backgroundBox(child, options) {
+    open();
+    const opts = options || {};
+    const childHandle = child ? unwrapElement(child, "backgroundBox child").handle : null;
+    const el = wrapElement(symbols.IupBackgroundBox(childHandle), "backgroundBox");
+    applyCommonOptions(el, opts);
+    if (opts.bgColor !== undefined) setTypedProperty(el, "bgColor", opts.bgColor);
+    if (opts.backColor !== undefined) setTypedProperty(el, "backColor", opts.backColor);
+    if (opts.border !== undefined) setTypedProperty(el, "border", opts.border);
+    return el;
+}
+
+function detachBox(child, options) {
+    open();
+    const opts = options || {};
+    const childHandle = child ? unwrapElement(child, "detachBox child").handle : null;
+    const el = wrapElement(symbols.IupDetachBox(childHandle), "detachBox");
+    applyCommonOptions(el, opts);
+    if (opts.orientation !== undefined) setTypedProperty(el, "orientation", opts.orientation);
+    if (opts.color !== undefined) setTypedProperty(el, "color", opts.color);
+    if (opts.barSize !== undefined) setTypedProperty(el, "barSize", opts.barSize);
+    if (opts.showGrip !== undefined) setTypedProperty(el, "showGrip", opts.showGrip);
+    if (opts.restoreWhenClosed !== undefined)
+        setTypedProperty(el, "restoreWhenClosed", opts.restoreWhenClosed);
+    if (opts.onDetached !== undefined) attachEvent(el, "detached", opts.onDetached);
+    if (opts.onRestored !== undefined) attachEvent(el, "restored", opts.onRestored);
+    return el;
+}
+
+function popover(child, options) {
+    open();
+    const opts = options || {};
+    const childHandle = child ? unwrapElement(child, "popover child").handle : null;
+    const el = wrapElement(symbols.IupPopover(childHandle), "popover");
+    applyCommonOptions(el, opts);
+    if (opts.anchor !== undefined) setTypedProperty(el, "anchor", opts.anchor);
+    if (opts.placement !== undefined) setTypedProperty(el, "placement", opts.placement);
+    if (opts.arrow !== undefined) setTypedProperty(el, "arrow", opts.arrow);
+    if (opts.autoHide !== undefined) setTypedProperty(el, "autoHide", opts.autoHide);
+    if (opts.offsetX !== undefined) setTypedProperty(el, "offsetX", opts.offsetX);
+    if (opts.offsetY !== undefined) setTypedProperty(el, "offsetY", opts.offsetY);
+    if (opts.onShow !== undefined) attachEvent(el, "show", opts.onShow);
+    return el;
+}
+
 // --- Controls ---
 
 function label(text, options) {
@@ -673,6 +1013,141 @@ function separator() {
     return wrapElement(symbols.IupSeparator(), "separator");
 }
 
+function link(url, title, options) {
+    open();
+    let opts = options;
+    let linkTitle = title;
+    if (typeof title === "object" && title !== null) {
+        opts = title;
+        linkTitle = opts.title !== undefined ? opts.title : opts.text;
+    }
+    const o = opts || {};
+    const urlStr = url === undefined || url === null ? "" : String(url);
+    const titleStr = linkTitle === undefined || linkTitle === null ? urlStr : String(linkTitle);
+    const el = wrapElement(symbols.IupLink(urlStr, titleStr), "link");
+    applyCommonOptions(el, o);
+    if (o.onClick !== undefined) attachEvent(el, "click", o.onClick);
+    return el;
+}
+
+function datePick(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupDatePick(), "datePick");
+    applyCommonOptions(el, opts);
+    if (opts.value !== undefined) setTypedProperty(el, "value", opts.value);
+    if (opts.minDate !== undefined) setTypedProperty(el, "minDate", opts.minDate);
+    if (opts.maxDate !== undefined) setTypedProperty(el, "maxDate", opts.maxDate);
+    if (opts.order !== undefined) setTypedProperty(el, "order", opts.order);
+    if (opts.separator !== undefined) setTypedProperty(el, "separator", opts.separator);
+    if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
+    return el;
+}
+
+function calendar(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupCalendar(), "calendar");
+    applyCommonOptions(el, opts);
+    if (opts.value !== undefined) setTypedProperty(el, "value", opts.value);
+    if (opts.minDate !== undefined) setTypedProperty(el, "minDate", opts.minDate);
+    if (opts.maxDate !== undefined) setTypedProperty(el, "maxDate", opts.maxDate);
+    if (opts.weekNumbers !== undefined) setTypedProperty(el, "weekNumbers", opts.weekNumbers);
+    if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
+    return el;
+}
+
+function tree(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupTree(), "tree");
+    applyCommonOptions(el, opts);
+    if (opts.addExpanded !== undefined) setTypedProperty(el, "addExpanded", opts.addExpanded);
+    if (opts.showRename !== undefined) setTypedProperty(el, "showRename", opts.showRename);
+    if (opts.showToggle !== undefined) setTypedProperty(el, "showToggle", opts.showToggle);
+    if (opts.value !== undefined) setTypedProperty(el, "value", opts.value);
+    if (opts.onSelect !== undefined) attachEvent(el, "select", opts.onSelect);
+    if (opts.onBranchOpen !== undefined) attachEvent(el, "branchopen", opts.onBranchOpen);
+    if (opts.onBranchClose !== undefined) attachEvent(el, "branchclose", opts.onBranchClose);
+    if (opts.onExecuteLeaf !== undefined) attachEvent(el, "executeleaf", opts.onExecuteLeaf);
+    if (opts.onExecuteBranch !== undefined) attachEvent(el, "executebranch", opts.onExecuteBranch);
+    if (opts.onRename !== undefined) attachEvent(el, "rename", opts.onRename);
+    if (opts.onRightClick !== undefined) attachEvent(el, "rightclick", opts.onRightClick);
+    if (opts.onToggleValue !== undefined) attachEvent(el, "togglevalue", opts.onToggleValue);
+    return el;
+}
+
+function table(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupTable(), "table");
+    applyCommonOptions(el, opts);
+    if (opts.numcol !== undefined) setTypedProperty(el, "numcol", opts.numcol);
+    if (opts.numlin !== undefined) setTypedProperty(el, "numlin", opts.numlin);
+    if (Array.isArray(opts.headers)) setTableHeaders(el, opts.headers);
+    if (Array.isArray(opts.rows)) setTableRows(el, opts.rows);
+    if (opts.selectionMode !== undefined) setTypedProperty(el, "selectionMode", opts.selectionMode);
+    if (opts.showGrid !== undefined) setTypedProperty(el, "showGrid", opts.showGrid);
+    if (opts.editable !== undefined) setTypedProperty(el, "editable", opts.editable);
+    if (opts.sortable !== undefined) setTypedProperty(el, "sortable", opts.sortable);
+    if (opts.alternateRows !== undefined) setTypedProperty(el, "alternateRows", opts.alternateRows);
+    if (opts.stretchLast !== undefined) setTypedProperty(el, "stretchLast", opts.stretchLast);
+    if (opts.visibleColumns !== undefined)
+        setTypedProperty(el, "visibleColumns", opts.visibleColumns);
+    if (opts.visibleLines !== undefined) setTypedProperty(el, "visibleLines", opts.visibleLines);
+    if (opts.onClick !== undefined) attachEvent(el, "click", opts.onClick);
+    if (opts.onRightClick !== undefined) attachEvent(el, "rightclick", opts.onRightClick);
+    if (opts.onSelect !== undefined) attachEvent(el, "select", opts.onSelect);
+    if (opts.onSort !== undefined) attachEvent(el, "sort", opts.onSort);
+    if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
+    return el;
+}
+
+function dial(options) {
+    open();
+    const opts = options || {};
+    const orientation = opts.orientation
+        ? encodeAttribute("ORIENTATION", opts.orientation, "dial")
+        : encodeAttribute("ORIENTATION", DialOrientation.Horizontal, "dial");
+    const el = wrapElement(symbols.IupDial(orientation), "dial");
+    applyCommonOptions(el, opts);
+    if (opts.value !== undefined) setTypedProperty(el, "value", opts.value);
+    if (opts.density !== undefined) setTypedProperty(el, "density", opts.density);
+    if (opts.fgColor !== undefined) setTypedProperty(el, "fgColor", opts.fgColor);
+    if (opts.bgColor !== undefined) setTypedProperty(el, "bgColor", opts.bgColor);
+    if (opts.flat !== undefined) setTypedProperty(el, "flat", opts.flat);
+    if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
+    return el;
+}
+
+function colorBar(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupColorbar(), "colorBar");
+    applyCommonOptions(el, opts);
+    if (opts.orientation !== undefined) setTypedProperty(el, "orientation", opts.orientation);
+    if (opts.numCells !== undefined) setTypedProperty(el, "numCells", opts.numCells);
+    if (opts.numParts !== undefined) setTypedProperty(el, "numParts", opts.numParts);
+    if (opts.squared !== undefined) setTypedProperty(el, "squared", opts.squared);
+    if (opts.showSecondary !== undefined) setTypedProperty(el, "showSecondary", opts.showSecondary);
+    if (opts.onSelect !== undefined) attachEvent(el, "select", opts.onSelect);
+    if (opts.onSwitch !== undefined) attachEvent(el, "switch", opts.onSwitch);
+    if (opts.onExtended !== undefined) attachEvent(el, "extended", opts.onExtended);
+    return el;
+}
+
+function colorBrowser(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupColorBrowser(), "colorBrowser");
+    applyCommonOptions(el, opts);
+    if (opts.rgb !== undefined) setTypedProperty(el, "rgb", opts.rgb);
+    if (opts.hsi !== undefined) setTypedProperty(el, "hsi", opts.hsi);
+    if (opts.bgColor !== undefined) setTypedProperty(el, "bgColor", opts.bgColor);
+    if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
+    return el;
+}
+
 // --- Menus & predefined dialogs ---
 
 function menu(children) {
@@ -725,7 +1200,45 @@ function messageDialog(options) {
     return el;
 }
 
-// --- Non-visual ---
+function colorDialog(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupColorDlg(), "colorDialog");
+    if (opts.title !== undefined) setTypedProperty(el, "title", opts.title);
+    if (opts.value !== undefined) setTypedProperty(el, "value", opts.value);
+    if (opts.valueHex !== undefined) setTypedProperty(el, "valueHex", opts.valueHex);
+    if (opts.alpha !== undefined) setTypedProperty(el, "alpha", opts.alpha);
+    if (opts.showAlpha !== undefined) setTypedProperty(el, "showAlpha", opts.showAlpha);
+    if (opts.showColorTable !== undefined)
+        setTypedProperty(el, "showColorTable", opts.showColorTable);
+    if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
+    return el;
+}
+
+function fontDialog(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupFontDlg(), "fontDialog");
+    if (opts.title !== undefined) setTypedProperty(el, "title", opts.title);
+    if (opts.value !== undefined) setTypedProperty(el, "value", opts.value);
+    if (opts.previewText !== undefined) setTypedProperty(el, "previewText", opts.previewText);
+    return el;
+}
+
+function progressDialog(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupProgressDlg(), "progressDialog");
+    if (opts.title !== undefined) setTypedProperty(el, "title", opts.title);
+    if (opts.description !== undefined) setTypedProperty(el, "description", opts.description);
+    if (opts.totalCount !== undefined) setTypedProperty(el, "totalCount", opts.totalCount);
+    if (opts.count !== undefined) setTypedProperty(el, "count", opts.count);
+    if (opts.percent !== undefined) setTypedProperty(el, "percent", opts.percent);
+    if (opts.onCancel !== undefined) attachEvent(el, "cancel", opts.onCancel);
+    return el;
+}
+
+// --- Non-visual & system utilities ---
 
 function timer(milliseconds, handler) {
     open();
@@ -735,6 +1248,37 @@ function timer(milliseconds, handler) {
         attachEvent(el, "tick", handler);
     }
     setTypedProperty(el, "run", true);
+    return el;
+}
+
+function clipboard() {
+    open();
+    return wrapElement(symbols.IupClipboard(), "clipboard");
+}
+
+function tray(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupTray(), "tray");
+    if (opts.title !== undefined) setTypedProperty(el, "title", opts.title);
+    if (opts.tip !== undefined) setTypedProperty(el, "tip", opts.tip);
+    if (opts.menu !== undefined) setTypedProperty(el, "menu", opts.menu);
+    if (opts.onClick !== undefined) attachEvent(el, "click", opts.onClick);
+    if (opts.visible !== undefined) setTypedProperty(el, "visible", opts.visible);
+    return el;
+}
+
+function notify(options) {
+    open();
+    const opts = options || {};
+    const el = wrapElement(symbols.IupNotify(), "notify");
+    if (opts.title !== undefined) setTypedProperty(el, "title", opts.title);
+    if (opts.body !== undefined) setTypedProperty(el, "body", opts.body);
+    if (opts.icon !== undefined) setTypedProperty(el, "icon", opts.icon);
+    if (opts.timeout !== undefined) setTypedProperty(el, "timeout", opts.timeout);
+    if (opts.silent !== undefined) setTypedProperty(el, "silent", opts.silent);
+    if (opts.onAction !== undefined) attachEvent(el, "action", opts.onAction);
+    if (opts.onDismiss !== undefined) attachEvent(el, "dismiss", opts.onDismiss);
     return el;
 }
 
@@ -748,10 +1292,21 @@ module.exports = {
     setTypedProperty,
     getTypedProperty,
     setListItems,
+    setTableHeaders,
+    setTableRows,
     dialog,
     vbox,
     hbox,
     grid,
+    zbox,
+    radio,
+    expander,
+    multiBox,
+    cbox,
+    sbox,
+    backgroundBox,
+    detachBox,
+    popover,
     frame,
     scroll,
     tabs,
@@ -766,17 +1321,37 @@ module.exports = {
     progress,
     slider,
     separator,
+    link,
+    datePick,
+    calendar,
+    tree,
+    table,
+    dial,
+    colorBar,
+    colorBrowser,
     menu,
     submenu,
     item,
     menuSeparator,
     fileDialog,
     messageDialog,
+    colorDialog,
+    fontDialog,
+    progressDialog,
     timer,
+    clipboard,
+    tray,
+    notify,
     Align,
     Expand,
     Resize,
     Orientation,
+    DialOrientation,
+    ExpanderState,
+    BarPosition,
+    Direction,
+    SelectionMode,
+    Placement,
     DialogType,
     MessageType,
     MessageButtons,

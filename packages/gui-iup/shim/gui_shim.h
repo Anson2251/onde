@@ -30,7 +30,11 @@ typedef enum {
     GUI_CB_INT = 2,         /* int (Ihandle*, int) */
     GUI_CB_INT2 = 3,        /* int (Ihandle*, int, int) */
     GUI_CB_LIST_ACTION = 4, /* int (Ihandle*, char*, int, int) */
-    GUI_CB_INT_STR = 5      /* int (Ihandle*, int, char*) */
+    GUI_CB_INT_STR = 5,     /* int (Ihandle*, int, char*) */
+    GUI_CB_STR = 6,         /* int (Ihandle*, char*) */
+    GUI_CB_INT2_STR = 7,    /* int (Ihandle*, int, int, char*) */
+    GUI_CB_INT3 = 8,        /* int (Ihandle*, int, int, int) */
+    GUI_CB_PTR_INT2 = 9     /* int (Ihandle*, Ihandle*, int, int) */
 } GuiCallbackKind;
 
 /* Single JS dispatcher callback invoked exclusively during gui_drain(). */

@@ -32,6 +32,8 @@ const WIDGET_CALLBACKS = {
         close_cb: ["CLOSE_CB", CB_KIND.CLOSE],
         resize: ["RESIZE_CB", CB_KIND.INT2],
         resize_cb: ["RESIZE_CB", CB_KIND.INT2],
+        show: ["SHOW_CB", CB_KIND.INT],
+        show_cb: ["SHOW_CB", CB_KIND.INT],
     },
     timer: {
         tick: ["ACTION_CB", CB_KIND.VOID],
@@ -75,6 +77,121 @@ const WIDGET_CALLBACKS = {
         valuechanged_cb: ["VALUECHANGED_CB", CB_KIND.VOID],
         tabchange: ["TABCHANGEPOS_CB", CB_KIND.INT2],
         tabchangepos_cb: ["TABCHANGEPOS_CB", CB_KIND.INT2],
+    },
+    expander: {
+        ...COMMON_CALLBACKS,
+        action: ["ACTION", CB_KIND.VOID],
+        toggle: ["ACTION", CB_KIND.VOID],
+        openclose: ["OPENCLOSE_CB", CB_KIND.INT],
+        openclose_cb: ["OPENCLOSE_CB", CB_KIND.INT],
+    },
+    detachBox: {
+        ...COMMON_CALLBACKS,
+        detach: ["DETACHED_CB", CB_KIND.PTR_INT2],
+        detached: ["DETACHED_CB", CB_KIND.PTR_INT2],
+        detached_cb: ["DETACHED_CB", CB_KIND.PTR_INT2],
+        restore: ["RESTORED_CB", CB_KIND.PTR_INT2],
+        restored: ["RESTORED_CB", CB_KIND.PTR_INT2],
+        restored_cb: ["RESTORED_CB", CB_KIND.PTR_INT2],
+    },
+    popover: {
+        ...COMMON_CALLBACKS,
+        show: ["SHOW_CB", CB_KIND.INT],
+        show_cb: ["SHOW_CB", CB_KIND.INT],
+    },
+    link: {
+        ...COMMON_CALLBACKS,
+        click: ["ACTION", CB_KIND.STR],
+        action: ["ACTION", CB_KIND.STR],
+    },
+    datePick: {
+        ...COMMON_CALLBACKS,
+        change: ["VALUECHANGED_CB", CB_KIND.VOID],
+        valuechanged: ["VALUECHANGED_CB", CB_KIND.VOID],
+        valuechanged_cb: ["VALUECHANGED_CB", CB_KIND.VOID],
+    },
+    calendar: {
+        ...COMMON_CALLBACKS,
+        change: ["VALUECHANGED_CB", CB_KIND.VOID],
+        valuechanged: ["VALUECHANGED_CB", CB_KIND.VOID],
+        valuechanged_cb: ["VALUECHANGED_CB", CB_KIND.VOID],
+    },
+    tree: {
+        ...COMMON_CALLBACKS,
+        select: ["SELECTION_CB", CB_KIND.INT2],
+        selection: ["SELECTION_CB", CB_KIND.INT2],
+        selection_cb: ["SELECTION_CB", CB_KIND.INT2],
+        branchopen: ["BRANCHOPEN_CB", CB_KIND.INT],
+        branchopen_cb: ["BRANCHOPEN_CB", CB_KIND.INT],
+        branchclose: ["BRANCHCLOSE_CB", CB_KIND.INT],
+        branchclose_cb: ["BRANCHCLOSE_CB", CB_KIND.INT],
+        executeleaf: ["EXECUTELEAF_CB", CB_KIND.INT],
+        executeleaf_cb: ["EXECUTELEAF_CB", CB_KIND.INT],
+        executebranch: ["EXECUTEBRANCH_CB", CB_KIND.INT],
+        executebranch_cb: ["EXECUTEBRANCH_CB", CB_KIND.INT],
+        rename: ["RENAME_CB", CB_KIND.INT_STR],
+        rename_cb: ["RENAME_CB", CB_KIND.INT_STR],
+        rightclick: ["RIGHTCLICK_CB", CB_KIND.INT],
+        rightclick_cb: ["RIGHTCLICK_CB", CB_KIND.INT],
+        togglevalue: ["TOGGLEVALUE_CB", CB_KIND.INT2],
+        togglevalue_cb: ["TOGGLEVALUE_CB", CB_KIND.INT2],
+    },
+    table: {
+        ...COMMON_CALLBACKS,
+        click: ["CLICK_CB", CB_KIND.INT2_STR],
+        click_cb: ["CLICK_CB", CB_KIND.INT2_STR],
+        rightclick: ["RIGHTCLICK_CB", CB_KIND.INT2],
+        rightclick_cb: ["RIGHTCLICK_CB", CB_KIND.INT2],
+        select: ["ENTERITEM_CB", CB_KIND.INT2],
+        enteritem: ["ENTERITEM_CB", CB_KIND.INT2],
+        enteritem_cb: ["ENTERITEM_CB", CB_KIND.INT2],
+        sort: ["SORT_CB", CB_KIND.INT],
+        sort_cb: ["SORT_CB", CB_KIND.INT],
+        change: ["VALUECHANGED_CB", CB_KIND.INT2],
+        valuechanged: ["VALUECHANGED_CB", CB_KIND.INT2],
+        valuechanged_cb: ["VALUECHANGED_CB", CB_KIND.INT2],
+    },
+    dial: {
+        ...COMMON_CALLBACKS,
+        change: ["VALUECHANGED_CB", CB_KIND.VOID],
+        valuechanged: ["VALUECHANGED_CB", CB_KIND.VOID],
+        valuechanged_cb: ["VALUECHANGED_CB", CB_KIND.VOID],
+    },
+    colorBar: {
+        ...COMMON_CALLBACKS,
+        select: ["SELECT_CB", CB_KIND.INT2],
+        select_cb: ["SELECT_CB", CB_KIND.INT2],
+        switch: ["SWITCH_CB", CB_KIND.INT2],
+        switch_cb: ["SWITCH_CB", CB_KIND.INT2],
+        extended: ["EXTENDED_CB", CB_KIND.INT],
+        extended_cb: ["EXTENDED_CB", CB_KIND.INT],
+    },
+    colorBrowser: {
+        ...COMMON_CALLBACKS,
+        change: ["VALUECHANGED_CB", CB_KIND.VOID],
+        valuechanged: ["VALUECHANGED_CB", CB_KIND.VOID],
+        valuechanged_cb: ["VALUECHANGED_CB", CB_KIND.VOID],
+    },
+    colorDialog: {
+        change: ["COLORUPDATE_CB", CB_KIND.VOID],
+        colorupdate: ["COLORUPDATE_CB", CB_KIND.VOID],
+        colorupdate_cb: ["COLORUPDATE_CB", CB_KIND.VOID],
+    },
+    progressDialog: {
+        cancel: ["CANCEL_CB", CB_KIND.VOID],
+        cancel_cb: ["CANCEL_CB", CB_KIND.VOID],
+    },
+    tray: {
+        click: ["TRAYCLICK_CB", CB_KIND.INT3],
+        trayclick: ["TRAYCLICK_CB", CB_KIND.INT3],
+        trayclick_cb: ["TRAYCLICK_CB", CB_KIND.INT3],
+    },
+    notify: {
+        action: ["NOTIFY_CB", CB_KIND.INT],
+        notify: ["NOTIFY_CB", CB_KIND.INT],
+        notify_cb: ["NOTIFY_CB", CB_KIND.INT],
+        dismiss: ["DISMISS_CB", CB_KIND.INT],
+        dismiss_cb: ["DISMISS_CB", CB_KIND.INT],
     },
 };
 
@@ -129,6 +246,49 @@ function buildEvent(target, callbackName, arg1, arg2) {
     } else if (callbackName === "TABCHANGEPOS_CB") {
         ev.index = arg1;
         ev.previousIndex = arg2;
+    } else if (callbackName === "OPENCLOSE_CB") {
+        ev.open = arg1 !== 0;
+    } else if (callbackName === "DETACHED_CB" || callbackName === "RESTORED_CB") {
+        ev.x = arg1;
+        ev.y = arg2;
+    } else if (callbackName === "SHOW_CB") {
+        ev.state = arg1;
+    } else if (
+        callbackName === "CLICK_CB" ||
+        callbackName === "ENTERITEM_CB" ||
+        (callbackName === "RIGHTCLICK_CB" && target && target.kind === "table") ||
+        (callbackName === "VALUECHANGED_CB" && target && target.kind === "table")
+    ) {
+        ev.row = arg1;
+        ev.col = arg2;
+    } else if (callbackName === "SORT_CB") {
+        ev.col = arg1;
+    } else if (callbackName === "SELECTION_CB") {
+        ev.nodeId = arg1;
+        ev.selected = arg2 !== 0;
+    } else if (callbackName === "TOGGLEVALUE_CB") {
+        ev.nodeId = arg1;
+        ev.checked = arg2 !== 0;
+    } else if (
+        callbackName === "BRANCHOPEN_CB" ||
+        callbackName === "BRANCHCLOSE_CB" ||
+        callbackName === "EXECUTELEAF_CB" ||
+        callbackName === "EXECUTEBRANCH_CB" ||
+        callbackName === "RENAME_CB" ||
+        (callbackName === "RIGHTCLICK_CB" && target && target.kind === "tree")
+    ) {
+        ev.nodeId = arg1;
+    } else if (callbackName === "SELECT_CB" || callbackName === "SWITCH_CB") {
+        ev.cell = arg1;
+        ev.type = arg2;
+    } else if (callbackName === "EXTENDED_CB") {
+        ev.cell = arg1;
+    } else if (callbackName === "TRAYCLICK_CB") {
+        ev.button = arg1;
+        ev.pressed = (arg2 & 0xffff) !== 0;
+        ev.doubleClick = ((arg2 >> 16) & 0xffff) !== 0;
+    } else if (callbackName === "NOTIFY_CB" || callbackName === "DISMISS_CB") {
+        ev.actionIndex = arg1;
     }
     return ev;
 }

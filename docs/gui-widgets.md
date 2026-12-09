@@ -1,10 +1,11 @@
 # `@onde/gui-iup` Widget Reference
 
-Complete reference for all 25 widgets currently exposed by **`@onde/gui-iup`** (IUP 4.1.0).
+Complete reference for all 48 widgets currently exposed by **`@onde/gui-iup`** (IUP 4.1.0).
 
 - **Overview & lifecycle API:** [docs/gui-plugin.md](gui-plugin.md)
 - **Beginner MVU & `factory` tutorial:** [docs/gui-guide.md](gui-guide.md)
-- **Complete demo app:** [examples/gui-todo/](../examples/gui-todo/README.md)
+- **Interactive widget gallery:** [examples/gui-gallery/](../examples/gui-gallery/README.md)
+- **Complete Todo demo:** [examples/gui-todo/](../examples/gui-todo/README.md)
 - **TypeScript definitions:** [packages/gui-iup/index.d.ts](../packages/gui-iup/index.d.ts)
 
 ---
@@ -17,8 +18,17 @@ Complete reference for all 25 widgets currently exposed by **`@onde/gui-iup`** (
 | | [VBox](#vbox) | `gui.vbox(children, opts)` | `h.vbox(opts, children)` | `IupVbox` |
 | | [HBox](#hbox) | `gui.hbox(children, opts)` | `h.hbox(opts, children)` | `IupHbox` |
 | | [Grid](#grid) | `gui.grid(children, opts)` | `h.grid(opts, children)` | `IupGridBox` |
+| | [ZBox](#zbox) | `gui.zbox(children, opts)` | `h.zbox(opts, children)` | `IupZbox` |
+| | [MultiBox](#multibox) | `gui.multiBox(children, opts)` | `h.multiBox(opts, children)` | `IupMultiBox` |
+| | [CBox](#cbox) | `gui.cbox(children, opts)` | `h.cbox(opts, children)` | `IupCbox` |
+| | [Radio](#radio) | `gui.radio(child, opts)` | `h.radio(opts, child)` | `IupRadio` |
 | | [Frame](#frame) | `gui.frame(child, opts)` | `h.frame(opts, child)` | `IupFrame` |
 | | [Scroll](#scroll) | `gui.scroll(child, opts)` | `h.scroll(opts, child)` | `IupScrollBox` |
+| | [Expander](#expander) | `gui.expander(child, opts)` | `h.expander(opts, child)` | `IupExpander` |
+| | [SBox](#sbox) | `gui.sbox(child, opts)` | `h.sbox(opts, child)` | `IupSbox` |
+| | [BackgroundBox](#backgroundbox) | `gui.backgroundBox(child, opts)` | `h.backgroundBox(opts, child)` | `IupBackgroundBox` |
+| | [DetachBox](#detachbox) | `gui.detachBox(child, opts)` | `h.detachBox(opts, child)` | `IupDetachBox` |
+| | [Popover](#popover) | `gui.popover(child, opts)` | `h.popover(opts, child)` | `IupPopover` |
 | | [Tabs](#tabs) | `gui.tabs(children, opts)` | `h.tabs(opts, children)` | `IupTabs` |
 | | [Split](#split) | `gui.split(c1, c2, opts)` | `h.split(opts, c1, c2)` | `IupSplit` |
 | | [Fill](#fill) | `gui.fill()` | `h.fill()` | `IupFill` |
@@ -31,13 +41,27 @@ Complete reference for all 25 widgets currently exposed by **`@onde/gui-iup`** (
 | | [Progress](#progress) | `gui.progress(opts)` | `h.progress(opts)` | `IupProgressBar` |
 | | [Slider](#slider) | `gui.slider(opts)` | `h.slider(opts)` | `IupVal` |
 | | [Separator](#separator) | `gui.separator()` | `h.separator()` | `IupSeparator` |
+| | [Link](#link) | `gui.link(url, title, opts)` | `h.link(url, title, opts)` | `IupLink` |
+| | [DatePick](#datepick) | `gui.datePick(opts)` | `h.datePick(opts)` | `IupDatePick` |
+| | [Calendar](#calendar) | `gui.calendar(opts)` | `h.calendar(opts)` | `IupCalendar` |
+| | [Tree](#tree) | `gui.tree(opts)` | `h.tree(opts)` | `IupTree` |
+| | [Table](#table) | `gui.table(opts)` | `h.table(opts)` | `IupTable` |
+| | [Dial](#dial) | `gui.dial(opts)` | `h.dial(opts)` | `IupDial` |
+| | [ColorBar](#colorbar) | `gui.colorBar(opts)` | `h.colorBar(opts)` | `IupColorbar` |
+| | [ColorBrowser](#colorbrowser) | `gui.colorBrowser(opts)` | `h.colorBrowser(opts)` | `IupColorBrowser` |
 | **Menus & Dialogs** | [Menu](#menu) | `gui.menu(children)` | `h.menu(children)` | `IupMenu` |
 | | [Submenu](#submenu) | `gui.submenu(title, child)` | `h.submenu(title, child)` | `IupSubmenu` |
 | | [Item](#item) | `gui.item(title, opts)` | `h.item(title, opts)` | `IupMenuItem` |
 | | [MenuSeparator](#menuseparator) | `gui.menuSeparator()` | `h.menuSeparator()` | `IupMenuSeparator` |
 | | [FileDialog](#filedialog) | `gui.fileDialog(opts)` | *(imperative modal)* | `IupFileDlg` |
 | | [MessageDialog](#messagedialog) | `gui.messageDialog(opts)` | *(imperative modal)* | `IupMessageDlg` |
-| **Non-Visual** | [Timer](#timer) | `gui.timer(ms, handler)` | *(imperative)* | `IupTimer` |
+| | [ColorDialog](#colordialog) | `gui.colorDialog(opts)` | *(imperative modal)* | `IupColorDlg` |
+| | [FontDialog](#fontdialog) | `gui.fontDialog(opts)` | *(imperative modal)* | `IupFontDlg` |
+| | [ProgressDialog](#progressdialog) | `gui.progressDialog(opts)` | *(imperative)* | `IupProgressDlg` |
+| **System & Non-Visual** | [Timer](#timer) | `gui.timer(ms, handler)` | *(imperative)* | `IupTimer` |
+| | [Clipboard](#clipboard) | `gui.clipboard()` | *(imperative)* | `IupClipboard` |
+| | [Tray](#tray) | `gui.tray(opts)` | *(imperative)* | `IupTray` |
+| | [Notify](#notify) | `gui.notify(opts)` | *(imperative)* | `IupNotify` |
 
 ---
 
@@ -74,6 +98,12 @@ Enum attributes accept either canonical lowercase string literals or the matchin
 | `gui.Expand` | `"no"`, `"yes"`, `"horizontal"`, `"vertical"`, `"horizontalFree"`, `"verticalFree"` |
 | `gui.Resize` | `"no"`, `"yes"` |
 | `gui.Orientation` | `"horizontal"`, `"vertical"` |
+| `gui.DialOrientation` | `"horizontal"`, `"vertical"`, `"circular"` |
+| `gui.ExpanderState` | `"open"`, `"close"` |
+| `gui.BarPosition` | `"top"`, `"bottom"`, `"left"`, `"right"` |
+| `gui.Direction` | `"north"`, `"south"`, `"east"`, `"west"` |
+| `gui.SelectionMode` | `"none"`, `"single"`, `"multiple"` |
+| `gui.Placement` | `"top"`, `"bottom"`, `"left"`, `"right"` |
 | `gui.DialogType` | `"open"`, `"save"`, `"dir"` |
 | `gui.MessageType` | `"info"`, `"error"`, `"warning"`, `"question"` |
 | `gui.MessageButtons` | `"ok"`, `"okCancel"`, `"retryCancel"`, `"yesNo"`, `"yesNoCancel"` |
@@ -82,7 +112,7 @@ Enum attributes accept either canonical lowercase string literals or the matchin
 
 Every imperative widget constructor (and every VNode `ref`) returns a `Proxy` wrapping `Element`:
 
-- **Attributes:** `el.get(attr)`, `el.set(attr, value)` (chainable)
+- **Attributes:** `el.get(attr)`, `el.set(attr, value)`, `el.getId(attr, id)`, `el.setId(attr, id, value)`, `el.getId2(attr, row, col)`, `el.setId2(attr, row, col, value)` (setters are chainable)
 - **Events:** `el.on(event, handlerOrMsg)`, `el.off(event)` (chainable)
 - **Tree mutation:** `el.append(child)`, `el.insert(refChild, child)`, `el.detach()` (accepts `GuiElement` or a mounted `gui.factory` instance)
 - **Layout & visibility:** `el.map()`, `el.refresh()`, `el.show()`, `el.showXY(x?, y?)`, `el.popup(x?, y?)`, `el.hide()`, `el.destroy()`
@@ -339,6 +369,155 @@ Fixed-size invisible spacer.
 
 ---
 
+### `zbox`
+
+Stacked deck container that displays one child at a time (useful for wizards, page switchers, and empty states).
+
+- **Imperative:** `gui.zbox(children?, options?)`
+- **Declarative:** `h.zbox(props?, children?)` or `h.zbox(children)`
+
+**Props (in addition to `CommonProps`):**
+- `valuePos` (`number | string` → `VALUEPOS`): 0-based index of the active visible child.
+- `value` (`string` → `VALUE`): Active child handle name.
+
+```js
+h.zbox({ valuePos: model.page, expand: "yes" }, [
+    h.label("Step 1"),
+    h.label("Step 2"),
+]);
+```
+
+---
+
+### `multiBox`
+
+Wrapping flow container (like CSS `flex-wrap: wrap`) that places children across rows or columns.
+
+- **Imperative:** `gui.multiBox(children?, options?)`
+- **Declarative:** `h.multiBox(props?, children?)` or `h.multiBox(children)`
+
+**Props (in addition to `CommonProps`):**
+- `orientation` (`OrientationValue` → `ORIENTATION`): `"horizontal"` (default) or `"vertical"`.
+- `margin` (`string` → `NMARGIN`): Non-inheritable padding `"HxV"`.
+- `gapHoriz` (`number | string` → `NGAPHORIZ`): Horizontal spacing between items (pixels).
+- `gapVert` (`number | string` → `NGAPVERT`): Vertical spacing between rows (pixels).
+
+---
+
+### `cbox`
+
+Absolute-coordinate container where each child is positioned by its `cx` and `cy` props (in pixels).
+
+- **Imperative:** `gui.cbox(children?, options?)`
+- **Declarative:** `h.cbox(props?, children?)` or `h.cbox(children)`
+
+```js
+h.cbox({ size: "300x120" }, [
+    h.label("Pinned", { cx: 24, cy: 16 }),
+    h.button("OK", { cx: 200, cy: 70 }),
+]);
+```
+
+---
+
+### `radio`
+
+Mutually exclusive radio-button group wrapping a container (typically a `vbox` or `hbox`) of [`toggle`](#toggle) controls.
+
+- **Imperative:** `gui.radio(child?, options?)`
+- **Declarative:** `h.radio(props?, child?)` or `h.radio(child, props?)`
+
+```js
+h.radio(
+    h.hbox({ gap: 12 }, [
+        h.toggle("Small", { checked: true }),
+        h.toggle("Medium"),
+        h.toggle("Large"),
+    ]),
+);
+```
+
+---
+
+### `expander`
+
+Collapsible disclosure panel that hides or reveals a single child.
+
+- **Imperative:** `gui.expander(child?, options?)`
+- **Declarative:** `h.expander(props?, child?)` or `h.expander(child, props?)`
+
+**Props (in addition to `CommonProps`):**
+- `title` (`TITLE`): Header bar label.
+- `state` (`ExpanderStateValue` → `STATE`): `"open"` (default) or `"close"`.
+- `barPosition` (`BarPositionValue` → `BARPOSITION`): `"top"`, `"bottom"`, `"left"`, or `"right"`.
+- `barSize` (`number | string` → `BARSIZE`): Header bar thickness in pixels.
+
+**Events:**
+- `onAction` / `onToggle` (`ACTION`) — Fires when toggled.
+- `onOpenClose` (`OPENCLOSE_CB`) — Receives `ev.open` (`boolean`).
+
+---
+
+### `sbox`
+
+Single-edge resizable container with a draggable sash along one border.
+
+- **Imperative:** `gui.sbox(child?, options?)`
+- **Declarative:** `h.sbox(props?, child?)` or `h.sbox(child, props?)`
+
+**Props (in addition to `CommonProps`):**
+- `direction` (`DirectionValue` → `DIRECTION`): Resize edge — `"north"`, `"south"`, `"east"` (default), or `"west"`.
+- `color` (`COLOR`): Divider color (`"R G B"`).
+- `barSize` (`BARSIZE`): Divider thickness (pixels).
+- `showGrip` (`boolean` → `SHOWGRIP`): Show resize grip handle.
+
+---
+
+### `backgroundBox`
+
+Single-child container supporting a custom solid background color and optional border.
+
+- **Imperative:** `gui.backgroundBox(child?, options?)`
+- **Declarative:** `h.backgroundBox(props?, child?)` or `h.backgroundBox(child, props?)`
+
+**Props (in addition to `CommonProps`):**
+- `bgColor` (`BGCOLOR`), `backColor` (`BACKCOLOR`): Background color (`"R G B"`).
+- `border` (`boolean` → `BORDER`): Draw 1px frame border.
+
+---
+
+### `detachBox`
+
+Dockable/tear-off container whose child can be detached into its own floating window and restored.
+
+- **Imperative:** `gui.detachBox(child?, options?)`
+- **Declarative:** `h.detachBox(props?, child?)` or `h.detachBox(child, props?)`
+
+**Props (in addition to `CommonProps`):**
+- `orientation` (`ORIENTATION`), `color` (`COLOR`), `barSize` (`BARSIZE`), `showGrip` (`SHOWGRIP`), `restoreWhenClosed` (`boolean` → `RESTOREWHENCLOSED`: dock back into original parent when the floating window closes).
+
+**Events:**
+- `onDetached` (`DETACHED_CB`) / `onRestored` (`RESTORED_CB`) — Receive `ev.x` and `ev.y`.
+
+---
+
+### `popover`
+
+Floating native popover (`NSPopover` on macOS) anchored to another widget.
+
+- **Imperative:** `gui.popover(child?, options?)` (open with `.show()` / `.popup()`, close with `.hide()`)
+- **Declarative:** `h.popover(props?, child?)` or `h.popover(child, props?)`
+
+**Props (in addition to `CommonProps`):**
+- `anchor` (`GuiElement | null` → `ANCHOR`): Target widget the popover points to.
+- `placement` (`PlacementValue` → `PLACEMENT`): `"top"`, `"bottom"` (default), `"left"`, or `"right"`.
+- `arrow` (`boolean` → `ARROW`), `autoHide` (`boolean` → `AUTOHIDE`), `offsetX` (`OFFSETX`), `offsetY` (`OFFSETY`).
+
+**Events:**
+- `onShow` (`SHOW_CB`) — Receives `ev.state`.
+
+---
+
 ## Controls
 
 ### `label`
@@ -530,6 +709,163 @@ Thin visual divider line inside a `vbox` or `hbox` (not for menus — use [`menu
 
 ---
 
+### `link`
+
+Clickable hyperlink label.
+
+- **Imperative:** `gui.link(url?, title?, options?)`
+- **Declarative:** `h.link(url, title?, props?)` or `h.link(props)`
+
+**Props (in addition to `CommonProps`):**
+- `url` (`URL`): Target URL string.
+- `title` / `text` (`TITLE`): Display text (defaults to `url`).
+
+**Events:**
+- `onClick` (`ACTION`) — Fires when clicked (returning `IUP_DEFAULT` opens `url` in the system browser).
+
+---
+
+### `datePick`
+
+Native date picker field with calendar dropdown.
+
+- **Imperative:** `gui.datePick(options?)`
+- **Declarative:** `h.datePick(props?)`
+
+**Props (in addition to `CommonProps`):**
+- `value` (`VALUE`): Date string `"YYYY/MM/DD"` (or `"TODAY"`).
+- `minDate` (`MINDATE`), `maxDate` (`MAXDATE`): Allowed bounds `"YYYY/MM/DD"`.
+- `order` (`ORDER`): Display order, e.g. `"YMD"`, `"MDY"`, `"DMY"`.
+- `separator` (`SEPARATOR`): Date separator character (default `"/"`).
+
+**Events:**
+- `onChange` (`VALUECHANGED_CB`) — Read `ev.target.value`.
+
+---
+
+### `calendar`
+
+Native inline month calendar widget.
+
+- **Imperative:** `gui.calendar(options?)`
+- **Declarative:** `h.calendar(props?)`
+
+**Props (in addition to `CommonProps`):**
+- `value` (`VALUE`): Selected date `"YYYY/MM/DD"` (or `"TODAY"`).
+- `minDate` (`MINDATE`), `maxDate` (`MAXDATE`), `weekNumbers` (`boolean` → `WEEKNUMBERS`).
+
+**Events:**
+- `onChange` (`VALUECHANGED_CB`) — Read `ev.target.value`.
+
+---
+
+### `tree`
+
+Native hierarchical outline/tree view (`NSOutlineView` on macOS).
+
+- **Imperative:** `gui.tree(options?)`
+- **Declarative:** `h.tree(props?)`
+
+**Props (in addition to `CommonProps`):**
+- `addExpanded` (`boolean` → `ADDEXPANDED`): Expand newly added branches by default.
+- `showRename` (`boolean` → `SHOWRENAME`): Allow inline node renaming.
+- `showToggle` (`boolean` → `SHOWTOGGLE`): Show checkboxes beside nodes.
+- `value` (`string | number` → `VALUE`): Selected node ID.
+
+Populate nodes after mapping via `el.setId("TITLE", 0, "Root")`, `el.setId("ADDBRANCH", 0, "Folder")`, `el.setId("ADDLEAF", id, "Item")`, and read titles with `el.getId("TITLE", id)`. Note that `ADDBRANCH` / `ADDLEAF` insert as the **first** child of the target node and shift subsequent IDs, so read `Number(el.get("LASTADDNODE"))` after adding a branch and insert siblings in reverse order to preserve visual order.
+
+**Events:**
+- `onSelect` (`SELECTION_CB`) — `ev.nodeId`, `ev.selected`
+- `onBranchOpen` (`BRANCHOPEN_CB`) / `onBranchClose` (`BRANCHCLOSE_CB`) — `ev.nodeId`
+- `onExecuteLeaf` (`EXECUTELEAF_CB`) / `onExecuteBranch` (`EXECUTEBRANCH_CB`) — `ev.nodeId`
+- `onRename` (`RENAME_CB`) / `onRightClick` (`RIGHTCLICK_CB`) — `ev.nodeId`
+- `onToggleValue` (`TOGGLEVALUE_CB`) — `ev.nodeId`, `ev.checked`
+
+---
+
+### `table`
+
+Native multi-column data table (`NSTableView` on macOS).
+
+- **Imperative:** `gui.table(options?)`
+- **Declarative:** `h.table(props?)`
+
+**Props (in addition to `CommonProps`):**
+- `headers` (`string[]`): Sets `NUMCOL` and 1-based column header titles (`TITLE1..N`).
+- `rows` (`Array<Array<...>>`): Sets `NUMLIN` and 1-based `(row, col)` cell values (`IDVALUE`).
+- `numlin` (`NUMLIN`), `numcol` (`NUMCOL`): Explicit row/column counts (or mutate individual cells via `el.setId2("IDVALUE", row, col, text)` / `el.getId2("IDVALUE", row, col)`).
+- `selectionMode` (`SelectionModeValue` → `SELECTIONMODE`): `"none"`, `"single"` (default), or `"multiple"`.
+- `showGrid` (`boolean` → `SHOWGRID`), `editable` (`boolean` → `EDITABLE`), `sortable` (`boolean` → `SORTABLE`), `alternateRows` (`boolean` → `ALTERNATEROWS`), `stretchLast` (`boolean` → `STRETCHLAST`), `visibleColumns` (`VISIBLECOLUMNS`), `visibleLines` (`VISIBLELINES`).
+
+**Events:**
+- `onClick` (`CLICK_CB`) / `onRightClick` (`RIGHTCLICK_CB`) / `onSelect` (`ENTERITEM_CB`) / `onChange` (`VALUECHANGED_CB`) — Receive `ev.row` and `ev.col` (1-based).
+- `onSort` (`SORT_CB`) — Receives `ev.col` (1-based).
+
+```js
+h.table({
+    headers: ["Name", "Role", "Status"],
+    rows: [
+        ["Alice", "Engineer", "Active"],
+        ["Bob", "Designer", "Away"],
+    ],
+    sortable: true,
+    alternateRows: true,
+    expand: "yes",
+    onClick: (ev) => console.log("cell:", ev.row, ev.col),
+});
+```
+
+---
+
+### `dial`
+
+Rotary or linear precision dial control.
+
+- **Imperative:** `gui.dial(options?)`
+- **Declarative:** `h.dial(props?)`
+
+**Props (in addition to `CommonProps`):**
+- `orientation` (`DialOrientationValue` → `ORIENTATION`): `"horizontal"` (default), `"vertical"`, or `"circular"` (set at creation time).
+- `value` (`VALUE`), `density` (`DENSITY`), `fgColor` (`FGCOLOR`), `bgColor` (`BGCOLOR`), `flat` (`boolean` → `FLAT`).
+
+**Events:**
+- `onChange` (`VALUECHANGED_CB`) — Read `Number(ev.target.value)`.
+
+---
+
+### `colorBar`
+
+Multi-cell color palette selector bar.
+
+- **Imperative:** `gui.colorBar(options?)`
+- **Declarative:** `h.colorBar(props?)`
+
+**Props (in addition to `CommonProps`):**
+- `orientation` (`OrientationValue` → `ORIENTATION`), `numCells` (`NUM_CELLS`), `numParts` (`NUM_PARTS`), `squared` (`boolean` → `SQUARED`), `showSecondary` (`boolean` → `SHOW_SECONDARY`).
+
+**Events:**
+- `onSelect` (`SELECT_CB`) / `onSwitch` (`SWITCH_CB`) — Receive `ev.cell` and `ev.type`.
+- `onExtended` (`EXTENDED_CB`) — Receives `ev.cell`.
+
+---
+
+### `colorBrowser`
+
+Interactive HSI/RGB color wheel picker widget.
+
+- **Imperative:** `gui.colorBrowser(options?)`
+- **Declarative:** `h.colorBrowser(props?)`
+
+**Props (in addition to `CommonProps`):**
+- `rgb` (`RGB`): Color as `"R G B"` (0–255).
+- `hsi` (`HSI`): Color as `"H S I"`.
+- `bgColor` (`BGCOLOR`).
+
+**Events:**
+- `onChange` (`VALUECHANGED_CB`) — Read `ev.target.rgb`.
+
+---
+
 ## Menus & Predefined System Dialogs
 
 ### `menu`
@@ -640,7 +976,39 @@ dlg.destroy();
 
 ---
 
-## Non-Visual
+### `colorDialog`
+
+Native OS modal color picker dialog.
+
+- **Imperative:** `gui.colorDialog(options?)` (show with `.popup()`, check `dlg.get("STATUS") === "1"`, read `dlg.value` or `dlg.valueHex`, then `.destroy()`)
+
+**Props:** `title` (`TITLE`), `value` (`"R G B"`), `valueHex` (`"#RRGGBB"`), `alpha` (`0..255`), `showAlpha` (`boolean`), `showColorTable` (`boolean`).
+**Events:** `onChange` (`COLORUPDATE_CB`).
+
+---
+
+### `fontDialog`
+
+Native OS modal font picker dialog.
+
+- **Imperative:** `gui.fontDialog(options?)` (show with `.popup()`, check `dlg.get("STATUS") === "1"`, read `dlg.value`, then `.destroy()`)
+
+**Props:** `title` (`TITLE`), `value` (initial font string), `previewText` (`PREVIEWTEXT`).
+
+---
+
+### `progressDialog`
+
+Native progress dialog with description and cancel button.
+
+- **Imperative:** `gui.progressDialog(options?)` (show with `.show()`, increment via `dlg.count = n` or `dlg.set("INC", 1)`, close with `.hide()` / `.destroy()`)
+
+**Props:** `title` (`TITLE`), `description` (`DESCRIPTION`), `totalCount` (`TOTALCOUNT`), `count` (`COUNT`), `percent` (`PERCENT`).
+**Events:** `onCancel` (`CANCEL_CB`).
+
+---
+
+## System & Non-Visual
 
 ### `timer`
 
@@ -660,6 +1028,53 @@ const t = gui.timer(1000, () => console.log("tick"));
 t.run = false;
 t.destroy();
 ```
+
+---
+
+### `clipboard`
+
+Access to the native OS clipboard.
+
+- **Imperative:** `gui.clipboard()` (destroy when finished)
+
+**Properties:**
+- `text` (`string` ↔ `TEXT`): Read or write plain clipboard text (assign `null` to clear).
+- `textAvailable` (`boolean` → `TEXTAVAILABLE`, read-only): Whether text is currently on the clipboard.
+
+```js
+const clip = gui.clipboard();
+clip.text = "Copied from onde!";
+console.log(clip.text);
+clip.destroy();
+```
+
+---
+
+### `tray`
+
+Native system tray / macOS menu bar status item.
+
+- **Imperative:** `gui.tray(options?)`
+
+**Props:**
+- `title` (`TITLE`), `tip` (`TIP`), `menu` (`GuiElement | null` → `MENU`), `visible` (`boolean` → `VISIBLE`).
+
+**Events:**
+- `onClick` (`TRAYCLICK_CB`) — Receives `ev.button`, `ev.pressed` (`boolean`), and `ev.doubleClick` (`boolean`).
+
+---
+
+### `notify`
+
+Native OS desktop notification.
+
+- **Imperative:** `gui.notify(options?)` (dispatch with `el.set("SHOW", true)` / `el.show()`)
+
+**Props:**
+- `title` (`TITLE`), `body` (`BODY`), `icon` (`ICON`), `timeout` (`TIMEOUT` in ms), `silent` (`boolean` → `SILENT`).
+
+**Events:**
+- `onAction` (`NOTIFY_CB`) / `onDismiss` (`DISMISS_CB`) — Receive `ev.actionIndex`.
 
 ---
 

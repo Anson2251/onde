@@ -371,7 +371,9 @@ with each fix tagged by whether it applies universally across all IUP backends o
      `MINSIZE` to `"1x1"`, letting users shrink dialogs past their widgets.
    - `applyAutoMinSize()` in `lib/widgets.js` computes `child.NATURALSIZE + (RASTERSIZE - CLIENTSIZE)`
      after `show()`, `showXY()`, `refresh()`, and declarative dialog updates, taking `max()` with any
-     explicit `minSize` unless `shrink: true` is set.
+     explicit `minSize` unless `shrink: true` is set. If the current `RASTERSIZE` is smaller than the
+     computed minimum, it also immediately resizes the window up to `max(raster, min)` (then clears
+     `USERSIZE` and re-applies `MINSIZE`) so the dialog never opens clipped until the first resize drag.
 2. **Clear `USERSIZE` after `IupShow()` / `IupShowXY()`:**
    - In shared IUP core (`iup_layout.c`), setting an initial `size` (`RASTERSIZE`) on a dialog also
      populates `USERSIZE`, which freezes the inner container's minimum layout size at the initial window
@@ -405,18 +407,46 @@ with each fix tagged by whether it applies universally across all IUP backends o
      producing LTO bitcode in `libiup.a` that crashes AppleClang's `-Wl,-force_load` linker pass.
      Building with `-DCMAKE_BUILD_TYPE=RelWithDebInfo` followed by `strip -x` on `libonde_gui.dylib`
      produces a clean `-O2` single-file dylib (~1.5 MB).
+9. **Internal bar/handle child offset (`INTERNAL_CHILD_OFFSET` in `lib/declarative.js`):**
+   - In shared IUP core, `IupExpander`, `IupSbox`, `IupDetachBox`, and `IupSplit` prepend an
+     internal bar/handle widget at child index `0` (`ih->firstchild`) before user children.
+   - `patchChildren()` offsets native `IupGetChild` / `IupInsert` indices by `1` for those
+     containers so declarative re-renders never insert user children ahead of IUP's internal bar.
+10. **Floating `detachBox` preservation during MVU reconciliation (`lib/declarative.js`):**
+    - Detaching an `IupDetachBox` calls `IupReparent(ih, new_parent, NULL)` into a floating dialog.
+      `patchChildren()` checks `IupGetParent(childHandle)` and skips re-inserting a `detachBox`
+      whose current parent differs from its original container, allowing MVU updates to patch the
+      floating subtree in place until it restores (`restoreWhenClosed` / `RESTORE`).
 
 ### Cocoa-specific (macOS)
 
-1. **Unconditional `MINSIZE` / `MAXSIZE` re-application after `IupRefresh()`:**
-   - `cocoaDialogLayoutUpdateMethod` (`iupcocoa_dialog.m`) resets `[the_window setContentMinSize:1x1]`
-     and `contentMaxSize` on every `IupRefresh()` and only restores them when `RESIZE=NO`.
-   - `applyAutoMinSize()` unconditionally calls `IupStoreAttribute(dlg, "MINSIZE", ...)` (and
-     `MAXSIZE` when set) after every `show()`/`refresh()` rather than skipping unchanged values.
-     Harmless on GTK and Win32 (where Win32 enforces `MINSIZE` dynamically in `WM_GETMINMAXINFO`).
+1. **Preserving `MINSIZE` / `MAXSIZE` and live auto-min-size across `IupRefresh()` (`iupcocoa_dialog.m`, patched in `scripts/build.sh`):**
+   - `cocoaDialogLayoutUpdateMethod` (`iupcocoa_dialog.m`) reset `[the_window setContentMinSize:1x1]`
+     and `contentMaxSize` on every `IupRefresh()` and only restored them when `RESIZE=NO`. Whenever
+     a C-side widget like `IupSbox` or `IupExpander` called `IupRefresh()` internally (without a JS
+     re-render), `contentMinSize` was wiped back to `1x1` and ignored the resized child's natural size.
+   - `scripts/build.sh` patches `cocoaDialogLayoutUpdateMethod` so when `RESIZE=YES`, it recomputes
+     `max(_ONDE_EXPLICIT_MINSIZE, child->naturalSize + decor)` (when `SHRINK=NO`), updates `MINSIZE`
+     and `contentSize` if needed, and calls `cocoaDialogSetMinMax()`. `applyAutoMinSize()` in
+     `lib/widgets.js` keeps `_ONDE_EXPLICIT_MINSIZE` in sync for both Cocoa and future GTK/Win32
+     backends.
 2. **Label `FONT` / `ALIGNMENT` reset on `TITLE` updates:**
    - IUP's Cocoa label driver drops attributed-string styling on `TITLE` writes; `setAttribute` caches
      and re-applies `FONT`/`ALIGNMENT` behind `if (process.platform === "darwin")`.
+3. **Dangling `NSTrackingArea` on canvas unmap/remap (`iupcocoa_canvas.m`, patched in `scripts/build.sh`):**
+   - Upstream `cocoaCanvasUnMapMethod` released the `NSView` (freeing its `NSTrackingArea`) without
+     clearing `_IUPCOCOA_TRACKINGAREA` / `_IUPCOCOA_CURSOR_DELEGATE`. Any unmap + remap of a canvas
+     with `CURSOR` set (such as `IupDetachBox`'s internal grip canvas during `IupReparent`) crashed
+     in `iupdrvBaseSetCursorAttrib` → `removeTrackingArea:` with `EXC_BAD_ACCESS`.
+   - `scripts/build.sh` applies an idempotent patch to `cocoaCanvasUnMapMethod` to remove the
+     tracking area from `canvas_view` and clear both attributes on unmap. Covered by the
+     `DETACH` → MVU update → `RESTORE` → MVU update regression test in `test/declarative.test.js`.
+4. **Runtime `MARQUEE` toggling on `IupProgressBar` (`iupcocoa_progressbar.m`, patched in `scripts/build.sh`):**
+   - Upstream `cocoaProgressBarSetMarqueeAttrib` returned `0` immediately unless `MARQUEE=YES` was
+     set before `IupMap`, so toggling `marquee` at runtime did nothing.
+   - `scripts/build.sh` patches `cocoaProgressBarSetMarqueeAttrib` to call `setIndeterminate:YES/NO`
+     and `startAnimation:`/`stopAnimation:` dynamically (restoring `doubleValue` when returning to
+     determinate mode).
 
 ### Notes for Phase 2 (Linux) & Phase 3 (Windows)
 

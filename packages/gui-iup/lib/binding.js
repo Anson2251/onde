@@ -41,6 +41,10 @@ const CB_KIND = Object.freeze({
     INT2: 3,
     LIST_ACTION: 4,
     INT_STR: 5,
+    STR: 6,
+    INT2_STR: 7,
+    INT3: 8,
+    PTR_INT2: 9,
 });
 
 function defaultLibFilename() {
@@ -101,6 +105,11 @@ const SYMBOLS = {
     IupGetAttribute: { args: [IH, ffi.cstring], ret: ffi.cstring },
     IupSetStrAttributeId: { args: [IH, ffi.cstring, ffi.i32, ffi.cstring], ret: ffi.voidType },
     IupGetAttributeId: { args: [IH, ffi.cstring, ffi.i32], ret: ffi.cstring },
+    IupSetStrAttributeId2: {
+        args: [IH, ffi.cstring, ffi.i32, ffi.i32, ffi.cstring],
+        ret: ffi.voidType,
+    },
+    IupGetAttributeId2: { args: [IH, ffi.cstring, ffi.i32, ffi.i32], ret: ffi.cstring },
     IupSetAttributeHandle: { args: [IH, ffi.cstring, IH], ret: ffi.voidType },
     IupGetAttributeHandle: { args: [IH, ffi.cstring], ret: IH },
 
@@ -122,19 +131,28 @@ const SYMBOLS = {
     IupGetParent: { args: [IH], ret: IH },
     IupGetDialog: { args: [IH], ret: IH },
 
-    // Tier-1 containers
+    // Containers & layout
     IupDialog: { args: [IH], ret: IH },
     IupVbox: { args: [IH], varargs: true, ret: IH },
     IupHbox: { args: [IH], varargs: true, ret: IH },
     IupGridBox: { args: [IH], varargs: true, ret: IH },
+    IupZbox: { args: [IH], varargs: true, ret: IH },
+    IupMultiBox: { args: [IH], varargs: true, ret: IH },
+    IupCbox: { args: [IH], varargs: true, ret: IH },
+    IupRadio: { args: [IH], ret: IH },
     IupFrame: { args: [IH], ret: IH },
     IupScrollBox: { args: [IH], ret: IH },
+    IupExpander: { args: [IH], ret: IH },
+    IupSbox: { args: [IH], ret: IH },
+    IupBackgroundBox: { args: [IH], ret: IH },
+    IupDetachBox: { args: [IH], ret: IH },
+    IupPopover: { args: [IH], ret: IH },
     IupTabs: { args: [IH], varargs: true, ret: IH },
     IupSplit: { args: [IH, IH], ret: IH },
     IupFill: { args: [], ret: IH },
     IupSpace: { args: [], ret: IH },
 
-    // Tier-1 controls
+    // Controls
     IupLabel: { args: [ffi.cstring], ret: IH },
     IupButton: { args: [ffi.cstring], ret: IH },
     IupText: { args: [], ret: IH },
@@ -143,6 +161,14 @@ const SYMBOLS = {
     IupProgressBar: { args: [], ret: IH },
     IupVal: { args: [ffi.cstring], ret: IH },
     IupSeparator: { args: [], ret: IH },
+    IupLink: { args: [ffi.cstring, ffi.cstring], ret: IH },
+    IupDatePick: { args: [], ret: IH },
+    IupCalendar: { args: [], ret: IH },
+    IupTree: { args: [], ret: IH },
+    IupTable: { args: [], ret: IH },
+    IupDial: { args: [ffi.cstring], ret: IH },
+    IupColorbar: { args: [], ret: IH },
+    IupColorBrowser: { args: [], ret: IH },
 
     // Menus & predefined dialogs
     IupMenu: { args: [IH], varargs: true, ret: IH },
@@ -151,9 +177,15 @@ const SYMBOLS = {
     IupMenuSeparator: { args: [], ret: IH },
     IupFileDlg: { args: [], ret: IH },
     IupMessageDlg: { args: [], ret: IH },
+    IupColorDlg: { args: [], ret: IH },
+    IupFontDlg: { args: [], ret: IH },
+    IupProgressDlg: { args: [], ret: IH },
 
-    // Non-visual
+    // System & non-visual
     IupTimer: { args: [], ret: IH },
+    IupClipboard: { args: [], ret: IH },
+    IupTray: { args: [], ret: IH },
+    IupNotify: { args: [], ret: IH },
 };
 
 const libPath = resolveLibPath();

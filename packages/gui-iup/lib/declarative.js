@@ -16,11 +16,21 @@ const {
     setAttribute,
     setTypedProperty,
     setListItems,
+    setTableHeaders,
+    setTableRows,
 } = widgets;
 
 const VNODE = Symbol("onde.gui.vnode");
 
 const SKIP_PATCH_PROPS = new Set(["key", "ref", "children", "child"]);
+
+// IUP containers that prepend an internal child (e.g. bar/handle) at index 0 before user children.
+const INTERNAL_CHILD_OFFSET = {
+    expander: 1,
+    sbox: 1,
+    detachBox: 1,
+    split: 1,
+};
 
 // --- Child flattening & VNode creation ---------------------------------------------------------
 
@@ -141,24 +151,32 @@ function leafShorthand(type) {
     return (props) => h(type, props || null);
 }
 
+function singleChildShorthand(type) {
+    return (propsOrChild, childOrProps) => {
+        if (isVNode(propsOrChild) || isExternalMount(propsOrChild)) {
+            return h(type, childOrProps || null, propsOrChild);
+        }
+        return h(type, propsOrChild || null, childOrProps);
+    };
+}
+
 h.dialog = containerShorthand("dialog");
 h.vbox = containerShorthand("vbox");
 h.hbox = containerShorthand("hbox");
 h.grid = containerShorthand("grid");
+h.zbox = containerShorthand("zbox");
+h.multiBox = containerShorthand("multiBox");
+h.cbox = containerShorthand("cbox");
 h.tabs = containerShorthand("tabs");
 h.menu = (children) => h("menu", null, children);
-h.frame = (propsOrChild, childOrProps) => {
-    if (isVNode(propsOrChild) || isExternalMount(propsOrChild)) {
-        return h("frame", childOrProps || null, propsOrChild);
-    }
-    return h("frame", propsOrChild || null, childOrProps);
-};
-h.scroll = (propsOrChild, childOrProps) => {
-    if (isVNode(propsOrChild) || isExternalMount(propsOrChild)) {
-        return h("scroll", childOrProps || null, propsOrChild);
-    }
-    return h("scroll", propsOrChild || null, childOrProps);
-};
+h.radio = singleChildShorthand("radio");
+h.frame = singleChildShorthand("frame");
+h.scroll = singleChildShorthand("scroll");
+h.expander = singleChildShorthand("expander");
+h.sbox = singleChildShorthand("sbox");
+h.backgroundBox = singleChildShorthand("backgroundBox");
+h.detachBox = singleChildShorthand("detachBox");
+h.popover = singleChildShorthand("popover");
 h.split = (propsOrChildren, child1, child2) => {
     if (Array.isArray(propsOrChildren)) {
         return h("split", child1 || null, propsOrChildren);
@@ -171,11 +189,31 @@ h.label = textFirst("label");
 h.button = textFirst("button");
 h.toggle = textFirst("toggle");
 h.item = textFirst("item");
+h.link = (urlOrProps, titleOrProps, props) => {
+    if (typeof urlOrProps === "object" && urlOrProps !== null && !Array.isArray(urlOrProps)) {
+        return h("link", urlOrProps);
+    }
+    if (typeof titleOrProps === "object" && titleOrProps !== null && !Array.isArray(titleOrProps)) {
+        return h("link", { ...titleOrProps, url: String(urlOrProps) });
+    }
+    return h("link", {
+        ...props,
+        url: urlOrProps === undefined ? "" : String(urlOrProps),
+        title: titleOrProps === undefined ? undefined : String(titleOrProps),
+    });
+};
 
 h.text = leafShorthand("text");
 h.list = leafShorthand("list");
 h.progress = leafShorthand("progress");
 h.slider = leafShorthand("slider");
+h.datePick = leafShorthand("datePick");
+h.calendar = leafShorthand("calendar");
+h.tree = leafShorthand("tree");
+h.table = leafShorthand("table");
+h.dial = leafShorthand("dial");
+h.colorBar = leafShorthand("colorBar");
+h.colorBrowser = leafShorthand("colorBrowser");
 h.separator = () => h("separator", null);
 h.menuSeparator = () => h("menuSeparator", null);
 h.fill = () => h("fill", null);
@@ -270,14 +308,32 @@ function createWidgetFromVNode(node, childEls, menuEl) {
             return widgets.hbox(childEls, opts);
         case "grid":
             return widgets.grid(childEls, opts);
+        case "zbox":
+            return widgets.zbox(childEls, opts);
+        case "multiBox":
+            return widgets.multiBox(childEls, opts);
+        case "cbox":
+            return widgets.cbox(childEls, opts);
         case "tabs":
             return widgets.tabs(childEls, opts);
         case "menu":
             return widgets.menu(childEls);
+        case "radio":
+            return widgets.radio(childEls[0] || null, opts);
         case "frame":
             return widgets.frame(childEls[0] || null, opts);
         case "scroll":
             return widgets.scroll(childEls[0] || null, opts);
+        case "expander":
+            return widgets.expander(childEls[0] || null, opts);
+        case "sbox":
+            return widgets.sbox(childEls[0] || null, opts);
+        case "backgroundBox":
+            return widgets.backgroundBox(childEls[0] || null, opts);
+        case "detachBox":
+            return widgets.detachBox(childEls[0] || null, opts);
+        case "popover":
+            return widgets.popover(childEls[0] || null, opts);
         case "split":
             return widgets.split(childEls[0] || null, childEls[1] || null, opts);
         case "submenu":
@@ -300,6 +356,22 @@ function createWidgetFromVNode(node, childEls, menuEl) {
             return widgets.progress(opts);
         case "slider":
             return widgets.slider(opts);
+        case "link":
+            return widgets.link(props.url || "", textVal, opts);
+        case "datePick":
+            return widgets.datePick(opts);
+        case "calendar":
+            return widgets.calendar(opts);
+        case "tree":
+            return widgets.tree(opts);
+        case "table":
+            return widgets.table(opts);
+        case "dial":
+            return widgets.dial(opts);
+        case "colorBar":
+            return widgets.colorBar(opts);
+        case "colorBrowser":
+            return widgets.colorBrowser(opts);
         case "separator":
             return widgets.separator();
         case "item":
@@ -421,6 +493,18 @@ function patchProps(inst, prevProps, nextProps) {
             setListItems(el, []);
             continue;
         }
+        if (key === "headers" && el.kind === "table") {
+            setTableHeaders(el, []);
+            continue;
+        }
+        if (key === "rows" && el.kind === "table") {
+            setTableRows(el, []);
+            continue;
+        }
+        if (key === "anchor" && el.kind === "popover") {
+            setTypedProperty(el, "anchor", null);
+            continue;
+        }
         const spec = TYPED_PROPS[key];
         if (spec) {
             if (key === "expand" && el.kind === "button") {
@@ -458,6 +542,18 @@ function patchProps(inst, prevProps, nextProps) {
         if (key === "items" && el.kind === "list") {
             if (!shallowArrayEqual(prevVal, nextVal)) {
                 setListItems(el, nextVal);
+            }
+            continue;
+        }
+        if (key === "headers" && el.kind === "table") {
+            if (!shallowArrayEqual(prevVal, nextVal)) {
+                setTableHeaders(el, nextVal);
+            }
+            continue;
+        }
+        if (key === "rows" && el.kind === "table") {
+            if (!Object.is(prevVal, nextVal)) {
+                setTableRows(el, nextVal);
             }
             continue;
         }
@@ -552,17 +648,27 @@ function patchChildren(parentInst, rawNextChildren) {
     }
 
     // Synchronize order and insert new children into the native container.
+    const childOffset = INTERNAL_CHILD_OFFSET[containerEl.kind] || 0;
     for (let i = 0; i < nextInsts.length; i++) {
         const { inst, isNew } = nextInsts[i];
         const childHandle = inst.el.handle;
+        const nativeIndex = i + childOffset;
         if (isNew) {
-            insertChildAt(parentHandle, childHandle, i);
+            insertChildAt(parentHandle, childHandle, nativeIndex);
             structureChanged = true;
         } else {
-            const currentAtPos = symbols.IupGetChild(parentHandle, i);
+            // If IUP reparented a detachBox into a floating window, keep patching it in place
+            // without yanking it back into the original parent container.
+            if (inst.el.kind === "detachBox") {
+                const curParent = symbols.IupGetParent(childHandle);
+                if (curParent !== null && curParent.address !== parentHandle.address) {
+                    continue;
+                }
+            }
+            const currentAtPos = symbols.IupGetChild(parentHandle, nativeIndex);
             if (currentAtPos === null || currentAtPos.address !== childHandle.address) {
                 symbols.IupDetach(childHandle);
-                insertChildAt(parentHandle, childHandle, i);
+                insertChildAt(parentHandle, childHandle, nativeIndex);
                 structureChanged = true;
             }
         }

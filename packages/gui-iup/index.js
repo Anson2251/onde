@@ -9,6 +9,12 @@ const {
     Expand,
     Resize,
     Orientation,
+    DialOrientation,
+    ExpanderState,
+    BarPosition,
+    Direction,
+    SelectionMode,
+    Placement,
     DialogType,
     MessageType,
     MessageButtons,
@@ -59,6 +65,12 @@ module.exports = {
     Expand,
     Resize,
     Orientation,
+    DialOrientation,
+    ExpanderState,
+    BarPosition,
+    Direction,
+    SelectionMode,
+    Placement,
     DialogType,
     MessageType,
     MessageButtons,
@@ -68,11 +80,20 @@ module.exports = {
     setAttribute: widgets.setAttribute,
     getAttribute: widgets.getAttribute,
 
-    // Tier-1 containers & layout
+    // Containers & layout
     dialog: widgets.dialog,
     vbox: widgets.vbox,
     hbox: widgets.hbox,
     grid: widgets.grid,
+    zbox: widgets.zbox,
+    radio: widgets.radio,
+    expander: widgets.expander,
+    multiBox: widgets.multiBox,
+    cbox: widgets.cbox,
+    sbox: widgets.sbox,
+    backgroundBox: widgets.backgroundBox,
+    detachBox: widgets.detachBox,
+    popover: widgets.popover,
     frame: widgets.frame,
     scroll: widgets.scroll,
     tabs: widgets.tabs,
@@ -80,7 +101,7 @@ module.exports = {
     fill: widgets.fill,
     space: widgets.space,
 
-    // Tier-1 controls
+    // Controls
     label: widgets.label,
     button: widgets.button,
     text: widgets.text,
@@ -89,6 +110,14 @@ module.exports = {
     progress: widgets.progress,
     slider: widgets.slider,
     separator: widgets.separator,
+    link: widgets.link,
+    datePick: widgets.datePick,
+    calendar: widgets.calendar,
+    tree: widgets.tree,
+    table: widgets.table,
+    dial: widgets.dial,
+    colorBar: widgets.colorBar,
+    colorBrowser: widgets.colorBrowser,
 
     // Menus & predefined dialogs
     menu: widgets.menu,
@@ -97,9 +126,15 @@ module.exports = {
     menuSeparator: widgets.menuSeparator,
     fileDialog: widgets.fileDialog,
     messageDialog: widgets.messageDialog,
+    colorDialog: widgets.colorDialog,
+    fontDialog: widgets.fontDialog,
+    progressDialog: widgets.progressDialog,
 
-    // Non-visual
+    // Non-visual & system utilities
     timer: widgets.timer,
+    clipboard: widgets.clipboard,
+    tray: widgets.tray,
+    notify: widgets.notify,
 
     // Declarative UI & dynamic collection factory
     h,
