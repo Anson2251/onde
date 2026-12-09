@@ -74,3 +74,77 @@ export interface Placement {
   path: string;
   entry: LockEntry;
 }
+
+/** Input file entry for deterministic POSIX ustar packing. */
+export interface TarPackEntry {
+  /** Relative POSIX path inside the archive (e.g. `onde.plugin.json`, `lib/libgeo.dylib`). */
+  path: string;
+  /** Raw file contents. */
+  data: Buffer;
+  /** Unix permission bits (defaults to `0o644`). */
+  mode?: number;
+}
+
+/** The 8 SDK Rust target triples recognized by `onde.plugin.json` (ADR-0012 §4.1). */
+export type SdkTarget =
+  | "aarch64-apple-darwin"
+  | "x86_64-apple-darwin"
+  | "aarch64-unknown-linux-gnu"
+  | "x86_64-unknown-linux-gnu"
+  | "aarch64-unknown-linux-musl"
+  | "x86_64-unknown-linux-musl"
+  | "x86_64-pc-windows-msvc"
+  | "aarch64-pc-windows-msvc";
+
+/** Allowed values of `onde.plugin.json`'s `target` field. */
+export type PluginTarget = SdkTarget | "any";
+
+/** `onde.plugin.json` manifest inside a plugin directory / `.tar.zst` archive. */
+export interface PluginManifest {
+  format: "onde-plugin/1";
+  name: string;
+  version: string;
+  target: PluginTarget;
+  engines?: {
+    onde?: string;
+  };
+  artifacts?: {
+    native?: { dylib: string };
+    wasm?: { module: string };
+  };
+}
+
+/** One entry in `onde.plugins.json` (Phase 1 local archive declaration). */
+export interface PluginSetEntry {
+  /** Relative or absolute path to the `.tar.zst` archive. */
+  source: string;
+}
+
+/** `onde.plugins.json` — human-edited project plugin declaration (ADR-0012 §3.4). */
+export interface PluginSet {
+  format: "onde-plugin-set/1";
+  plugins: Record<string, PluginSetEntry>;
+}
+
+/** One locked plugin in `onde.plugins.lock`. */
+export interface PluginLockEntry {
+  id: string;
+  version: string;
+  target: PluginTarget;
+  /** Install directory relative to the project root (e.g. `plugins/@acme/geo`). */
+  dir: string;
+  /** Source archive path as declared in `onde.plugins.json`. */
+  source: string;
+  /** Byte length of the `.tar.zst` archive. */
+  size: number;
+  /** Lowercase hex SHA-256 of the `.tar.zst` archive. */
+  sha256: string;
+  /** Sorted map of relative POSIX file path -> lowercase hex SHA-256. */
+  files: Record<string, string>;
+}
+
+/** `onde.plugins.lock` — generated plugin lockfile with per-file integrity (ADR-0012 §3.4). */
+export interface PluginLock {
+  format: "onde-plugin-lock/1";
+  plugins: PluginLockEntry[];
+}

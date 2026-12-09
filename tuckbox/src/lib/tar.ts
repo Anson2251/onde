@@ -4,7 +4,7 @@
  * Filled in by the tarball workstream; see `docs/tuckbox.md` §4. Pure: no `fs`.
  */
 
-import type { TarEntry } from "../types";
+import type { TarEntry, TarPackEntry } from "../types";
 
 /** Every tar record starts on one of these. */
 const BLOCK_SIZE = 512;
@@ -322,4 +322,137 @@ export function list(tar: Buffer): TarEntry[] {
   }
 
   return entries;
+}
+
+function writeOctal(header: Buffer, start: number, width: number, value: number): void {
+  const digits = width - 1;
+  const text = value.toString(8).padStart(digits, "0");
+  if (text.length > digits) {
+    throw new TarError("ETARBALL", `tar field overflow: ${value} does not fit in ${digits} octal digits`);
+  }
+  header.write(text, start, digits, "ascii");
+  header.writeUInt8(0, start + digits);
+}
+
+function writeUstarHeader(name: string, prefix: string, size: number, mode: number, typeflag: number): Buffer {
+  const header = Buffer.alloc(BLOCK_SIZE, 0);
+  header.write(name, 0, 100, "utf8");
+  writeOctal(header, 100, 8, mode & 0o7777);
+  writeOctal(header, 108, 8, 0); // uid
+  writeOctal(header, 116, 8, 0); // gid
+  writeOctal(header, 124, 12, size);
+  writeOctal(header, 136, 12, 0); // deterministic mtime = 0
+  header.fill(0x20, 148, 156); // checksum placeholder spaces
+  header.writeUInt8(typeflag, 156);
+  header.write("ustar\0", 257, 6, "ascii");
+  header.write("00", 263, 2, "ascii");
+  if (prefix.length > 0) {
+    header.write(prefix, 345, 155, "utf8");
+  }
+
+  let sum = 0;
+  for (let i = 0; i < BLOCK_SIZE; i += 1) sum += header.readUInt8(i);
+  const checksum = sum.toString(8).padStart(6, "0");
+  header.write(checksum, 148, 6, "ascii");
+  header.writeUInt8(0, 154);
+  header.writeUInt8(0x20, 155);
+  return header;
+}
+
+function formatPaxRecord(key: string, value: string): Buffer {
+  const body = ` ${key}=${value}\n`;
+  let total = Buffer.byteLength(body, "utf8") + 1;
+  while (true) {
+    const candidate = `${total}${body}`;
+    const actual = Buffer.byteLength(candidate, "utf8");
+    if (actual === total) return Buffer.from(candidate, "utf8");
+    total = actual;
+  }
+}
+
+function splitUstarName(path: string): { name: string; prefix: string } | null {
+  if (Buffer.byteLength(path, "utf8") <= 100) {
+    return { name: path, prefix: "" };
+  }
+  let slash = path.lastIndexOf("/");
+  while (slash > 0) {
+    const prefix = path.slice(0, slash);
+    const name = path.slice(slash + 1);
+    if (
+      name.length > 0 &&
+      Buffer.byteLength(name, "utf8") <= 100 &&
+      Buffer.byteLength(prefix, "utf8") <= 155
+    ) {
+      return { name, prefix };
+    }
+    slash = path.lastIndexOf("/", slash - 1);
+  }
+  return null;
+}
+
+function sanitizePackPath(raw: string): string {
+  const normalized = raw.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (normalized.length === 0 || normalized.startsWith("/") || normalized.includes("\0")) {
+    throw new TarError("ETARUNSAFE", `unsafe pack path: ${JSON.stringify(raw)}`);
+  }
+  const parts = normalized.split("/");
+  for (const part of parts) {
+    if (part === "" || part === "." || part === "..") {
+      throw new TarError("ETARUNSAFE", `unsafe pack path: ${JSON.stringify(raw)}`);
+    }
+  }
+  return parts.join("/");
+}
+
+/**
+ * Pack regular file entries into a deterministic POSIX ustar stream.
+ *
+ * Entries are sorted lexicographically by path with zeroed mtime/uid/gid so identical directory
+ * trees produce byte-identical archives. Paths exceeding ustar limits emit a PAX `x` header.
+ */
+export function pack(entries: readonly TarPackEntry[]): Buffer {
+  const sorted = entries
+    .map((entry) => ({
+      path: sanitizePackPath(entry.path),
+      data: entry.data,
+      mode: entry.mode ?? 0o644,
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  const seen = new Set<string>();
+  const chunks: Buffer[] = [];
+
+  for (const entry of sorted) {
+    if (seen.has(entry.path)) {
+      throw new TarError("ETARBALL", `duplicate tar entry path: ${entry.path}`);
+    }
+    seen.add(entry.path);
+
+    const split = splitUstarName(entry.path);
+    let headerName: string;
+    let headerPrefix: string;
+    if (split !== null) {
+      headerName = split.name;
+      headerPrefix = split.prefix;
+    } else {
+      const paxPayload = formatPaxRecord("path", entry.path);
+      const paxHeader = writeUstarHeader("PaxHeader", "", paxPayload.length, 0o644, 0x78);
+      chunks.push(paxHeader, paxPayload);
+      const paxPad = paddedSize(paxPayload.length) - paxPayload.length;
+      if (paxPad > 0) chunks.push(Buffer.alloc(paxPad, 0));
+      headerName = Buffer.from(entry.path, "utf8").subarray(0, 100).toString("utf8");
+      headerPrefix = "";
+    }
+
+    chunks.push(writeUstarHeader(headerName, headerPrefix, entry.data.length, entry.mode, 0x30));
+    if (entry.data.length > 0) {
+      chunks.push(entry.data);
+      const pad = paddedSize(entry.data.length) - entry.data.length;
+      if (pad > 0) chunks.push(Buffer.alloc(pad, 0));
+    }
+  }
+
+  // Two 512-byte zero blocks terminate a POSIX tar archive.
+  chunks.push(Buffer.alloc(BLOCK_SIZE * 2, 0));
+  return Buffer.concat(chunks);
 }
