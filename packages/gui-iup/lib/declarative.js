@@ -589,7 +589,8 @@ function patchNode(prevInst, rawNext) {
     patchChildren(prevInst, nextNode.children);
     prevInst.node = nextNode;
     if (prevInst.el.kind === "dialog") {
-        applyAutoMinSize(prevInst.el);
+        // Recompute layout so updated labels/buttons update NATURALSIZE before clamping MINSIZE.
+        refreshContainer(prevInst.el.handle);
     }
     return prevInst;
 }

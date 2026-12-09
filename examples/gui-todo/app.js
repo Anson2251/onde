@@ -15,7 +15,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const gui = require("onde:plugin/@onde/gui-iup");
+const gui = require("gui-iup");
 
 const { h } = gui;
 
@@ -246,7 +246,7 @@ function createTodoApp(options = {}) {
             return h.dialog(
                 {
                     title: `onde Todo (${remaining} left)`,
-                    size: "480x420",
+                    size: "500x400",
                     menu: appMenu,
                 },
                 [
@@ -289,7 +289,7 @@ function createTodoApp(options = {}) {
                         h.progress({ min: 0, max: 100, value: pct, expand: "horizontal" }),
 
                         // Scrollable task list backed by the dynamic TodoRow factory
-                        h.scroll(todoList, { expand: "yes", size: "360x160" }),
+                        h.scroll(todoList, { expand: "yes", size: "440x180" }),
 
                         // Empty state hint when filter hides all tasks
                         shown === 0 &&

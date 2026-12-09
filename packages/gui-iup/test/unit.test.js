@@ -170,6 +170,7 @@ async function main() {
             `expected NSWindow.minSize >= 600x450 after refresh, got ${actualMin.w}x${actualMin.h}`,
         );
     }
+    assert.strictEqual(resizeDlg.get("USERSIZE"), undefined);
     resizeDlg.destroy();
 
     // 6. Unified single dispatcher: Msg enum + inline closures + off() + quit() from handler

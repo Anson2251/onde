@@ -219,6 +219,15 @@ function setTypedProperty(el, key, value) {
         el.explicitMaxSize = value === null || value === undefined ? null : String(value);
     }
 
+    if (key === "margin" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")) {
+        setAttribute(el, "NMARGIN", value);
+        return;
+    }
+    if (key === "gap" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")) {
+        setAttribute(el, "NGAP", value);
+        return;
+    }
+
     setAttribute(el, spec.attr, value);
     if ((key === "minSize" || key === "maxSize") && el.kind === "dialog") {
         applyAutoMinSize(el);
@@ -228,7 +237,13 @@ function setTypedProperty(el, key, value) {
 function getTypedProperty(el, key) {
     const spec = TYPED_PROPS[key];
     if (!spec) return undefined;
-    const val = getAttribute(el, spec.attr);
+    const attr =
+        key === "margin" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")
+            ? "NMARGIN"
+            : key === "gap" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")
+              ? "NGAP"
+              : spec.attr;
+    const val = getAttribute(el, attr);
     if (spec.onOff) return val === "ON";
     if (spec.enumBool) return val === Resize.Yes;
     if (spec.bool) return val === "YES";
@@ -307,13 +322,21 @@ class Element {
 
     show() {
         symbols.IupShow(this.handle);
-        if (this.kind === "dialog") applyAutoMinSize(this);
+        if (this.kind === "dialog") {
+            // Clear USERSIZE after opening at the requested initial size so shrinking the window
+            // reflows its child container down to MINSIZE instead of clipping at the initial size.
+            symbols.IupStoreAttribute(this.handle, "USERSIZE", null);
+            applyAutoMinSize(this);
+        }
         return this;
     }
 
     showXY(x = constants.IUP_CENTER, y = constants.IUP_CENTER) {
         symbols.IupShowXY(this.handle, x, y);
-        if (this.kind === "dialog") applyAutoMinSize(this);
+        if (this.kind === "dialog") {
+            symbols.IupStoreAttribute(this.handle, "USERSIZE", null);
+            applyAutoMinSize(this);
+        }
         return this;
     }
 
