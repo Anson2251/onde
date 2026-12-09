@@ -138,12 +138,18 @@ impl Sources {
 
     /// The earliest deadline any source cares about.
     pub fn timeout(&self) -> Option<Duration> {
-        self.entries.iter().filter_map(|entry| entry.source.timeout()).min()
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.source.timeout())
+            .min()
     }
 
     /// How many registered sources ref the loop.
     pub fn refs(&self) -> usize {
-        self.entries.iter().filter(|entry| entry.source.refed()).count()
+        self.entries
+            .iter()
+            .filter(|entry| entry.source.refed())
+            .count()
     }
 
     /// The blocking source, if one is registered.
@@ -275,10 +281,7 @@ impl WakerPipe {
         }
         #[cfg(not(unix))]
         {
-            Waker {
-                fd: -1,
-                signal: -1,
-            }
+            Waker { fd: -1, signal: -1 }
         }
     }
 
@@ -414,7 +417,9 @@ mod tests {
             Err(SourceError::Conflict)
         );
         // A poll source beside the blocking one is fine.
-        sources.add(3, Mode::Poll, countdown(10)).expect("poll beside block");
+        sources
+            .add(3, Mode::Poll, countdown(10))
+            .expect("poll beside block");
     }
 
     #[test]
@@ -439,16 +444,17 @@ mod tests {
     fn refs_count_only_refed_sources() {
         let mut sources = Sources::new();
         sources.add(1, Mode::Poll, countdown(10)).expect("first");
-        sources.add(
-            2,
-            Mode::Poll,
-            Box::new(Countdown {
-                remaining: 10,
-                refed: false,
-                drained: 0,
-            }),
-        )
-        .expect("second");
+        sources
+            .add(
+                2,
+                Mode::Poll,
+                Box::new(Countdown {
+                    remaining: 10,
+                    refed: false,
+                    drained: 0,
+                }),
+            )
+            .expect("second");
         assert_eq!(sources.refs(), 1);
     }
 

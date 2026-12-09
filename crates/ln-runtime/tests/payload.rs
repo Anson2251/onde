@@ -255,10 +255,9 @@ fn an_lz4_compressed_payload_runs() {
         ],
         Kind::Bytecode,
     );
-    let compressed = ln_payload::compress(image, Codec::Lz4, |raw| {
-        Ok(lz4_flex::block::compress(raw))
-    })
-    .expect("compress lz4");
+    let compressed =
+        ln_payload::compress(image, Codec::Lz4, |raw| Ok(lz4_flex::block::compress(raw)))
+            .expect("compress lz4");
     let bytes: &'static [u8] = Box::leak(compressed.into_boxed_slice());
     assert_eq!(run(bytes).0, 9);
 }

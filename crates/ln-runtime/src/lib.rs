@@ -2178,9 +2178,11 @@ mod tests {
         // ADR-0014 reserves a bounded range for loop sources. The IPC and signal completions use
         // the top of the u64 space, so an unbounded `id >= base` test would swallow them — the
         // regression this range exists to prevent.
-        assert!(crate::proc::IPC_COMPLETION_ID >= crate::SOURCE_COMPLETION_LIMIT);
-        assert!(crate::signals::SIGNAL_COMPLETION_ID >= crate::SOURCE_COMPLETION_LIMIT);
-        assert!(crate::SOURCE_COMPLETION_BASE < crate::SOURCE_COMPLETION_LIMIT);
+        const {
+            assert!(crate::proc::IPC_COMPLETION_ID >= crate::SOURCE_COMPLETION_LIMIT);
+            assert!(crate::SOURCE_COMPLETION_LIMIT < crate::signals::SIGNAL_COMPLETION_ID);
+            assert!(crate::SOURCE_COMPLETION_BASE < crate::SOURCE_COMPLETION_LIMIT);
+        }
     }
 
     use super::*;

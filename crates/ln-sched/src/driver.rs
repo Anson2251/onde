@@ -112,7 +112,11 @@ impl ChannelReactor {
 
     /// Poll the waker and every pollable source; return the sources that are ready.
     #[cfg(unix)]
-    fn poll(&mut self, pollable: &[(SourceId, c_int)], deadline: Option<Duration>) -> Vec<SourceId> {
+    fn poll(
+        &mut self,
+        pollable: &[(SourceId, c_int)],
+        deadline: Option<Duration>,
+    ) -> Vec<SourceId> {
         let mut descriptors: Vec<libc::pollfd> = Vec::with_capacity(pollable.len() + 1);
         descriptors.push(libc::pollfd {
             fd: self.waker.read_fd(),
@@ -152,7 +156,11 @@ impl ChannelReactor {
 
     /// Other platforms have no descriptor path yet; a poll source simply never reports readiness.
     #[cfg(not(unix))]
-    fn poll(&mut self, _pollable: &[(SourceId, c_int)], _deadline: Option<Duration>) -> Vec<SourceId> {
+    fn poll(
+        &mut self,
+        _pollable: &[(SourceId, c_int)],
+        _deadline: Option<Duration>,
+    ) -> Vec<SourceId> {
         Vec::new()
     }
 }

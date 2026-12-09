@@ -38,7 +38,12 @@ function register(options) {
     // A source refs the loop by default: a window keeps the process alive. `ref: false` is for a
     // watcher that must not hold the loop open.
     let refed = spec.ref !== false;
-    const id = loopHost.register(blocking ? -1 : spec.fd, spec.drain, blocking ? spec.wait : null, refed);
+    const id = loopHost.register(
+        blocking ? -1 : spec.fd,
+        spec.drain,
+        blocking ? spec.wait : null,
+        refed,
+    );
 
     return {
         id,

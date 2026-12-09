@@ -119,19 +119,19 @@ a second global, `__ln_loader`, before the bootstrap; `bootstrap.js` captures it
 A user script cannot reach it, so a confined run cannot read a file around the policy through
 `__ln_host` (ADR-0011 §5.4.1). The object is internal, like `__ln_host`.
 
-| Member               | Signature                                                       | Notes                                                                                |
-| -------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `readSource`         | `(path) => string`                                              | module code, the entry, CJS/ESM/builtins; no grant                                   |
-| `readData`           | `(path) => string`                                              | JSON and other data modules; requires `fs.read` at the resolved path                 |
-| `platform`           | `"darwin" \| "linux" \| "win32"`                                | the loader must know the separator before `path` loads                               |
-| `resolve`            | `(specifier, fromFile, kind) => Resolved`                       | `kind` is `"require"` or `"import"`; throws Node-shaped errors                       |
-| `metaResolve`        | `(specifier, base) => string`                                   | `import.meta.resolve`                                                                |
-| `hasBuiltin`         | `(name) => boolean`                                             | whether an embedded stdlib or `internal/*` module exists in this build               |
+| Member               | Signature                                                       | Notes                                                                                   |
+| -------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `readSource`         | `(path) => string`                                              | module code, the entry, CJS/ESM/builtins; no grant                                      |
+| `readData`           | `(path) => string`                                              | JSON and other data modules; requires `fs.read` at the resolved path                    |
+| `platform`           | `"darwin" \| "linux" \| "win32"`                                | the loader must know the separator before `path` loads                                  |
+| `resolve`            | `(specifier, fromFile, kind) => Resolved`                       | `kind` is `"require"` or `"import"`; throws Node-shaped errors                          |
+| `metaResolve`        | `(specifier, base) => string`                                   | `import.meta.resolve`                                                                   |
+| `hasBuiltin`         | `(name) => boolean`                                             | whether an embedded stdlib or `internal/*` module exists in this build                  |
 | `evalBuiltin`        | `(name, filename, exports, require, module, dirname) => void`   | evaluates an embedded stdlib module (LZ4 bytecode in release, minified source in debug) |
-| `builtinNames`       | `() => string[]`                                                |                                                                                      |
-| `builtinUnavailable` | `(name) => string \| null`                                      | why a builtin compiled out of this build cannot load                                 |
-| `nodeOnlyBuiltins`   | `() => string[]`                                                | names reachable only as `node:<name>` (`sqlite`)                                     |
-| `evalCjs`            | `(filename, source, exports, require, module, dirname) => void` | compiles the CJS wrapper with the real filename and calls it with `this === exports` |
+| `builtinNames`       | `() => string[]`                                                |                                                                                         |
+| `builtinUnavailable` | `(name) => string \| null`                                      | why a builtin compiled out of this build cannot load                                    |
+| `nodeOnlyBuiltins`   | `() => string[]`                                                | names reachable only as `node:<name>` (`sqlite`)                                        |
+| `evalCjs`            | `(filename, source, exports, require, module, dirname) => void` | compiles the CJS wrapper with the real filename and calls it with `this === exports`    |
 
 `Resolved` is one of `{ type: "builtin", name }`, `{ type: "file", path }`,
 `{ type: "json", path }`, `{ type: "esm", path }`, `{ type: "addon", path }`. `"file"` always

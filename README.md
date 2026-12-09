@@ -509,8 +509,8 @@ implementation, its header says so.
 onde is free for commercial use under both of its licenses. The split is by crate, and the rule is
 "the bricks are MIT, the machine is MPL-2.0".
 
-**MPL-2.0 — the runtime machine:** `ln-engine`, `ln-runtime`, `ln-io`, `ln-embed`, `ln-cli`,
-`ondec`. Use it, modify it, sell it, embed it in a product. If you distribute a modified version,
+**MPL-2.0 — the runtime machine:** `ln-engine`, `ln-runtime`, `ln-io`, `ln-embed`, `ln-repl`,
+`ln-cli`, `ondec`. Use it, modify it, sell it, embed it in a product. If you distribute a modified version,
 the files you changed stay under MPL-2.0 and their source must be made available. Files you add
 are yours to license as you like. Distributing an unmodified build only asks that recipients can
 reach the source, which for this repository is a URL.

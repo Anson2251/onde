@@ -42,7 +42,7 @@ assert.equal(source.refed, true);
 
 setTimeout(() => {
     timerAt = Date.now() - started;
-    fs.readFile("/etc/hosts", (error, data) => {
+    fs.readFile("/etc/hosts", (error, _data) => {
         assert.ifError(error);
         readAt = Date.now() - started;
         // The drain is its own completion turn, queued after the read; let it run before asserting.

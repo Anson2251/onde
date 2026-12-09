@@ -76,9 +76,8 @@ impl CompileCache {
         let mut bytes = fs::read(self.entry(filename, source)).ok()?;
         let header = decode(&self.stamp, source.len(), &bytes)?;
         if header.compressed {
-            let out =
-                lz4_flex::block::decompress(&bytes[header.offset..], header.uncompressed_len)
-                    .ok()?;
+            let out = lz4_flex::block::decompress(&bytes[header.offset..], header.uncompressed_len)
+                .ok()?;
             return (out.len() == header.uncompressed_len).then_some(out);
         }
         // Move the payload to the front instead of allocating a second copy of a blob that can be
@@ -425,7 +424,10 @@ mod tests {
             on_disk.len(),
             bytecode.len()
         );
-        assert_eq!(cache.get("bundle.cjs", &source).as_deref(), Some(bytecode.as_slice()));
+        assert_eq!(
+            cache.get("bundle.cjs", &source).as_deref(),
+            Some(bytecode.as_slice())
+        );
     }
 
     #[test]
