@@ -318,6 +318,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      # Report-only until the reference machine exists; see the comment above.
+      NET_BENCH_SOFT: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
