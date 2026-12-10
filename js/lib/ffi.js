@@ -1955,6 +1955,9 @@ function openLibrary(path, declarations, options) {
         get closed() {
             return closed;
         },
+        [Symbol.dispose]() {
+            close();
+        },
     };
 }
 

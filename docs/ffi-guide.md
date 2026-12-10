@@ -71,6 +71,7 @@ The SQLite example uses the macOS library name `libsqlite3.dylib`; on Linux it i
 | `fn(name, ret?, options?)` | a reusable function for one symbol |
 | `close()` | unloads the library and invalidates the handle |
 | `closed` | whether `close()` has run |
+| `[Symbol.dispose]()` | calls `close()`, enabling `using lib = dlopen(...)` |
 
 `call`, `fn` and `close` are closures, so destructuring them is safe.
 
@@ -614,7 +615,9 @@ JavaScript function throws, the host catches the exception, returns the zero val
 return type, and rethrows the original error after the outer call returns. Other JavaScript work
 continues normally afterward.
 
-Only `close()` frees a closure. Garbage collection does not, so a dropped `Callback` leaks its
+Only `close()` (or `[Symbol.dispose]()`) frees a closure. For scoped synchronous callbacks such as
+`qsort`, `using compare = new Callback(...)` calls `close()` automatically when the block exits
+(even on throw). Garbage collection does not free closures, so a dropped `Callback` leaks its
 trampoline rather than letting C call freed memory. Passing a closed `Callback` as an argument
 throws `ERR_FFI_CLOSED`; its `.ptr` property still holds the old address, so do not keep that
 pointer and hand it to C. Closing a callback while its trampoline is on the

@@ -199,9 +199,28 @@ test("threadsafe callbacks are refused in v1", () => {
 });
 
 test("a callback can be disposed with using", () => {
-    const disposed = new ffi.Callback(() => 1, { args: [], ret: ffi.i32 });
-    disposed[Symbol.dispose]();
-    disposed.close(); // idempotent
+    let ref;
+    {
+        using disposed = new ffi.Callback(() => 1, { args: [ffi.i32, ffi.i32], ret: ffi.i32 });
+        ref = disposed;
+        equal(lib.symbols.fixture_call_cb(disposed, 1, 2), 1);
+    }
+    throwsCode(() => lib.symbols.fixture_call_cb(ref, 1, 2), "ERR_FFI_CLOSED");
+    ref.close(); // idempotent
+});
+
+test("a dlopen library handle can be disposed with using", () => {
+    let handle;
+    {
+        using scoped = ffi.dlopen(lib.path, {
+            fixture_add_i32: { args: [ffi.i32, ffi.i32], ret: ffi.i32 },
+        });
+        handle = scoped;
+        equal(scoped.closed, false);
+        equal(scoped.symbols.fixture_add_i32(4, 5), 9);
+    }
+    equal(handle.closed, true);
+    handle.close(); // idempotent
 });
 
 run();

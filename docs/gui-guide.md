@@ -836,16 +836,16 @@ const dlg = gui.dialog({ title: "App", menu: bar, children: [gui.label("Body")] 
 ### 8.5 Predefined Native Dialogs (5 Imperative Modals)
 
 Predefined OS dialogs are short-lived imperative calls (`popup()` / `show()`, read result, then
-`destroy()`). In a declarative MVU app, trigger them from a button or menu `onClick` handler and
-dispatch the result back with `ctx.send(...)`.
+`destroy()`). Every `GuiElement` implements `[Symbol.dispose]()`, so you can use `using` to
+destroy modals and `clipboard` automatically at block exit! In a declarative MVU app, trigger them
+from a button or menu `onClick` handler and dispatch the result back with `ctx.send(...)`.
 
 #### 42. `fileDialog` — Open file, save file, or select folder
 ```js
 // Imperative (or inside a declarative button's onClick)
-const dlg = gui.fileDialog({ type: "open", title: "Choose File", filter: "*.js;*.json" });
+using dlg = gui.fileDialog({ type: "open", title: "Choose File", filter: "*.js;*.json" });
 dlg.popup();
 const picked = dlg.get("STATUS") !== "-1" ? dlg.value : null;
-dlg.destroy();
 if (picked) ctx.send({ type: "filePicked", path: picked });
 ```
 

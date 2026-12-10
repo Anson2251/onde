@@ -355,6 +355,23 @@ async function main() {
     assert.strictEqual(clip.kind, "clipboard");
     clip.destroy();
 
+    // Symbol.dispose / `using` automatically destroys GuiElement instances on scope exit
+    let scopedClip;
+    {
+        using c = gui.clipboard();
+        scopedClip = c;
+        assert.strictEqual(c.destroyed, false);
+    }
+    assert.strictEqual(scopedClip.destroyed, true);
+
+    let scopedDlg;
+    {
+        using d = gui.fileDialog({ type: "open", title: "Scoped" });
+        scopedDlg = d;
+        assert.strictEqual(d.destroyed, false);
+    }
+    assert.strictEqual(scopedDlg.destroyed, true);
+
     const trIcon = gui.tray({ title: "Onde", tip: "Onde Tray", onClick: () => {} });
     assert.strictEqual(trIcon.tip, "Onde Tray");
     trIcon.destroy();

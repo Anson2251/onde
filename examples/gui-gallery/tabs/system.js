@@ -49,11 +49,10 @@ function createActions(getApp) {
     }
 
     function runFileDialog(type, dialogTitle) {
-        const dlg = gui.fileDialog({ type, title: dialogTitle });
+        using dlg = gui.fileDialog({ type, title: dialogTitle });
         dlg.popup();
         const status = dlg.get("STATUS");
         const val = dlg.value;
-        dlg.destroy();
         if (status === "-1" || !val) {
             getApp().send({ type: "status", text: `${dialogTitle}: cancelled` });
         } else {
@@ -62,17 +61,16 @@ function createActions(getApp) {
     }
 
     function runMessageDialog(type, buttons, dialogTitle, message) {
-        const dlg = gui.messageDialog({ type, buttons, title: dialogTitle, message });
+        using dlg = gui.messageDialog({ type, buttons, title: dialogTitle, message });
         dlg.popup();
         const resp = dlg.get("BUTTONRESPONSE");
-        dlg.destroy();
         getApp().send({ type: "status", text: `MessageDialog (${type}) → button #${resp}` });
     }
 
     function runColorDialog() {
         const app = getApp();
         const current = app.getModel().rgb;
-        const dlg = gui.colorDialog({
+        using dlg = gui.colorDialog({
             title: "Choose Accent Color",
             value: current,
             showAlpha: true,
@@ -81,7 +79,6 @@ function createActions(getApp) {
         dlg.popup();
         const ok = dlg.get("STATUS") === "1";
         const val = dlg.value;
-        dlg.destroy();
         if (ok && val) {
             app.send({ type: "color", rgb: val, source: "colorDialog" });
         } else {
@@ -90,7 +87,7 @@ function createActions(getApp) {
     }
 
     function runFontDialog() {
-        const dlg = gui.fontDialog({
+        using dlg = gui.fontDialog({
             title: "Choose Font",
             value: "Helvetica, 14",
             previewText: "The quick brown fox jumps over 0123456789",
@@ -98,7 +95,6 @@ function createActions(getApp) {
         dlg.popup();
         const ok = dlg.get("STATUS") === "1";
         const val = dlg.value;
-        dlg.destroy();
         getApp().send({
             type: "status",
             text: ok && val ? `FontDialog: ${val}` : "FontDialog: cancelled",
@@ -285,9 +281,8 @@ function view(model, ctx, actions) {
                     }),
                     h.button("Copy to Clipboard", {
                         onClick() {
-                            const clip = gui.clipboard();
+                            using clip = gui.clipboard();
                             clip.text = `onde gui-gallery (${new Date().toISOString()})`;
-                            clip.destroy();
                             ctx.send({
                                 type: "status",
                                 text: "Copied timestamp to OS clipboard",
@@ -296,9 +291,8 @@ function view(model, ctx, actions) {
                     }),
                     h.button("Read Clipboard", {
                         onClick() {
-                            const clip = gui.clipboard();
+                            using clip = gui.clipboard();
                             const val = clip.textAvailable ? clip.text : "(empty)";
-                            clip.destroy();
                             ctx.send({ type: "status", text: `Clipboard: ${val}` });
                         },
                     }),

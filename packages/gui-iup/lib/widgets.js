@@ -588,6 +588,10 @@ class Element {
         state.dialogs.delete(this);
         symbols.IupDestroy(this.handle);
     }
+
+    [Symbol.dispose]() {
+        this.destroy();
+    }
 }
 
 function wrapElement(handle, kind) {

@@ -439,6 +439,7 @@ export interface GuiElement {
     popup(x?: number, y?: number): number;
     hide(): this;
     destroy(): void;
+    [Symbol.dispose](): void;
 }
 
 export type ComponentFn<P = Record<string, unknown>> = (
