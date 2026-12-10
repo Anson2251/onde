@@ -104,6 +104,78 @@ run "every allow flag reaches the policy" 0 "all-true" \
 run "a missing policy file is fatal" 1 "cannot open" \
   "$onde" --permission --permission-file="$work/nope.json" "$work/main.js"
 
+# child.spawn bypass regressions: cwd relative path and custom PATH in options.env
+cat > "$work/evil-tool" <<'SH'
+#!/bin/sh
+echo "EVIL_EXECUTED"
+SH
+chmod +x "$work/evil-tool"
+
+run "spawn ./sh with cwd:/bin is denied under --permission" 0 "ERR_ACCESS_DENIED" \
+  "$onde" --permission -e '
+const { spawn } = require("child_process");
+try {
+  spawn("./sh", ["-c", "echo EVIL"], { cwd: "/bin" });
+  console.log("BYPASSED");
+  process.exit(1);
+} catch (error) {
+  console.log(error.code);
+}'
+
+run "spawn with custom PATH in options.env is denied under --permission" 0 "ERR_ACCESS_DENIED" \
+  "$onde" --permission -e "
+const { spawn } = require('child_process');
+try {
+  spawn('evil-tool', [], { env: { PATH: '$work' } });
+  console.log('BYPASSED');
+  process.exit(1);
+} catch (error) {
+  console.log(error.code);
+}"
+
+run "spawn with custom PATH cannot bypass an exact-path child.spawn grant" 0 "ERR_ACCESS_DENIED" \
+  "$onde" --permission --allow-child-process=/usr/bin/evil-tool -e "
+const { spawn } = require('child_process');
+try {
+  spawn('evil-tool', [], { env: { PATH: '$work' } });
+  console.log('BYPASSED');
+  process.exit(1);
+} catch (error) {
+  console.log(error.code);
+}"
+
+# onde:ffi raw memory & arbitrary-call primitives must all be gated under --permission
+run "onde:ffi raw memory, callback, and callAt primitives require --allow-ffi" 0 "all-ffi-denied" \
+  "$onde" --permission -e '
+const ffi = require("onde:ffi");
+const raw = globalThis.__ln_host.ffi;
+const cases = [
+  () => ffi.ptr(new Uint8Array(8)),
+  () => ffi.read.u8(1n, 0),
+  () => ffi.CString(1n, 0, 1),
+  () => ffi.toArrayBuffer(1n, 0, 4),
+  () => new ffi.Callback(() => 0, { args: [], ret: ffi.i32 }),
+  () => ffi.ref(ffi.i32),
+  () => raw.alloc(8),
+  () => raw.allocZeroed(8),
+  () => raw.free(0n),
+  () => raw.write(0, 1n, 0, 0),
+  () => raw.callAt(1n, [], [], 0, {}),
+];
+for (let i = 0; i < cases.length; i += 1) {
+  let caught = null;
+  try {
+    cases[i]();
+  } catch (error) {
+    caught = error;
+  }
+  if (!caught || caught.code !== "ERR_ACCESS_DENIED" || caught.capability !== "ffi.load") {
+    console.error("case", i, "was not denied:", caught && caught.code, caught && caught.capability);
+    process.exit(1);
+  }
+}
+console.log("all-ffi-denied");'
+
 echo
 echo "$pass passed, $fail failed"
 if [ "$fail" -ne 0 ]; then

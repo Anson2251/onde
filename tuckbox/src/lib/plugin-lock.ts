@@ -12,6 +12,39 @@ import { isValidPluginName, PluginError } from "./plugin-manifest";
 export const PLUGIN_SET_FILE = "onde.plugins.json";
 export const PLUGIN_LOCK_FILE = "onde.plugins.lock";
 
+/**
+ * Return true iff `entryDir` is a normalized relative POSIX path matching `plugins/<id>` with
+ * no traversal segments, backslashes, or NUL bytes.
+ */
+export function isValidPluginEntryDir(id: string, entryDir: string): boolean {
+  if (!isValidPluginName(id)) return false;
+  if (
+    entryDir.length === 0 ||
+    entryDir.startsWith("/") ||
+    entryDir.includes("\\") ||
+    entryDir.includes("\0")
+  ) {
+    return false;
+  }
+  const parts = entryDir.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    return false;
+  }
+  return entryDir === `plugins/${id}`;
+}
+
+function isValidRelativeFilePath(relPath: string): boolean {
+  if (
+    relPath.length === 0 ||
+    relPath.startsWith("/") ||
+    relPath.includes("\\") ||
+    relPath.includes("\0")
+  ) {
+    return false;
+  }
+  return !relPath.split("/").some((part) => part === "" || part === "." || part === "..");
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -176,8 +209,26 @@ export function readPluginLock(dir: string): PluginLock | null {
         `${PLUGIN_LOCK_FILE}: malformed lock entry for ${JSON.stringify(id)}`,
       );
     }
+    if (!isValidPluginName(id)) {
+      throw new PluginError(
+        "ERR_PLUGIN_MANIFEST",
+        `${PLUGIN_LOCK_FILE}: invalid plugin id ${JSON.stringify(id)}`,
+      );
+    }
+    if (!isValidPluginEntryDir(id, entryDir)) {
+      throw new PluginError(
+        "ERR_PLUGIN_MANIFEST",
+        `${PLUGIN_LOCK_FILE}: invalid dir ${JSON.stringify(entryDir)} for plugin ${id} (expected plugins/${id})`,
+      );
+    }
     const files: Record<string, string> = {};
     for (const [relPath, digest] of Object.entries(filesRaw)) {
+      if (!isValidRelativeFilePath(relPath)) {
+        throw new PluginError(
+          "ERR_PLUGIN_MANIFEST",
+          `${PLUGIN_LOCK_FILE}: invalid file path ${JSON.stringify(relPath)} for ${id}`,
+        );
+      }
       if (typeof digest !== "string") {
         throw new PluginError(
           "ERR_PLUGIN_MANIFEST",

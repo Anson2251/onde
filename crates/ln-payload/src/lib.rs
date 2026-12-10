@@ -319,7 +319,7 @@ impl<'a> Payload<'a> {
     /// different version of onde" is only actionable with the two versions in it.
     pub fn check_engine(&self, stamp: &Stamp) -> Result<(), Error> {
         let mut differences = Vec::new();
-        if self.header.bc_version != stamp.bc as u8 {
+        if u8::try_from(stamp.bc) != Ok(self.header.bc_version) {
             differences.push(format!(
                 "bytecode version {} (payload) vs {} (runtime)",
                 self.header.bc_version, stamp.bc
@@ -605,7 +605,11 @@ pub fn dirname(key: &str) -> &str {
 pub fn resolve_key(base_key: &str, specifier: &str) -> Option<String> {
     let (prefix, rest) = if let Some(rest) = specifier.strip_prefix('/') {
         ("root", rest)
-    } else if specifier == "." || specifier.starts_with("./") || specifier.starts_with("../") {
+    } else if specifier == "."
+        || specifier == ".."
+        || specifier.starts_with("./")
+        || specifier.starts_with("../")
+    {
         ("base", specifier)
     } else {
         return None;
@@ -1048,6 +1052,17 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("atom table"), "{message}");
+
+        // A stamp.bc > u8::MAX that wraps to the same low byte (256 + 28 == 284) must not match.
+        let mut wrapped = stamp();
+        wrapped.bc = 256 + 28;
+        let error = payload.check_engine(&wrapped).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("bytecode version 28 (payload) vs 284"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1080,7 +1095,10 @@ mod tests {
             Some("root.js")
         );
         assert_eq!(resolve_key("index.js", ".").as_deref(), None);
+        assert_eq!(resolve_key("src/index.js", ".").as_deref(), Some("src"));
         assert_eq!(resolve_key("a.js", "..").as_deref(), None);
+        assert_eq!(resolve_key("a/b.js", "..").as_deref(), None);
+        assert_eq!(resolve_key("a/b/c.js", "..").as_deref(), Some("a"));
         // Bare specifiers are not this function's job.
         assert_eq!(resolve_key("index.js", "fs"), None);
         assert_eq!(resolve_key("index.js", "lodash"), None);

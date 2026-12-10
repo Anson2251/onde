@@ -2,14 +2,12 @@
 
 // `onde:loop` — loop sources (ADR-0014).
 //
-// A source is a descriptor the reactor polls beside its own completion channel, or a `wait` that
-// owns the thread's sleep. `wait(ms, fd, signal)` receives the deadline (-1 for none), the read end
-// of the runtime's waker, and the write end: a native callback that queues an event during the wait
-// writes one byte to `signal`, which cuts the wait short. When something is queued, `drain` runs as
-// a completion turn: it must not block, and it must empty the queue it fronts.
-//
-// The blocking shape (`wait`) is deliberately not exposed yet. A source that owns the thread's
-// sleep needs the reactor to call back into JavaScript between turns, which is WP2b.
+// `wait(ms, fd, signal)` receives the deadline (-1 for none), the read end of the runtime's waker,
+// and the write end: a native callback that queues an event during the wait writes one byte to
+// `signal`, which cuts the wait short. When something is queued, `drain` runs as a completion turn:
+// it must not block, and it must empty the queue it fronts. Both poll (`{ fd, drain }`) and
+// blocking (`{ wait, drain }`) shapes are supported; at most one blocking source may be active at
+// a time.
 
 const host = globalThis.__ln_host;
 const loopHost = host === undefined || host === null ? undefined : host.loop;
@@ -48,7 +46,9 @@ function register(options) {
     return {
         id,
         unregister() {
-            return loopHost.unregister(id);
+            const removed = loopHost.unregister(id);
+            refed = false;
+            return removed;
         },
         ref() {
             refed = loopHost.setRef(id, true);

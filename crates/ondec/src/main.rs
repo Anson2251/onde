@@ -470,7 +470,7 @@ fn run_sdk(sdk_command: Sdk) -> Result<(), String> {
             for cell in sdk::CELLS {
                 let parsed = Target::parse(cell)?;
                 let dir = sdk::cache_dir(env!("CARGO_PKG_VERSION"), &parsed)?;
-                let state = if dir.join("onde.h").is_file() {
+                let state = if sdk::is_populated(&dir, &parsed) {
                     "cached"
                 } else {
                     "not installed"
@@ -527,6 +527,9 @@ fn run_sdk(sdk_command: Sdk) -> Result<(), String> {
             println!("stamp:   {}", resolved.stamp.encode());
             println!("engine:  {}", resolved.stamp.summary());
             println!("sha256:  {}", sdk::sha256(&resolved.archive)?);
+            if resolved.dir.join("SHA256SUMS").is_file() {
+                println!("sums:    ok (SHA256SUMS)");
+            }
             Ok(())
         }
     }

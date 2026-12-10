@@ -278,7 +278,7 @@ fn bundle_cmd(sdk: &Sdk, project: &Path, entry: &str, output: &Path, extra: &[&s
 fn plugin_project() -> tempfile::TempDir {
     let host = Target::host().unwrap();
     let manifest = format!(
-        r#"{{"format":"onde-plugin/1","name":"@acme/greet","target":"{}","artifacts":{{"wasm":{{"module":"bin/hello.wasm"}}}}}}"#,
+        r#"{{"format":"onde-plugin/1","name":"@acme/greet","version":"0.1.0","target":"{}","artifacts":{{"wasm":{{"module":"bin/hello.wasm"}}}}}}"#,
         host.tuple
     );
     project(&[
@@ -292,7 +292,10 @@ fn plugin_project() -> tempfile::TempDir {
             "const greet = require('greet');\nconsole.log(greet.hello());\n",
         ),
         ("plugins/@acme/greet/onde.plugin.json", &manifest),
-        ("plugins/@acme/greet/package.json", r#"{"main":"index.js"}"#),
+        (
+            "plugins/@acme/greet/package.json",
+            r#"{"name":"@acme/greet","version":"0.1.0","main":"index.js"}"#,
+        ),
         ("plugins/@acme/greet/bin/hello.wasm", "WASM_BYTES"),
         (
             "plugins/@acme/greet/index.js",
@@ -423,9 +426,12 @@ fn bundle_rejects_mismatched_plugin_target_at_build_time() {
         ("main.js", "console.log('hi');\n"),
         (
             "plugins/@acme/wrong/onde.plugin.json",
-            r#"{"format":"onde-plugin/1","name":"@acme/wrong","target":"x86_64-pc-windows-msvc"}"#,
+            r#"{"format":"onde-plugin/1","name":"@acme/wrong","version":"0.1.0","target":"x86_64-pc-windows-msvc"}"#,
         ),
-        ("plugins/@acme/wrong/package.json", r#"{"main":"index.js"}"#),
+        (
+            "plugins/@acme/wrong/package.json",
+            r#"{"name":"@acme/wrong","version":"0.1.0","main":"index.js"}"#,
+        ),
         ("plugins/@acme/wrong/index.js", "module.exports = {};\n"),
     ]);
     let out = tempfile::tempdir().expect("tempdir");

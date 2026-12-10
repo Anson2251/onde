@@ -137,7 +137,6 @@ function surface(textOrOptions, maybeOptions) {
         "tabTitle",
         "cx",
         "cy",
-        "border",
     ];
     for (const k of passThroughKeys) {
         if (opts[k] !== undefined) canvasOpts[k] = opts[k];
@@ -149,7 +148,9 @@ function surface(textOrOptions, maybeOptions) {
     const el = canvas(canvasOpts, "surface");
     const handle = el.handle;
 
-    const hasExplicitElementSize = opts.size !== undefined || opts.rastersize !== undefined;
+    let hasExplicitElementSize =
+        (opts.size !== undefined && opts.size !== null && opts.size !== "") ||
+        (opts.rastersize !== undefined && opts.rastersize !== null && opts.rastersize !== "");
     let nameStr = opts.name !== undefined ? String(opts.name) : "";
     if (nameStr) symbols.IupStoreAttribute(handle, "NAME", nameStr);
 
@@ -175,7 +176,12 @@ function surface(textOrOptions, maybeOptions) {
     let userPointerDown = typeof opts.onPointerDown === "function" ? opts.onPointerDown : null;
     let userPointerUp = typeof opts.onPointerUp === "function" ? opts.onPointerUp : null;
     let userPointerMove = typeof opts.onPointerMove === "function" ? opts.onPointerMove : null;
+    let userPointerEnter = typeof opts.onPointerEnter === "function" ? opts.onPointerEnter : null;
+    let userPointerLeave = typeof opts.onPointerLeave === "function" ? opts.onPointerLeave : null;
     let userWheel = typeof opts.onWheel === "function" ? opts.onWheel : null;
+    let userFocus = typeof opts.onFocus === "function" ? opts.onFocus : null;
+    let userBlur = typeof opts.onBlur === "function" ? opts.onBlur : null;
+    let userMap = typeof opts.onMap === "function" ? opts.onMap : null;
     let userKey = typeof opts.onKey === "function" ? opts.onKey : null;
 
     // Style layers & reactive Proxy bookkeeping
@@ -183,6 +189,7 @@ function surface(textOrOptions, maybeOptions) {
     let publicStyleValue = null;
     let reactiveUnsubs = [];
     let mapped = false;
+    let inPaint = false;
     let lastAutoSize = null;
     let lastCursor = null;
     let lastWidth = 0;
@@ -272,7 +279,7 @@ function surface(textOrOptions, maybeOptions) {
     }
 
     function updateSizing(refreshDialog = false) {
-        if (el.destroyed) return;
+        if (el.destroyed) return false;
         const resolved = resolveCurrentStyle({
             hover: false,
             active: false,
@@ -288,7 +295,16 @@ function surface(textOrOptions, maybeOptions) {
             symbols.IupStoreAttribute(handle, "CURSOR", lastCursor);
         }
 
-        if (hasExplicitElementSize) return;
+        // Dynamically reflect explicit RASTERSIZE / USERSIZE changes (including raw el.set calls).
+        const currentUserSize = symbols.IupGetAttribute(handle, "USERSIZE");
+        if (!hasExplicitElementSize && currentUserSize && currentUserSize !== lastAutoSize) {
+            hasExplicitElementSize = true;
+            lastAutoSize = null;
+        } else if (hasExplicitElementSize && !currentUserSize) {
+            hasExplicitElementSize = false;
+            lastAutoSize = null;
+        }
+        if (hasExplicitElementSize) return false;
 
         let targetW = resolved.width;
         let targetH = resolved.height;
@@ -325,10 +341,20 @@ function surface(textOrOptions, maybeOptions) {
             lastAutoSize = sizeStr;
             symbols.IupStoreAttribute(handle, "RASTERSIZE", sizeStr);
             if (refreshDialog && mapped) {
-                const dlg = symbols.IupGetDialog(handle);
-                if (dlg) symbols.IupRefresh(dlg);
+                const doRefresh = () => {
+                    if (el.destroyed) return;
+                    const dlg = symbols.IupGetDialog(handle);
+                    if (dlg) symbols.IupRefresh(dlg);
+                };
+                if (inPaint) {
+                    queueMicrotask(doRefresh);
+                } else {
+                    doRefresh();
+                }
             }
+            return true;
         }
+        return false;
     }
 
     function triggerActivate(ev) {
@@ -362,148 +388,155 @@ function surface(textOrOptions, maybeOptions) {
         lastWidth = w;
         lastHeight = h;
 
-        if (!mapped && w > 0 && h > 0) {
-            mapped = true;
-            updateSizing(true);
-        }
-
-        const resolved = resolveCurrentStyle();
-        if (resolved.cursor !== lastCursor) {
-            lastCursor = resolved.cursor;
-            symbols.IupStoreAttribute(handle, "CURSOR", lastCursor);
-        }
-
-        // 1. Backing buffer is cleared to transparent at IupDrawBegin via `_ONDE_TRANSPARENT`
-        //    (universal across Cocoa, GTK, and Win32 backends) so rounded corners & alpha fills
-        //    composite cleanly over cards, frames, tabs, and dialogs without painting DLGBGCOLOR.
-
-        // 2. Optional opacity layer
-        const useOpacity = resolved.opacity < 1;
-        if (useOpacity) {
-            g.saveLayer(resolved.opacity);
-        }
-
-        const radius = parseRadius(resolved.borderRadiusRaw, w, h);
-
-        // 3. Background fill (solid or gradient, clipped to borderRadius)
-        const bg = resolved.background;
-        if (bg) {
-            if (bg.type === "solid") {
-                if (bg.color && bg.color.a > 0) {
-                    g.fillStyle = bg.color;
-                    if (radius > 0) g.fillRoundRect(0, 0, w, h, radius);
-                    else g.fillRect(0, 0, w, h);
-                }
-            } else if (bg.type === "linear") {
-                g.save();
-                if (radius > 0) g.clipRoundRect(0, 0, w, h, radius);
-                else g.clipRect(0, 0, w, h);
-                g.linearGradient(0, 0, w, h, bg.angle, bg.stops);
-                g.restore();
-            } else if (bg.type === "radial") {
-                g.save();
-                if (radius > 0) g.clipRoundRect(0, 0, w, h, radius);
-                else g.clipRect(0, 0, w, h);
-                g.radialGradient(w / 2, h / 2, Math.hypot(w / 2, h / 2), bg.stops);
-                g.restore();
+        inPaint = true;
+        try {
+            const resolved = resolveCurrentStyle();
+            if (resolved.cursor !== lastCursor) {
+                lastCursor = resolved.cursor;
+                symbols.IupStoreAttribute(handle, "CURSOR", lastCursor);
             }
-        }
 
-        // 4. Border stroke
-        const border = resolved.border;
-        const bw = border && border.style !== "none" && border.width > 0 ? border.width : 0;
-        if (bw > 0 && border.color && border.color.a > 0) {
-            const inset = Math.floor(bw / 2);
-            g.strokeStyle = border.color;
-            g.lineWidth = bw;
-            g.lineStyle = border.style;
-            const innerR = Math.max(0, radius - inset);
-            if (innerR > 0) {
-                g.strokeRoundRect(inset, inset, w - inset * 2, h - inset * 2, innerR);
-            } else {
-                g.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
+            // 1. Backing buffer is cleared to transparent at IupDrawBegin via `_ONDE_TRANSPARENT`
+            //    (universal across Cocoa, GTK, and Win32 backends) so rounded corners & alpha fills
+            //    composite cleanly over cards, frames, tabs, and dialogs without painting DLGBGCOLOR.
+
+            // 2. Optional opacity layer
+            const useOpacity = resolved.opacity < 1;
+            if (useOpacity) {
+                g.saveLayer(resolved.opacity);
             }
-        }
 
-        // 5. Content (icon + text)
-        const [pt, pr, pb, pl] = resolved.padding;
-        const contentRect = {
-            x: pl + bw,
-            y: pt + bw,
-            width: Math.max(0, w - pl - pr - bw * 2),
-            height: Math.max(0, h - pt - pb - bw * 2),
-        };
+            const radius = parseRadius(resolved.borderRadiusRaw, w, h);
 
-        if (iconSpec || textStr) {
-            g.font = resolved.font;
-            const textSize = textStr ? g.measureText(textStr, resolved.font) : { width: 0, height: 0 };
-            const placed = layoutContent(contentRect, iconSpec, textSize, resolved);
-
-            if (iconSpec && placed.icon) {
-                if (iconSpec.kind === "svg") {
-                    g.fillStyle = iconSpec.color || resolved.color;
-                    g.fillSvgPath(iconSpec.svg, {
-                        x: placed.icon.x,
-                        y: placed.icon.y,
-                        width: placed.icon.w,
-                        height: placed.icon.h,
-                        viewBox: iconSpec.viewBox,
-                    });
-                } else if (iconSpec.kind === "rgba") {
-                    g.blitRGBA(
-                        iconSpec.rgba,
-                        placed.icon.x,
-                        placed.icon.y,
-                        placed.icon.w,
-                        placed.icon.h,
-                        iconSpec.width,
-                        iconSpec.height,
-                    );
+            // 3. Background fill (solid or gradient, clipped to borderRadius)
+            const bg = resolved.background;
+            if (bg) {
+                if (bg.type === "solid") {
+                    if (bg.color && bg.color.a > 0) {
+                        g.fillStyle = bg.color;
+                        if (radius > 0) g.fillRoundRect(0, 0, w, h, radius);
+                        else g.fillRect(0, 0, w, h);
+                    }
+                } else if (bg.type === "linear") {
+                    g.save();
+                    if (radius > 0) g.clipRoundRect(0, 0, w, h, radius);
+                    else g.clipRect(0, 0, w, h);
+                    g.linearGradient(0, 0, w, h, bg.angle, bg.stops);
+                    g.restore();
+                } else if (bg.type === "radial") {
+                    g.save();
+                    if (radius > 0) g.clipRoundRect(0, 0, w, h, radius);
+                    else g.clipRect(0, 0, w, h);
+                    g.radialGradient(w / 2, h / 2, Math.hypot(w / 2, h / 2), bg.stops);
+                    g.restore();
                 }
             }
 
-            if (textStr && placed.text) {
-                g.fillStyle = resolved.color;
-                g.font = resolved.font;
-                g.textAlign = "left";
-                g.fillText(textStr, placed.text.x, placed.text.y, placed.text.w + 2, placed.text.h + 2);
-            }
-        }
-
-        // 6. Custom paint hook
-        if (paintHandler) {
-            paintHandler(g, {
-                target: el,
-                width: w,
-                height: h,
-                contentRect,
-                state: { ...interaction },
-                style: resolved,
-                theme,
-            });
-        }
-
-        // 7. Focus outline
-        if (interaction.focused && !interaction.disabled) {
-            const ol = resolved.outline;
-            if (ol && ol.style !== "none" && ol.width > 0 && ol.color && ol.color.a > 0) {
-                const inset = Math.max(1, Math.floor(ol.width / 2));
-                g.strokeStyle = ol.color;
-                g.lineWidth = ol.width;
-                g.lineStyle = ol.style;
-                if (radius > 0) {
-                    g.strokeRoundRect(inset, inset, w - inset * 2, h - inset * 2, Math.max(0, radius - inset));
+            // 4. Border stroke
+            const border = resolved.border;
+            const bw = border && border.style !== "none" && border.width > 0 ? border.width : 0;
+            if (bw > 0 && border.color && border.color.a > 0) {
+                const inset = Math.floor(bw / 2);
+                g.strokeStyle = border.color;
+                g.lineWidth = bw;
+                g.lineStyle = border.style;
+                const innerR = Math.max(0, radius - inset);
+                if (innerR > 0) {
+                    g.strokeRoundRect(inset, inset, w - inset * 2, h - inset * 2, innerR);
                 } else {
                     g.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
                 }
-            } else if (!resolved.hasExplicitFocusRule) {
-                g.focusRect(1, 1, Math.max(1, w - 2), Math.max(1, h - 2));
             }
-        }
 
-        // 8. Restore opacity layer
-        if (useOpacity) {
-            g.restore();
+            // 5. Content (icon + text)
+            const [pt, pr, pb, pl] = resolved.padding;
+            const contentRect = {
+                x: pl + bw,
+                y: pt + bw,
+                width: Math.max(0, w - pl - pr - bw * 2),
+                height: Math.max(0, h - pt - pb - bw * 2),
+            };
+
+            if (iconSpec || textStr) {
+                g.font = resolved.font;
+                const textSize = textStr ? g.measureText(textStr, resolved.font) : { width: 0, height: 0 };
+                const placed = layoutContent(contentRect, iconSpec, textSize, resolved);
+
+                if (iconSpec && placed.icon) {
+                    if (iconSpec.kind === "svg") {
+                        g.fillStyle = iconSpec.color || resolved.color;
+                        g.fillSvgPath(iconSpec.svg, {
+                            x: placed.icon.x,
+                            y: placed.icon.y,
+                            width: placed.icon.w,
+                            height: placed.icon.h,
+                            viewBox: iconSpec.viewBox,
+                        });
+                    } else if (iconSpec.kind === "rgba") {
+                        g.blitRGBA(
+                            iconSpec.rgba,
+                            placed.icon.x,
+                            placed.icon.y,
+                            placed.icon.w,
+                            placed.icon.h,
+                            iconSpec.width,
+                            iconSpec.height,
+                        );
+                    }
+                }
+
+                if (textStr && placed.text) {
+                    g.fillStyle = resolved.color;
+                    g.font = resolved.font;
+                    g.textAlign = "left";
+                    g.fillText(textStr, placed.text.x, placed.text.y, placed.text.w + 2, placed.text.h + 2);
+                }
+            }
+
+            // 6. Custom paint hook
+            if (paintHandler) {
+                paintHandler(g, {
+                    target: el,
+                    width: w,
+                    height: h,
+                    contentRect,
+                    state: { ...interaction },
+                    style: resolved,
+                    theme,
+                });
+            }
+
+            // 7. Focus outline
+            if (interaction.focused && !interaction.disabled) {
+                const ol = resolved.outline;
+                if (ol && ol.style !== "none" && ol.width > 0 && ol.color && ol.color.a > 0) {
+                    const halfStroke = Math.max(1, Math.floor(ol.width / 2));
+                    const rawOffset = Number.isFinite(ol.offset) ? Math.round(ol.offset) : 0;
+                    const maxInset = Math.max(0, Math.floor((Math.min(w, h) - 1) / 2));
+                    const inset = Math.min(maxInset, Math.max(halfStroke, halfStroke + rawOffset));
+                    const rw = w - inset * 2;
+                    const rh = h - inset * 2;
+                    if (rw > 0 && rh > 0) {
+                        g.strokeStyle = ol.color;
+                        g.lineWidth = ol.width;
+                        g.lineStyle = ol.style;
+                        if (radius > 0) {
+                            g.strokeRoundRect(inset, inset, rw, rh, Math.max(0, radius - inset));
+                        } else {
+                            g.strokeRect(inset, inset, rw, rh);
+                        }
+                    }
+                } else if (!resolved.hasExplicitFocusRule) {
+                    g.focusRect(1, 1, Math.max(1, w - 2), Math.max(1, h - 2));
+                }
+            }
+
+            // 8. Restore opacity layer
+            if (useOpacity) {
+                g.restore();
+            }
+        } finally {
+            inPaint = false;
         }
     }
 
@@ -511,27 +544,44 @@ function surface(textOrOptions, maybeOptions) {
     setStyleInput(opts.style);
     updateSizing(false);
 
-    // Wire canvas draw & interaction callbacks
+    // Wire canvas draw & interaction callbacks.
+    // Re-measure text & refresh layout BEFORE IupDrawBegin so IupRefresh never runs inside an
+    // active IupDrawBegin/IupDrawEnd frame and the first paint uses the final dimensions.
+    el._raw._setBeforePaint(() => {
+        if (!mapped) {
+            const drawSize = symbols.IupGetAttribute(handle, "DRAWSIZE");
+            if (drawSize) {
+                const parts = drawSize.split("x");
+                if (Number(parts[0]) > 0 && Number(parts[1]) > 0) {
+                    mapped = true;
+                    updateSizing(true);
+                }
+            }
+        }
+    });
     el.onDraw = paintSurface;
 
-    attachEvent(el, "map", () => {
+    attachEvent(el, "map", (ev) => {
         mapped = true;
         updateSizing(true);
         el.redraw();
+        if (userMap) userMap(ev);
     });
 
-    attachEvent(el, "pointerenter", () => {
+    attachEvent(el, "pointerenter", (ev) => {
         if (!interaction.hover) {
             interaction.hover = true;
             el.redraw();
         }
+        if (userPointerEnter) userPointerEnter(ev);
     });
 
-    attachEvent(el, "pointerleave", () => {
+    attachEvent(el, "pointerleave", (ev) => {
         if (interaction.hover) {
             interaction.hover = false;
             el.redraw();
         }
+        if (userPointerLeave) userPointerLeave(ev);
     });
 
     el.onPointerDown = (ev) => {
@@ -563,19 +613,21 @@ function surface(textOrOptions, maybeOptions) {
         if (userWheel) userWheel(ev);
     });
 
-    attachEvent(el, "focus", () => {
+    attachEvent(el, "focus", (ev) => {
         if (!interaction.focused) {
             interaction.focused = true;
             el.redraw();
         }
+        if (userFocus) userFocus(ev);
     });
 
-    attachEvent(el, "blur", () => {
+    attachEvent(el, "blur", (ev) => {
         if (interaction.focused || interaction.active) {
             interaction.focused = false;
             interaction.active = false;
             el.redraw();
         }
+        if (userBlur) userBlur(ev);
     });
 
     attachEvent(el, "key", (ev) => {
@@ -599,8 +651,47 @@ function surface(textOrOptions, maybeOptions) {
         clearReactiveUnsubs();
     });
 
+    function setExplicitSize(val) {
+        if (val === null || val === undefined || val === "") {
+            hasExplicitElementSize = false;
+            lastAutoSize = null;
+            symbols.IupStoreAttribute(handle, "RASTERSIZE", null);
+            updateSizing(true);
+        } else {
+            hasExplicitElementSize = true;
+            lastAutoSize = null;
+            symbols.IupStoreAttribute(handle, "RASTERSIZE", String(val));
+            if (mapped) {
+                const doRefresh = () => {
+                    if (el.destroyed) return;
+                    const dlg = symbols.IupGetDialog(handle);
+                    if (dlg) symbols.IupRefresh(dlg);
+                };
+                if (inPaint) queueMicrotask(doRefresh);
+                else doRefresh();
+            }
+        }
+        el.redraw();
+    }
+
     // Expose typed reactive surface properties directly on the underlying Element instance.
     Object.defineProperties(el._raw, {
+        size: {
+            get: () => {
+                const raw = symbols.IupGetAttribute(handle, "RASTERSIZE");
+                return raw === null ? undefined : raw;
+            },
+            set: setExplicitSize,
+            enumerable: true,
+        },
+        rastersize: {
+            get: () => {
+                const raw = symbols.IupGetAttribute(handle, "RASTERSIZE");
+                return raw === null ? undefined : raw;
+            },
+            set: setExplicitSize,
+            enumerable: true,
+        },
         name: {
             get: () => nameStr,
             set: (val) => {
@@ -736,10 +827,45 @@ function surface(textOrOptions, maybeOptions) {
             },
             enumerable: true,
         },
+        onPointerEnter: {
+            get: () => userPointerEnter,
+            set: (fn) => {
+                userPointerEnter = typeof fn === "function" ? fn : null;
+            },
+            enumerable: true,
+        },
+        onPointerLeave: {
+            get: () => userPointerLeave,
+            set: (fn) => {
+                userPointerLeave = typeof fn === "function" ? fn : null;
+            },
+            enumerable: true,
+        },
         onWheel: {
             get: () => userWheel,
             set: (fn) => {
                 userWheel = typeof fn === "function" ? fn : null;
+            },
+            enumerable: true,
+        },
+        onFocus: {
+            get: () => userFocus,
+            set: (fn) => {
+                userFocus = typeof fn === "function" ? fn : null;
+            },
+            enumerable: true,
+        },
+        onBlur: {
+            get: () => userBlur,
+            set: (fn) => {
+                userBlur = typeof fn === "function" ? fn : null;
+            },
+            enumerable: true,
+        },
+        onMap: {
+            get: () => userMap,
+            set: (fn) => {
+                userMap = typeof fn === "function" ? fn : null;
             },
             enumerable: true,
         },
@@ -749,6 +875,54 @@ function surface(textOrOptions, maybeOptions) {
                 userKey = typeof fn === "function" ? fn : null;
             },
             enumerable: true,
+        },
+        on: {
+            value(event, handler) {
+                const key = String(event).replace(/^on/i, "").toLowerCase();
+                if (key === "map" || key === "map_cb") {
+                    el.onMap = handler;
+                    return el;
+                }
+                if (key === "pointerenter" || key === "enterwindow" || key === "enterwindow_cb") {
+                    el.onPointerEnter = handler;
+                    return el;
+                }
+                if (key === "pointerleave" || key === "leavewindow" || key === "leavewindow_cb") {
+                    el.onPointerLeave = handler;
+                    return el;
+                }
+                if (key === "focus" || key === "getfocus" || key === "getfocus_cb") {
+                    el.onFocus = handler;
+                    return el;
+                }
+                if (key === "blur" || key === "killfocus" || key === "killfocus_cb") {
+                    el.onBlur = handler;
+                    return el;
+                }
+                if (key === "pointermove" || key === "motion" || key === "motion_cb") {
+                    el.onPointerMove = handler;
+                    return el;
+                }
+                if (key === "wheel" || key === "wheel_cb") {
+                    el.onWheel = handler;
+                    return el;
+                }
+                if (key === "key" || key === "k_any") {
+                    el.onKey = handler;
+                    return el;
+                }
+                attachEvent(el, event, handler);
+                return el;
+            },
+            enumerable: false,
+            configurable: true,
+        },
+        off: {
+            value(event) {
+                return el.on(event, null);
+            },
+            enumerable: false,
+            configurable: true,
         },
         _setManagedByMvu: {
             value: (flag) => {

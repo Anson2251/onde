@@ -246,8 +246,119 @@ fn throw_sqlite<'js>(ctx: &js::Ctx<'js>, error: &ln_sqlite::Error) -> js::Error 
     throw_node_error_value(ctx, &node_error)
 }
 
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+/// Extract raw bytes from any `ArrayBufferView` (`TypedArray`, `Buffer`, `DataView`),
+/// `ArrayBuffer`, or `SharedArrayBuffer`, respecting `byteOffset` and `byteLength`.
+pub(super) fn extract_bytes(ctx: &js::Ctx<'_>, value: &js::Value<'_>) -> Option<Vec<u8>> {
+    if !value.is_object() {
+        return None;
+    }
+    let raw_ctx = ctx.as_raw().as_ptr();
+    let raw_val = value.as_raw();
+
+    // 1. Any TypedArray (Uint8Array, Buffer, Uint16Array, Int32Array, Float64Array, etc.).
+    if unsafe { js::qjs::JS_GetTypedArrayType(raw_val) } >= 0 {
+        let mut byte_offset: js::qjs::size_t = 0;
+        let mut byte_length: js::qjs::size_t = 0;
+        let mut bytes_per_element: js::qjs::size_t = 0;
+        // SAFETY: `raw_ctx` and `raw_val` are valid for the call; `buf_val` is freed below.
+        let buf_val = unsafe {
+            js::qjs::JS_GetTypedArrayBuffer(
+                raw_ctx,
+                raw_val,
+                &mut byte_offset,
+                &mut byte_length,
+                &mut bytes_per_element,
+            )
+        };
+        if unsafe { js::qjs::JS_IsException(buf_val) } {
+            let exc = unsafe { js::qjs::JS_GetException(raw_ctx) };
+            unsafe { js::qjs::JS_FreeValue(raw_ctx, exc) };
+            return Some(Vec::new());
+        }
+        let mut total_size: js::qjs::size_t = 0;
+        // SAFETY: `JS_GetArrayBuffer` handles both `ArrayBuffer` and `SharedArrayBuffer`.
+        let ptr = unsafe { js::qjs::JS_GetArrayBuffer(raw_ctx, &mut total_size, buf_val) };
+        let bytes = if ptr.is_null() {
+            let exc = unsafe { js::qjs::JS_GetException(raw_ctx) };
+            unsafe { js::qjs::JS_FreeValue(raw_ctx, exc) };
+            Vec::new()
+        } else {
+            let offset = byte_offset as usize;
+            let len = byte_length as usize;
+            let total = total_size as usize;
+            if len == 0 || offset >= total {
+                Vec::new()
+            } else {
+                let end = offset.saturating_add(len).min(total);
+                // SAFETY: `ptr` points to `total` readable bytes; copied before any JS runs.
+                let slice = unsafe { std::slice::from_raw_parts(ptr, total) };
+                slice[offset..end].to_vec()
+            }
+        };
+        unsafe { js::qjs::JS_FreeValue(raw_ctx, buf_val) };
+        return Some(bytes);
+    }
+
+    // 2. DataView (over ArrayBuffer or SharedArrayBuffer).
+    if unsafe { js::qjs::JS_IsDataView(raw_val) } {
+        let object = value.as_object()?;
+        let Ok(buffer) = object.get::<_, js::Value<'_>>("buffer") else {
+            let _ = ctx.catch();
+            return Some(Vec::new());
+        };
+        let offset = object.get::<_, usize>("byteOffset").unwrap_or_else(|_| {
+            let _ = ctx.catch();
+            0
+        });
+        let length = object.get::<_, usize>("byteLength").unwrap_or_else(|_| {
+            let _ = ctx.catch();
+            0
+        });
+        let mut total_size: js::qjs::size_t = 0;
+        let ptr = unsafe { js::qjs::JS_GetArrayBuffer(raw_ctx, &mut total_size, buffer.as_raw()) };
+        if ptr.is_null() {
+            let exc = unsafe { js::qjs::JS_GetException(raw_ctx) };
+            unsafe { js::qjs::JS_FreeValue(raw_ctx, exc) };
+            return Some(Vec::new());
+        }
+        let total = total_size as usize;
+        let bytes = if length == 0 || offset >= total {
+            Vec::new()
+        } else {
+            let end = offset.saturating_add(length).min(total);
+            // SAFETY: `ptr` points to `total` readable bytes; copied immediately.
+            let slice = unsafe { std::slice::from_raw_parts(ptr, total) };
+            slice[offset..end].to_vec()
+        };
+        return Some(bytes);
+    }
+
+    // 3. ArrayBuffer or SharedArrayBuffer directly.
+    let mut total_size: js::qjs::size_t = 0;
+    let ptr = unsafe { js::qjs::JS_GetArrayBuffer(raw_ctx, &mut total_size, raw_val) };
+    if !ptr.is_null() {
+        let total = total_size as usize;
+        let bytes = if total == 0 {
+            Vec::new()
+        } else {
+            // SAFETY: `ptr` points to `total` readable bytes; copied immediately.
+            unsafe { std::slice::from_raw_parts(ptr, total) }.to_vec()
+        };
+        return Some(bytes);
+    }
+    // Clear the TypeError set by `JS_GetArrayBuffer` for non-buffers or detached ArrayBuffers.
+    let exc = unsafe { js::qjs::JS_GetException(raw_ctx) };
+    unsafe { js::qjs::JS_FreeValue(raw_ctx, exc) };
+    if unsafe { js::qjs::JS_IsArrayBuffer(raw_val) } {
+        return Some(Vec::new());
+    }
+    None
+}
+
 /// Convert one JavaScript value to the SQLite value it binds.
-fn value_to_sql(value: &js::Value<'_>) -> Result<Value, NodeError> {
+fn value_to_sql(ctx: &js::Ctx<'_>, value: &js::Value<'_>) -> Result<Value, NodeError> {
     if value.is_null() || value.is_undefined() {
         return Ok(Value::Null);
     }
@@ -277,23 +388,7 @@ fn value_to_sql(value: &js::Value<'_>) -> Result<Value, NodeError> {
             NodeError::new("ERR_INVALID_ARG_VALUE", "The string is not valid UTF-8.")
         });
     }
-    if let Some(object) = value.as_object() {
-        if let Some(array) = object.as_typed_array::<u8>() {
-            // SAFETY: the slice aliases the engine's backing store; it is copied immediately and
-            // no JavaScript runs between the borrow and the copy.
-            let bytes = if array.is_empty() {
-                Vec::new()
-            } else {
-                unsafe { array.as_slice() }.to_vec()
-            };
-            return Ok(Value::Blob(bytes));
-        }
-    }
-    if let Some(buffer) = js::ArrayBuffer::from_value(value.clone()) {
-        // SAFETY: as above; `as_bytes` returns `None` for a detached buffer.
-        let bytes = unsafe { buffer.as_bytes() }
-            .map(<[u8]>::to_vec)
-            .unwrap_or_default();
+    if let Some(bytes) = extract_bytes(ctx, value) {
         return Ok(Value::Blob(bytes));
     }
     Err(NodeError::invalid_arg_type(
@@ -301,6 +396,25 @@ fn value_to_sql(value: &js::Value<'_>) -> Result<Value, NodeError> {
         "a valid SQLite value",
         crate::args::type_name(value),
     ))
+}
+
+/// Convert a signed 64-bit SQLite integer into a JS `BigInt` or safe `number`, throwing
+/// `ERR_OUT_OF_RANGE` instead of silently losing precision above `Number.MAX_SAFE_INTEGER`.
+fn integer_to_js<'js>(
+    ctx: &js::Ctx<'js>,
+    integer: i64,
+    big_ints: bool,
+) -> js::Result<js::Value<'js>> {
+    if big_ints {
+        Ok(js::BigInt::from_i64(ctx.clone(), integer)?.into_value())
+    } else if (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&integer) {
+        (integer as f64).into_js(ctx)
+    } else {
+        Err(throw_sqlite(
+            ctx,
+            &ln_sqlite::Error::integer_out_of_range(integer),
+        ))
+    }
 }
 
 /// Convert one SQLite value into the JavaScript value it reads as.
@@ -311,13 +425,7 @@ fn value_to_js<'js>(
 ) -> js::Result<js::Value<'js>> {
     Ok(match value {
         Value::Null => js::Value::new_null(ctx.clone()),
-        Value::Integer(integer) => {
-            if big_ints {
-                js::BigInt::from_i64(ctx.clone(), integer)?.into_value()
-            } else {
-                (integer as f64).into_js(ctx)?
-            }
-        }
+        Value::Integer(integer) => integer_to_js(ctx, integer, big_ints)?,
         Value::Real(real) => real.into_js(ctx)?,
         Value::Text(text) => text.into_js(ctx)?,
         Value::Blob(bytes) => js::TypedArray::<u8>::new(ctx.clone(), bytes)?.into_value(),
@@ -396,57 +504,87 @@ fn read_options(options: &js::Object<'_>) -> js::Result<OpenOptions> {
     Ok(settings)
 }
 
+enum OpenCheck<'a> {
+    Database(&'a OpenOptions),
+    Backup,
+    Attach,
+}
+
 /// The database file's authority (ADR-0011 §5.3, §5.4 row 11).
 ///
 /// Opening needs `fs.read` on the path, plus `fs.write` unless the open is `readOnly`. A write
 /// grant on the database implicitly covers exactly its three side files, so they are not checked
 /// against the policy; because SQLite opens them itself, a symlink beside the database is refused
-/// instead. `:memory:` has no path and is exempt.
+/// instead. `:memory:` has no path and is exempt from filesystem checks (though `allowExtension`
+/// still requires `ffi.load`). Empty path `""` creates an on-disk temporary database in SQLite's
+/// temp directory and is checked against that directory. Shared by `open`, `backupInit`, and the
+/// policy authorizer for `ATTACH DATABASE` / `VACUUM INTO`.
 fn check_open(
-    ctx: &js::Ctx<'_>,
     permit: &ln_io::Permit,
     path: &str,
-    settings: &OpenOptions,
-) -> js::Result<Option<PathBuf>> {
-    if !permit.enforced() || path == ":memory:" || path.is_empty() {
+    mode: OpenCheck<'_>,
+) -> Result<Option<PathBuf>, NodeError> {
+    if !permit.enforced() {
+        return Ok(None);
+    }
+    if let OpenCheck::Database(settings) = mode {
+        if settings.allow_extension {
+            permit.check(&Request::Toggle {
+                capability: Capability::FfiLoad,
+            })?;
+        }
+    }
+    if path == ":memory:" && matches!(mode, OpenCheck::Database(_) | OpenCheck::Attach) {
+        return Ok(None);
+    }
+    let read_only = matches!(mode, OpenCheck::Database(settings) if settings.read_only);
+    if path.is_empty() {
+        // SQLite creates an on-disk temporary database file for `""` (in SQLITE_TMPDIR / TMPDIR).
+        let temp_dir = std::env::var_os("SQLITE_TMPDIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let resolved = permit.resolve_create(&temp_dir, "open")?;
+        if !matches!(mode, OpenCheck::Backup) {
+            permit.check(&Request::Path {
+                capability: Capability::FsRead,
+                resolved: &resolved,
+            })?;
+        }
+        if !read_only {
+            permit.check(&Request::Path {
+                capability: Capability::FsWrite,
+                resolved: &resolved,
+            })?;
+        }
         return Ok(None);
     }
     if is_file_uri(path) {
         // SQLite parses a `file:` URI itself, so the checked string and the opened string would
         // differ. Under a policy the URI form is refused: a plain path is the only spelling whose
         // resolution the gate can vouch for.
-        return Err(throw_node_error_value(
-            ctx,
-            &NodeError::access_denied(
-                if settings.read_only {
-                    "fs.read"
-                } else {
-                    "fs.write"
-                },
-                path.to_owned(),
-                "file: URIs are not supported under a policy",
-            ),
+        return Err(NodeError::access_denied(
+            if read_only { "fs.read" } else { "fs.write" },
+            path.to_owned(),
+            "file: URIs are not supported under a policy",
         ));
     }
-    let resolved = if settings.read_only {
-        permit.resolve_read(Path::new(path), "open")
+    let resolved = if read_only {
+        permit.resolve_read(Path::new(path), "open")?
     } else {
-        permit.resolve_create(Path::new(path), "open")
-    }
-    .map_err(|error| throw_node_error_value(ctx, &error))?;
-    permit
-        .check(&Request::Path {
+        permit.resolve_create(Path::new(path), "open")?
+    };
+    if !matches!(mode, OpenCheck::Backup) {
+        permit.check(&Request::Path {
             capability: Capability::FsRead,
             resolved: &resolved,
-        })
-        .map_err(|error| throw_node_error_value(ctx, &error))?;
-    if !settings.read_only {
-        permit
-            .check(&Request::Path {
-                capability: Capability::FsWrite,
-                resolved: &resolved,
-            })
-            .map_err(|error| throw_node_error_value(ctx, &error))?;
+        })?;
+    }
+    if !read_only {
+        permit.check(&Request::Path {
+            capability: Capability::FsWrite,
+            resolved: &resolved,
+        })?;
     }
     for suffix in ["-journal", "-wal", "-shm"] {
         let mut side = resolved.as_os_str().to_os_string();
@@ -456,24 +594,54 @@ fn check_open(
             .map(|metadata| metadata.file_type().is_symlink())
             .unwrap_or(false)
         {
-            return Err(throw_node_error_value(
-                ctx,
-                &NodeError::access_denied(
-                    "fs.write",
-                    side.display().to_string(),
-                    "a symlink sits beside a granted database",
-                ),
+            return Err(NodeError::access_denied(
+                "fs.write",
+                side.display().to_string(),
+                "a symlink sits beside a granted database",
             ));
         }
     }
-    if settings.allow_extension {
-        permit
-            .check(&Request::Toggle {
-                capability: Capability::FfiLoad,
-            })
-            .map_err(|error| throw_node_error_value(ctx, &error))?;
-    }
     Ok(Some(resolved))
+}
+
+/// Mandatory SQLite policy authorizer installed whenever `--permission` enforcement is active.
+///
+/// Enforces filesystem permissions on `SQLITE_ATTACH` (which SQLite invokes for `ATTACH DATABASE`,
+/// `VACUUM INTO`, and plain `VACUUM`), and cannot be removed or overridden by user JS calling
+/// `db.setAuthorizer(...)`.
+struct PermissionAuthorizer {
+    permit: ln_io::Permit,
+}
+
+impl ln_sqlite::Authorizer for PermissionAuthorizer {
+    fn authorize(
+        &mut self,
+        action: i32,
+        arg1: Option<&str>,
+        _arg2: Option<&str>,
+        _database: Option<&str>,
+        _trigger: Option<&str>,
+    ) -> i32 {
+        const SQLITE_OK: i32 = 0;
+        const SQLITE_DENY: i32 = 1;
+        const SQLITE_ATTACH: i32 = 24;
+        if action != SQLITE_ATTACH {
+            return SQLITE_OK;
+        }
+        let Some(path) = arg1 else {
+            callbacks::fail_with_node_error(&NodeError::access_denied(
+                "fs.write",
+                "<parameterized ATTACH>",
+                "ATTACH DATABASE with a non-literal path is denied under a policy",
+            ));
+            return SQLITE_DENY;
+        };
+        if let Err(error) = check_open(&self.permit, path, OpenCheck::Attach) {
+            callbacks::fail_with_node_error(&error);
+            return SQLITE_DENY;
+        }
+        SQLITE_OK
+    }
 }
 
 /// SQLite's `file:` URI prefix, which `SQLITE_OPEN_URI` parses after the gate has seen the string.
@@ -501,10 +669,18 @@ pub(super) fn install<'js>(
                       options: js::Object<'js>|
                       -> js::Result<f64> {
                     let settings = read_options(&options)?;
-                    let resolved = check_open(&ctx, &permit, &path, &settings)?;
+                    let resolved = check_open(&permit, &path, OpenCheck::Database(&settings))
+                        .map_err(|error| throw_node_error_value(&ctx, &error))?;
                     let target = resolved.as_deref().unwrap_or_else(|| Path::new(&path));
-                    let database = Database::open(target, &settings)
+                    let mut database = Database::open(target, &settings)
                         .map_err(|error| throw_sqlite(&ctx, &error))?;
+                    if permit.enforced() {
+                        database
+                            .set_policy_authorizer(Box::new(PermissionAuthorizer {
+                                permit: permit.clone(),
+                            }))
+                            .map_err(|error| throw_sqlite(&ctx, &error))?;
+                    }
                     Ok(f64::from(state.add_connection(database)))
                 },
             )?,
@@ -519,13 +695,16 @@ pub(super) fn install<'js>(
                 ctx.clone(),
                 move |ctx: js::Ctx<'js>, id: u32| -> js::Result<()> {
                     let database = state
-                        .take_connection(id)
+                        .connection(id)
                         .map_err(|error| throw_node_error_value(&ctx, &error))?;
-                    state.drop_statements_of(&database);
-                    state.drop_sessions_of(&database);
                     let _scope = CallbackScope::enter(&ctx);
                     let result = database.borrow_mut().close();
                     finish_call(&ctx, result)?;
+                    // Remove handles only after close() succeeds so a failed close (e.g. busy
+                    // backup) does not orphan the connection.
+                    let _ = state.take_connection(id);
+                    state.drop_statements_of(&database);
+                    state.drop_sessions_of(&database);
                     Ok(())
                 },
             )?,
@@ -620,7 +799,7 @@ pub(super) fn install<'js>(
                             let pair: js::Array = entries.get(index)?;
                             let key: String = pair.get(0)?;
                             let value: js::Value = pair.get(1)?;
-                            let value = value_to_sql(&value)
+                            let value = value_to_sql(&ctx, &value)
                                 .map_err(|error| throw_node_error_value(&ctx, &error))?;
                             params.named.push((key, value));
                         }
@@ -628,7 +807,7 @@ pub(super) fn install<'js>(
                     for index in 0..anonymous.len() {
                         let value: js::Value = anonymous.get(index)?;
                         params.anonymous.push(
-                            value_to_sql(&value)
+                            value_to_sql(&ctx, &value)
                                 .map_err(|error| throw_node_error_value(&ctx, &error))?,
                         );
                     }
@@ -655,19 +834,11 @@ pub(super) fn install<'js>(
                     let _scope = CallbackScope::enter(&ctx);
                     let result = finish_call(&ctx, database.borrow_mut().run(statement))?;
                     let object = js::Object::new(ctx.clone())?;
-                    if big_ints {
-                        object.set(
-                            "changes",
-                            js::BigInt::from_i64(ctx.clone(), result.changes)?,
-                        )?;
-                        object.set(
-                            "lastInsertRowid",
-                            js::BigInt::from_i64(ctx.clone(), result.last_insert_rowid)?,
-                        )?;
-                    } else {
-                        object.set("changes", result.changes as f64)?;
-                        object.set("lastInsertRowid", result.last_insert_rowid as f64)?;
-                    }
+                    object.set("changes", integer_to_js(&ctx, result.changes, big_ints)?)?;
+                    object.set(
+                        "lastInsertRowid",
+                        integer_to_js(&ctx, result.last_insert_rowid, big_ints)?,
+                    )?;
                     Ok(object)
                 },
             )?,
@@ -1004,10 +1175,12 @@ pub(super) fn install<'js>(
                     let database = state
                         .connection(id)
                         .map_err(|error| throw_node_error_value(&ctx, &error))?;
-                    database
-                        .borrow_mut()
-                        .deserialize(&database_name, bytes)
-                        .map_err(|error| throw_sqlite(&ctx, &error))?;
+                    // `sqlite3_deserialize` runs `ATTACH x AS <db>`, so the policy authorizer
+                    // fires here. Enter a callback scope so a denial re-raises its pending
+                    // `ERR_ACCESS_DENIED` instead of the generic "not authorized" error.
+                    let _scope = CallbackScope::enter(&ctx);
+                    let result = database.borrow_mut().deserialize(&database_name, bytes);
+                    finish_call(&ctx, result)?;
                     state.drop_statements_of(&database);
                     Ok(())
                 },
@@ -1107,34 +1280,14 @@ pub(super) fn install<'js>(
                         .connection(source_id)
                         .map_err(|error| throw_node_error_value(&ctx, &error))?;
                     // A backup writes a new database: the target needs `fs.write`, resolved as a
-                    // create because the file usually does not exist yet. The resolved path is
-                    // what `Backup::start` opens, so check and open cannot disagree.
-                    let target = if permit.enforced() {
-                        if is_file_uri(&path) {
-                            return Err(throw_node_error_value(
-                                &ctx,
-                                &NodeError::access_denied(
-                                    "fs.write",
-                                    path.clone(),
-                                    "file: URIs are not supported under a policy",
-                                ),
-                            ));
-                        }
-                        let resolved = permit
-                            .resolve_create(Path::new(&path), "open")
-                            .map_err(|error| throw_node_error_value(&ctx, &error))?;
-                        permit
-                            .check(&Request::Path {
-                                capability: Capability::FsWrite,
-                                resolved: &resolved,
-                            })
-                            .map_err(|error| throw_node_error_value(&ctx, &error))?;
-                        resolved
-                    } else {
-                        PathBuf::from(&path)
-                    };
+                    // create because the file usually does not exist yet, with the same `file:` URI
+                    // and side-file symlink refusals as `open`. The resolved path is what
+                    // `Backup::start` opens, so check and open cannot disagree.
+                    let resolved = check_open(&permit, &path, OpenCheck::Backup)
+                        .map_err(|error| throw_node_error_value(&ctx, &error))?;
+                    let target = resolved.as_deref().unwrap_or_else(|| Path::new(&path));
                     let backup =
-                        Backup::start(&source.borrow(), &target, &source_name, &target_name)
+                        Backup::start(&source.borrow(), target, &source_name, &target_name)
                             .map_err(|error| throw_sqlite(&ctx, &error))?;
                     Ok(f64::from(state.add_backup(BackupEntry {
                         _source: source,

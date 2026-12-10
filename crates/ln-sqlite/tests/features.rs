@@ -225,3 +225,197 @@ fn virtual_table_rows_and_hidden_arguments() {
         vec![vec![integer(2)], vec![integer(3)], vec![integer(4)]]
     );
 }
+
+#[test]
+fn policy_authorizer_blocks_attach_and_vacuum_into_and_survives_user_authorizer_changes() {
+    struct BlockAttach;
+    impl Authorizer for BlockAttach {
+        fn authorize(
+            &mut self,
+            action: i32,
+            arg1: Option<&str>,
+            _arg2: Option<&str>,
+            _database: Option<&str>,
+            _trigger: Option<&str>,
+        ) -> i32 {
+            // SQLITE_ATTACH = 24, SQLITE_DENY = 1, SQLITE_OK = 0.
+            if action == 24 && arg1 != Some(":memory:") {
+                1
+            } else {
+                0
+            }
+        }
+    }
+
+    struct AllowAll;
+    impl Authorizer for AllowAll {
+        fn authorize(
+            &mut self,
+            _action: i32,
+            _arg1: Option<&str>,
+            _arg2: Option<&str>,
+            _database: Option<&str>,
+            _trigger: Option<&str>,
+        ) -> i32 {
+            0
+        }
+    }
+
+    let mut db = memory();
+    db.exec("CREATE TABLE t(x); INSERT INTO t VALUES (1);")
+        .unwrap();
+    db.set_policy_authorizer(Box::new(BlockAttach)).unwrap();
+
+    let tmp_attach =
+        std::env::temp_dir().join(format!("ln-sqlite-policy-attach-{}.db", std::process::id()));
+    let tmp_vacuum =
+        std::env::temp_dir().join(format!("ln-sqlite-policy-vacuum-{}.db", std::process::id()));
+    let tmp_vacuum2 = std::env::temp_dir().join(format!(
+        "ln-sqlite-policy-vacuum2-{}.db",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp_attach);
+    let _ = std::fs::remove_file(&tmp_vacuum);
+    let _ = std::fs::remove_file(&tmp_vacuum2);
+
+    // 1. ATTACH DATABASE (literal) is denied and does not create the file.
+    let err = db
+        .exec(&format!("ATTACH DATABASE '{}' AS a", tmp_attach.display()))
+        .unwrap_err();
+    assert_eq!(err.code, "ERR_SQLITE_ERROR");
+    assert!(!tmp_attach.exists());
+
+    // 2. ATTACH DATABASE ? (parameterized) is denied at prepare time.
+    let err = db.prepare("ATTACH DATABASE ? AS b", false).unwrap_err();
+    assert_eq!(err.code, "ERR_SQLITE_ERROR");
+
+    // 3. VACUUM INTO (literal) is denied and does not create the file.
+    let err = db
+        .exec(&format!("VACUUM INTO '{}'", tmp_vacuum.display()))
+        .unwrap_err();
+    assert_eq!(err.code, "ERR_SQLITE_ERROR");
+    assert!(!tmp_vacuum.exists());
+
+    // 4. VACUUM INTO ? (parameterized) is denied at execution time and does not create the file.
+    let vstmt = db.prepare("VACUUM INTO ?", false).unwrap();
+    db.bind(
+        vstmt,
+        &ln_sqlite::Params::anonymous(vec![Value::Text(tmp_vacuum2.display().to_string())]),
+    )
+    .unwrap();
+    let err = db.run(vstmt).unwrap_err();
+    assert_eq!(err.code, "ERR_SQLITE_ERROR");
+    assert!(!tmp_vacuum2.exists());
+
+    // 5. Plain VACUUM (attaches temp file "") is also denied.
+    let err = db.exec("VACUUM").unwrap_err();
+    assert_eq!(err.code, "ERR_SQLITE_ERROR");
+
+    // 6. In-memory ATTACH is still permitted by BlockAttach.
+    db.exec("ATTACH DATABASE ':memory:' AS mem2").unwrap();
+    db.exec("DETACH DATABASE mem2").unwrap();
+
+    // 7. User calling set_authorizer(None) or set_authorizer(AllowAll) CANNOT bypass the policy.
+    db.set_authorizer(None).unwrap();
+    assert!(db
+        .exec(&format!("ATTACH DATABASE '{}' AS a", tmp_attach.display()))
+        .is_err());
+    assert!(db
+        .exec(&format!("VACUUM INTO '{}'", tmp_vacuum.display()))
+        .is_err());
+
+    db.set_authorizer(Some(Box::new(AllowAll))).unwrap();
+    assert!(db
+        .exec(&format!("ATTACH DATABASE '{}' AS a", tmp_attach.display()))
+        .is_err());
+    assert!(db
+        .exec(&format!("VACUUM INTO '{}'", tmp_vacuum.display()))
+        .is_err());
+
+    // 8. User authorizer still enforces its own denials alongside the policy authorizer.
+    db.set_authorizer(Some(Box::new(DenyCreate))).unwrap();
+    assert!(db.exec("CREATE TABLE blocked_by_user(a)").is_err());
+    db.set_authorizer(None).unwrap();
+    db.exec("CREATE TABLE allowed_after_user_clear(a)").unwrap();
+
+    let _ = std::fs::remove_file(&tmp_attach);
+    let _ = std::fs::remove_file(&tmp_vacuum);
+    let _ = std::fs::remove_file(&tmp_vacuum2);
+}
+
+#[test]
+fn virtual_table_supports_more_than_32_columns() {
+    struct WideSeries;
+    impl VirtualTableModule for WideSeries {
+        fn rows(&mut self, args: &[Value]) -> ln_sqlite::Result<Vec<Vec<Value>>> {
+            let start = match args.first() {
+                Some(Value::Integer(value)) => *value,
+                _ => 0,
+            };
+            let count = match args.get(1) {
+                Some(Value::Integer(value)) => *value,
+                _ => 1,
+            };
+            Ok((0..count)
+                .map(|offset| (0..35).map(|c| integer(start + offset + c)).collect())
+                .collect())
+        }
+    }
+
+    let mut columns: Vec<ModuleColumn> = (0..35)
+        .map(|i| ModuleColumn {
+            name: format!("c{i}"),
+            kind: "INTEGER".to_owned(),
+            hidden: false,
+        })
+        .collect();
+    columns.push(ModuleColumn {
+        name: "start".to_owned(),
+        kind: "INTEGER".to_owned(),
+        hidden: true,
+    });
+    columns.push(ModuleColumn {
+        name: "count".to_owned(),
+        kind: "INTEGER".to_owned(),
+        hidden: true,
+    });
+
+    let mut db = memory();
+    db.create_module("wide", columns, false, Box::new(WideSeries))
+        .unwrap();
+    let statement = db
+        .prepare("SELECT c0, c34 FROM wide(10, 2)", false)
+        .unwrap();
+    db.bind(statement, &ln_sqlite::Params::default()).unwrap();
+    assert_eq!(
+        db.all(statement, false).unwrap(),
+        vec![
+            vec![integer(10), integer(44)],
+            vec![integer(11), integer(45)],
+        ]
+    );
+}
+
+#[test]
+fn allow_extension_enables_loading_immediately() {
+    let mut db = Database::open(
+        Path::new(":memory:"),
+        &OpenOptions {
+            allow_extension: true,
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap();
+    // Should attempt loading directly (ERR_LOAD_SQLITE_EXTENSION), not fail with ERR_INVALID_STATE.
+    let err = db
+        .load_extension("/definitely-not-a-real-extension.dylib", None)
+        .unwrap_err();
+    assert_eq!(err.code, "ERR_LOAD_SQLITE_EXTENSION");
+
+    // Disabling extension loading revokes it.
+    db.enable_load_extension(false).unwrap();
+    let err = db
+        .load_extension("/definitely-not-a-real-extension.dylib", None)
+        .unwrap_err();
+    assert_eq!(err.code, "ERR_INVALID_STATE");
+}

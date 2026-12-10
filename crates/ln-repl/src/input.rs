@@ -241,10 +241,15 @@ pub fn needs_more_input(source: &str) -> bool {
         i += 1;
     }
 
-    matches!(
-        state,
-        LexState::SingleQuote | LexState::DoubleQuote | LexState::Template | LexState::BlockComment
-    ) || parens > 0
+    // In JavaScript, single- and double-quoted strings cannot span an unescaped newline.
+    // If input ends inside one without a trailing `\` line continuation, return `false` so JS
+    // reports an immediate SyntaxError instead of trapping the user in `... ` continuation mode.
+    if matches!(state, LexState::SingleQuote | LexState::DoubleQuote) {
+        return escaped;
+    }
+
+    matches!(state, LexState::Template | LexState::BlockComment)
+        || parens > 0
         || brackets > 0
         || braces > 0
         || !template_braces.is_empty()
@@ -271,8 +276,20 @@ mod tests {
         assert!(needs_more_input("`unclosed template"));
         assert!(needs_more_input("`hello ${1 +"));
         assert!(needs_more_input("`nested ${`inner ${1}`"));
-        assert!(needs_more_input("'escaped quote \\'"));
-        assert!(needs_more_input("\"open double"));
+        // Trailing backslash line continuations inside single/double quotes DO continue.
+        assert!(needs_more_input("'line continuation \\"));
+        assert!(needs_more_input("\"line continuation \\"));
+    }
+
+    #[test]
+    fn does_not_trap_unclosed_single_or_double_quotes_without_line_continuation() {
+        assert!(!needs_more_input("'unclosed single"));
+        assert!(!needs_more_input("\"open double"));
+        assert!(!needs_more_input("'escaped quote \\'"));
+        assert!(!needs_more_input("'escaped backslash \\\\"));
+        assert!(!needs_more_input("foo('unclosed"));
+        // Completed line continuation is complete.
+        assert!(!needs_more_input("'line1 \\\nline2'"));
     }
 
     #[test]

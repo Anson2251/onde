@@ -425,7 +425,41 @@ pub unsafe fn encode_return(
     if entry.bytes == 0 {
         return Ok(());
     }
+    if address == 0 {
+        return Err(Error::fault(
+            "ERR_FFI_INVALID_ADDRESS",
+            "cannot write a return value to a null address".to_owned(),
+        ));
+    }
     match (&entry.ty, value) {
+        (Type::Int { bits, signed }, _) => {
+            let number = match value {
+                Value::Int(v) => *v,
+                Value::UInt(v) => *v as i64,
+                Value::Bool(v) => *v as i64,
+                Value::Ptr(v) => *v as i64,
+                _ => {
+                    return Err(Error::fault(
+                        "ERR_INVALID_ARG_TYPE",
+                        "expected an integer".to_owned(),
+                    ))
+                }
+            };
+            // libffi's closure ABI requires narrow integral returns (< sizeof(ffi_arg)) to be
+            // sign-extended to `ffi_sarg` (for signed types) or zero-extended to `ffi_arg` (for
+            // unsigned types).
+            match (*bits, *signed) {
+                (8, true) => *(address as *mut raw::ffi_sarg) = (number as i8) as raw::ffi_sarg,
+                (8, false) => *(address as *mut raw::ffi_arg) = (number as u8) as raw::ffi_arg,
+                (16, true) => *(address as *mut raw::ffi_sarg) = (number as i16) as raw::ffi_sarg,
+                (16, false) => *(address as *mut raw::ffi_arg) = (number as u16) as raw::ffi_arg,
+                (32, true) => *(address as *mut raw::ffi_sarg) = (number as i32) as raw::ffi_sarg,
+                (32, false) => *(address as *mut raw::ffi_arg) = (number as u32) as raw::ffi_arg,
+                (64, true) => *(address as *mut i64) = number,
+                _ => *(address as *mut u64) = number as u64,
+            }
+            Ok(())
+        }
         (Type::CString, Value::CString(text)) => {
             let bytes = text.as_bytes();
             let size = bytes.len() + 1;

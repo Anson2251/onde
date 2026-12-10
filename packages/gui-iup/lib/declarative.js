@@ -16,6 +16,7 @@ const {
     TYPED_PROPS,
     unwrapElement,
     applyAutoMinSize,
+    resolveTypedAttr,
     setAttribute,
     setTypedProperty,
     setListItems,
@@ -101,7 +102,11 @@ function h(type, props, ...rest) {
     // For text-first widgets like h("button", { onClick }, "Save"), fold a single string child into text.
     if (
         typeof type === "string" &&
-        (type === "label" || type === "button" || type === "toggle" || type === "item") &&
+        (type === "label" ||
+            type === "button" ||
+            type === "toggle" ||
+            type === "item" ||
+            type === "surface") &&
         children.length === 1 &&
         typeof children[0] === "string"
     ) {
@@ -322,13 +327,20 @@ const SURFACE_CUSTOM_DEFAULTS = Object.freeze({
     checked: false,
     disabled: false,
     canFocus: true,
+    size: null,
+    rastersize: null,
     onClick: null,
     onChange: null,
     onPaint: null,
     onPointerDown: null,
     onPointerUp: null,
     onPointerMove: null,
+    onPointerEnter: null,
+    onPointerLeave: null,
     onWheel: null,
+    onFocus: null,
+    onBlur: null,
+    onMap: null,
     onKey: null,
 });
 
@@ -339,6 +351,7 @@ const CANVAS_CUSTOM_PROPS = new Set([
     "onButton",
     "canFocus",
     "cursor",
+    "transparent",
 ]);
 
 function shallowArrayEqual(a, b) {
@@ -477,11 +490,11 @@ function mountNode(rawNode) {
         }
     }
 
-    // For a dialog with multiple direct children, wrap them in a managed internal vbox so
-    // child reconciliation operates directly on that vbox.
+    // Always wrap declarative dialog children in a managed internal vbox so IupDialog
+    // maintains its single-child invariant across 0 <-> 1 <-> N child transitions.
     let dialogWrapperEl = null;
     let el;
-    if (node.type === "dialog" && children.length > 1) {
+    if (node.type === "dialog") {
         dialogWrapperEl = widgets.vbox(children.map((c) => c.el));
         el = createWidgetFromVNode(node, [dialogWrapperEl], menuEl);
     } else {
@@ -519,6 +532,9 @@ function destroyInst(inst) {
     inst.children = [];
 
     if (inst.menuInst) {
+        if (inst.el && !inst.el.destroyed && inst.el.kind === "dialog") {
+            symbols.IupSetAttributeHandle(inst.el.handle, "MENU", null);
+        }
         destroyInst(inst.menuInst);
         inst.menuInst = null;
     }
@@ -553,7 +569,12 @@ function patchProps(inst, prevProps, nextProps) {
             continue;
         }
         if (el.kind === "canvas" && CANVAS_CUSTOM_PROPS.has(key)) {
-            el[key] = key === "canFocus" ? false : key === "cursor" ? "default" : null;
+            el[key] =
+                key === "canFocus" || key === "transparent"
+                    ? false
+                    : key === "cursor"
+                      ? "default"
+                      : null;
             continue;
         }
         if (/^on[A-Z]/.test(key)) {
@@ -581,7 +602,14 @@ function patchProps(inst, prevProps, nextProps) {
             if (key === "expand" && el.kind === "button") {
                 setAttribute(el, "EXPAND", Expand.No);
             } else {
-                setAttribute(el, spec.attr, null);
+                const attr = resolveTypedAttr(el, key, spec);
+                setAttribute(el, attr, null);
+                if (
+                    (key === "minSize" || key === "maxSize" || key === "shrink") &&
+                    el.kind === "dialog"
+                ) {
+                    applyAutoMinSize(el);
+                }
             }
         }
     }

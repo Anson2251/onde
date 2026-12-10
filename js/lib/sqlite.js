@@ -71,7 +71,7 @@ const STAT_NAMES = new Set([
 ]);
 
 // `sqlite.constants`, captured from Node v26.12.1's `node:sqlite`.
-const constants = {
+const constants = Object.freeze({
     SQLITE_CHANGESET_OMIT: 0,
     SQLITE_CHANGESET_REPLACE: 1,
     SQLITE_CHANGESET_ABORT: 2,
@@ -117,7 +117,7 @@ const constants = {
     SQLITE_SAVEPOINT: 32,
     SQLITE_COPY: 0,
     SQLITE_RECURSIVE: 33,
-};
+});
 
 // A module-private accessor for the connection id. `backup()` is the only function outside the
 // class that needs it, and a symbol method keeps the field itself private.

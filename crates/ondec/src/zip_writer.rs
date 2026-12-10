@@ -18,7 +18,13 @@ struct EntryRecord {
     uncompressed_size: u32,
     method: u16,
     local_header_offset: u32,
-    unix_mode: u32,
+    external_attr: u32,
+}
+
+struct CollectedEntry {
+    rel_path: String,
+    abs_path: std::path::PathBuf,
+    symlink_target: Option<String>,
 }
 
 /// Write every file under `source_dir` into a ZIP archive at `output_zip`.
@@ -33,9 +39,12 @@ pub fn write_dir_zip(source_dir: &Path, output_zip: &Path, prefix: &str) -> Resu
         }
     }
 
+    let canonical_root = source_dir
+        .canonicalize()
+        .map_err(|err| format!("cannot resolve {}: {err}", source_dir.display()))?;
     let mut files = Vec::new();
-    collect_files(source_dir, source_dir, &mut files)?;
-    files.sort_by(|a, b| a.0.cmp(&b.0));
+    collect_files(source_dir, &canonical_root, source_dir, &mut files)?;
+    files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
 
     let file = File::create(output_zip)
         .map_err(|err| format!("cannot create {}: {err}", output_zip.display()))?;
@@ -43,19 +52,27 @@ pub fn write_dir_zip(source_dir: &Path, output_zip: &Path, prefix: &str) -> Resu
     let mut offset: u64 = 0;
     let mut records = Vec::with_capacity(files.len());
 
-    for (rel_path, abs_path) in &files {
+    for entry in &files {
         let entry_name = if prefix.is_empty() {
-            rel_path.clone()
+            entry.rel_path.clone()
         } else {
-            format!("{prefix}/{rel_path}")
+            format!("{prefix}/{}", entry.rel_path)
         };
         let name_bytes = entry_name.into_bytes();
-        let data = fs::read(abs_path)
-            .map_err(|err| format!("cannot read {}: {err}", abs_path.display()))?;
-        let unix_mode = file_unix_mode(abs_path)?;
+        let (data, method, body, external_attr) = if let Some(target) = &entry.symlink_target {
+            let payload = target.as_bytes().to_vec();
+            let attr = (0o120_000u32 | 0o777u32) << 16;
+            (payload.clone(), 0u16, payload, attr)
+        } else {
+            let data = fs::read(&entry.abs_path)
+                .map_err(|err| format!("cannot read {}: {err}", entry.abs_path.display()))?;
+            let unix_mode = file_unix_mode(&entry.abs_path)?;
+            let (method, body) = compress_or_store(&data)?;
+            let attr = (0o100_000u32 | (unix_mode & 0o777)) << 16;
+            (data, method, body, attr)
+        };
 
         let crc = crc32fast::hash(&data);
-        let (method, body) = compress_or_store(&data)?;
 
         let local_offset = u32::try_from(offset)
             .map_err(|_| "zip archive exceeds 4 GiB standard ZIP limit".to_owned())?;
@@ -91,7 +108,7 @@ pub fn write_dir_zip(source_dir: &Path, output_zip: &Path, prefix: &str) -> Resu
             uncompressed_size: uncomp_len,
             method,
             local_header_offset: local_offset,
-            unix_mode,
+            external_attr,
         });
     }
 
@@ -101,7 +118,7 @@ pub fn write_dir_zip(source_dir: &Path, output_zip: &Path, prefix: &str) -> Resu
 
     for record in &records {
         let name_len = record.name.len() as u16;
-        let external_attr = (0o100_000u32 | (record.unix_mode & 0o777)) << 16;
+        let external_attr = record.external_attr;
 
         let mut cd = [0u8; 46];
         cd[0..4].copy_from_slice(&0x0201_4b50u32.to_le_bytes());
@@ -167,8 +184,9 @@ fn write_all(writer: &mut BufWriter<File>, bytes: &[u8], path: &Path) -> Result<
 
 fn collect_files(
     root: &Path,
+    canonical_root: &Path,
     dir: &Path,
-    out: &mut Vec<(String, std::path::PathBuf)>,
+    out: &mut Vec<CollectedEntry>,
 ) -> Result<(), String> {
     let mut entries: Vec<_> = fs::read_dir(dir)
         .map_err(|err| format!("cannot read {}: {err}", dir.display()))?
@@ -181,8 +199,26 @@ fn collect_files(
         let file_type = entry
             .file_type()
             .map_err(|err| format!("cannot stat {}: {err}", path.display()))?;
-        if file_type.is_dir() {
-            collect_files(root, &path, out)?;
+        if file_type.is_symlink() {
+            let target = fs::read_link(&path)
+                .map_err(|err| format!("cannot read symlink {}: {err}", path.display()))?;
+            crate::plugins::validate_symlink_within_root(root, canonical_root, &path, &target)?;
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|err| format!("strip prefix: {err}"))?;
+            let normalized = rel
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            let normalized_target = target
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            out.push(CollectedEntry {
+                rel_path: normalized,
+                abs_path: path,
+                symlink_target: Some(normalized_target),
+            });
+        } else if file_type.is_dir() {
+            collect_files(root, canonical_root, &path, out)?;
         } else if file_type.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -190,7 +226,11 @@ fn collect_files(
             let normalized = rel
                 .to_string_lossy()
                 .replace(std::path::MAIN_SEPARATOR, "/");
-            out.push((normalized, path));
+            out.push(CollectedEntry {
+                rel_path: normalized,
+                abs_path: path,
+                symlink_target: None,
+            });
         }
     }
     Ok(())
@@ -241,5 +281,38 @@ mod tests {
             &bytes[bytes.len() - 22..bytes.len() - 18],
             &0x0605_4b50u32.to_le_bytes()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_safe_symlinks_with_unix_attr_and_rejects_escaping_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let src = tempfile::tempdir().unwrap();
+        fs::create_dir_all(src.path().join("lib")).unwrap();
+        fs::write(src.path().join("lib/libdemo.1.dylib"), b"DYLIB").unwrap();
+        symlink("libdemo.1.dylib", src.path().join("lib/libdemo.dylib")).unwrap();
+
+        let out = tempfile::tempdir().unwrap();
+        let zip_path = out.path().join("with-symlink.zip");
+        let count = write_dir_zip(src.path(), &zip_path, "app").expect("write zip with symlink");
+        assert_eq!(count, 2);
+
+        let bytes = fs::read(&zip_path).unwrap();
+        // Verify central directory contains the S_IFLNK external attribute (0o120777 << 16).
+        let expected_attr = ((0o120_000u32 | 0o777u32) << 16).to_le_bytes();
+        assert!(
+            bytes.windows(4).any(|w| w == expected_attr),
+            "zip central directory must carry Unix S_IFLNK external attributes"
+        );
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("app/lib/libdemo.dylib"));
+        assert!(text.contains("libdemo.1.dylib"));
+
+        // Escaping symlink must fail.
+        let bad = tempfile::tempdir().unwrap();
+        symlink("../../escape", bad.path().join("badlink")).unwrap();
+        let err = write_dir_zip(bad.path(), &out.path().join("bad.zip"), "app").unwrap_err();
+        assert!(err.contains("escapes"), "{err}");
     }
 }

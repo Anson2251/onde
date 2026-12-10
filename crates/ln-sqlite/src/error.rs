@@ -40,13 +40,25 @@ impl Error {
     ///
     /// Crate-private because it dereferences a connection pointer; the pointer is always one
     /// [`crate::Database`] owns.
-    pub(crate) fn from_db(db: *mut ffi::sqlite3, _result: i32) -> Self {
+    pub(crate) fn from_db(db: *mut ffi::sqlite3, result: i32) -> Self {
         // `sqlite3_errcode` reports the primary code; `sqlite3_extended_errcode` the extended one.
         // Node's `err.errcode` is the primary code (the oracle reports 14 for CANTOPEN and 25 for
-        // a range error), so the primary is what is recorded here.
-        let errcode = unsafe { ffi::sqlite3_errcode(db) };
+        // a range error), so the primary is what is recorded here. If the connection's last error
+        // code is still `SQLITE_OK` despite a non-zero `result`, fall back to `result`'s primary
+        // code instead of reporting `errcode: 0`.
+        let db_code = unsafe { ffi::sqlite3_errcode(db) };
+        let (errcode, use_result_fallback) =
+            if db_code == ffi::SQLITE_OK && result != ffi::SQLITE_OK {
+                (result & 0xff, true)
+            } else {
+                (db_code, false)
+            };
         let errstr = sqlite_errstr(errcode);
-        let message = cstr(unsafe { ffi::sqlite3_errmsg(db) }).unwrap_or_else(|| errstr.clone());
+        let message = if use_result_fallback {
+            errstr.clone()
+        } else {
+            cstr(unsafe { ffi::sqlite3_errmsg(db) }).unwrap_or_else(|| errstr.clone())
+        };
         Error {
             code: "ERR_SQLITE_ERROR",
             name: "Error",
@@ -207,5 +219,18 @@ mod tests {
         assert_eq!(error.code, "ERR_OUT_OF_RANGE");
         assert_eq!(error.name, "RangeError");
         assert!(error.message.contains("9007199254740993"));
+    }
+
+    #[test]
+    fn from_db_falls_back_to_result_when_db_errcode_is_ok() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let db = unsafe { conn.handle() };
+        // Fresh connection has sqlite3_errcode(db) == SQLITE_OK (0); passing SQLITE_BUSY (5)
+        // must report errcode 5 instead of 0.
+        let error = Error::from_db(db, ffi::SQLITE_BUSY);
+        assert_eq!(error.code, "ERR_SQLITE_ERROR");
+        assert_eq!(error.errcode, Some(ffi::SQLITE_BUSY));
+        assert_eq!(error.errstr.as_deref(), Some("database is locked"));
+        assert_eq!(error.message, "database is locked");
     }
 }

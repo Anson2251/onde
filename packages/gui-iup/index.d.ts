@@ -56,6 +56,12 @@ export interface GuiEvent {
     pressed?: boolean;
     doubleClick?: boolean;
     actionIndex?: number;
+    shift?: boolean;
+    ctrl?: boolean;
+    alt?: boolean;
+    meta?: boolean;
+    buttons?: number;
+    delta?: number;
 }
 
 export type EventHandler = ((ev: GuiEvent) => unknown) | MessageVariant | null;
@@ -341,6 +347,7 @@ export interface ListProps extends CommonProps {
 }
 
 export interface ProgressProps extends CommonProps {
+    orientation?: OrientationValue;
     min?: number;
     max?: number;
     value?: number | string;
@@ -362,6 +369,7 @@ export interface FrameProps extends CommonProps {
 }
 
 export interface TabsProps extends CommonProps {
+    valuePos?: number | string;
     onChange?: EventHandler;
     onTabChange?: EventHandler;
 }
@@ -381,6 +389,7 @@ export interface MenuItemProps {
 
 export interface FileDialogProps {
     type?: DialogTypeValue;
+    dialogType?: DialogTypeValue;
     title?: string;
     directory?: string;
     filter?: string;
@@ -529,7 +538,7 @@ export interface FactoryMountOptions<State = unknown, Output = unknown> extends 
     onOutput?: (output: Output, meta: { key: string | number; index: number; item: State }) => void;
 }
 
-export interface FactoryInstance<Data, State = Data> {
+export interface FactoryInstance<Data, State = Data, ItemMsg = unknown, Output = unknown> {
     readonly element: GuiElement;
     readonly length: number;
     readonly items: State[];
@@ -542,16 +551,22 @@ export interface FactoryInstance<Data, State = Data> {
     unshift(...items: Data[]): (string | number) | Array<string | number>;
     removeAt(index: number): boolean;
     removeByKey(key: string | number): boolean;
-    updateByKey(key: string | number, updater: State | ((prev: State) => State)): boolean;
-    updateAt(index: number, updater: State | ((prev: State) => State)): boolean;
+    updateByKey(
+        key: string | number,
+        updater: State | ((prev: State, ctx: FactoryItemContext<ItemMsg, Output>) => State),
+    ): boolean;
+    updateAt(
+        index: number,
+        updater: State | ((prev: State, ctx: FactoryItemContext<ItemMsg, Output>) => State),
+    ): boolean;
     move(fromIndex: number, toIndex: number): boolean;
     sync(nextItems: Data[]): void;
     clear(): void;
     destroy(): void;
 }
 
-export interface FactoryBlueprint<Data, State = Data, Output = unknown> {
-    mount(options?: FactoryMountOptions<State, Output>): FactoryInstance<Data, State>;
+export interface FactoryBlueprint<Data, State = Data, Output = unknown, ItemMsg = unknown> {
+    mount(options?: FactoryMountOptions<State, Output>): FactoryInstance<Data, State, ItemMsg, Output>;
 }
 
 export interface Hyperscript {
@@ -797,7 +812,7 @@ export function mount(vnode: VNode): MountedTree;
 export function app<Model, Msg = unknown>(spec: AppSpec<Model, Msg>): AppHandle<Model, Msg>;
 export function factory<Data, State = Data, ItemMsg = unknown, Output = unknown>(
     spec: FactorySpec<Data, State, ItemMsg, Output>,
-): FactoryBlueprint<Data, State, Output>;
+): FactoryBlueprint<Data, State, Output, ItemMsg>;
 
 // --- Canvas, CSS Subset, Theme & Surface (ADR-0018) -------------------------------------------
 
@@ -872,17 +887,22 @@ export interface CanvasDrawEvent {
     height: number;
 }
 
-export interface CanvasPointerEvent extends GuiEvent {
+export interface CanvasPointerMoveEvent extends GuiEvent {
     x: number;
     y: number;
-    button: number;
-    pressed: boolean;
+    button?: number;
+    pressed?: boolean;
     doubleClick: boolean;
     shift: boolean;
     ctrl: boolean;
     alt: boolean;
     meta: boolean;
     buttons: number;
+}
+
+export interface CanvasPointerEvent extends CanvasPointerMoveEvent {
+    button: number;
+    pressed: boolean;
 }
 
 export interface CanvasWheelEvent extends GuiEvent {
@@ -906,12 +926,13 @@ export interface CanvasProps extends CommonProps {
     onPointerDown?: (ev: CanvasPointerEvent) => void;
     onPointerUp?: (ev: CanvasPointerEvent) => void;
     onButton?: (ev: CanvasPointerEvent) => void;
-    onPointerMove?: (ev: CanvasPointerEvent) => void;
+    onPointerMove?: (ev: CanvasPointerMoveEvent) => void;
     onPointerEnter?: (ev: GuiEvent) => void;
     onPointerLeave?: (ev: GuiEvent) => void;
     onWheel?: (ev: CanvasWheelEvent) => void;
     onFocus?: (ev: GuiEvent) => void;
     onBlur?: (ev: GuiEvent) => void;
+    onMap?: (ev: GuiEvent) => void;
     onKey?: (ev: GuiEvent) => void;
 }
 
@@ -920,6 +941,7 @@ export interface CanvasElement extends GuiElement {
     paintNow(): void;
     measureText(text: string, font?: string): { width: number; height: number };
     canFocus: boolean;
+    transparent: boolean;
     cursor: string;
     onDraw: ((g: DrawContext, ev: CanvasDrawEvent) => void) | null;
     onPointerDown: ((ev: CanvasPointerEvent) => void) | null;
@@ -927,11 +949,29 @@ export interface CanvasElement extends GuiElement {
     onButton: ((ev: CanvasPointerEvent) => void) | null;
 }
 
+export interface StyleSheetRule {
+    readonly isRoot: false;
+    readonly hasType: boolean;
+    readonly id: string | null;
+    readonly classes: readonly string[];
+    readonly pseudos: readonly string[];
+    readonly pseudoRank: number;
+    readonly idCount: number;
+    readonly classCount: number;
+    readonly typeCount: number;
+    readonly pseudoCount: number;
+    readonly media: "dark" | "light" | null;
+    readonly order: number;
+    readonly declarations: Readonly<Record<string, string>>;
+    readonly customProps: Readonly<Record<string, string>>;
+}
+
 export interface StyleSheet {
     readonly __isStyleSheet: true;
     readonly rootVars: Readonly<Record<string, string>>;
     readonly darkRootVars: Readonly<Record<string, string>>;
     readonly lightRootVars: Readonly<Record<string, string>>;
+    readonly rules: readonly StyleSheetRule[];
 }
 
 export interface SurfaceStyleDeclarations {
@@ -1028,8 +1068,13 @@ export interface SurfaceProps extends CommonProps {
     onPaint?: (g: DrawContext, info: SurfacePaintInfo) => void;
     onPointerDown?: (ev: CanvasPointerEvent) => void;
     onPointerUp?: (ev: CanvasPointerEvent) => void;
-    onPointerMove?: (ev: CanvasPointerEvent) => void;
+    onPointerMove?: (ev: CanvasPointerMoveEvent) => void;
+    onPointerEnter?: (ev: GuiEvent) => void;
+    onPointerLeave?: (ev: GuiEvent) => void;
     onWheel?: (ev: CanvasWheelEvent) => void;
+    onFocus?: (ev: GuiEvent) => void;
+    onBlur?: (ev: GuiEvent) => void;
+    onMap?: (ev: GuiEvent) => void;
     onKey?: (ev: GuiEvent) => void;
 }
 
@@ -1047,6 +1092,13 @@ export interface SurfaceElement extends CanvasElement {
     onClick: SurfaceProps["onClick"] | null;
     onChange: SurfaceProps["onChange"] | null;
     onPaint: SurfaceProps["onPaint"] | null;
+    onPointerMove: SurfaceProps["onPointerMove"] | null;
+    onPointerEnter: SurfaceProps["onPointerEnter"] | null;
+    onPointerLeave: SurfaceProps["onPointerLeave"] | null;
+    onWheel: SurfaceProps["onWheel"] | null;
+    onFocus: SurfaceProps["onFocus"] | null;
+    onBlur: SurfaceProps["onBlur"] | null;
+    onMap: SurfaceProps["onMap"] | null;
 }
 
 export interface GuiTheme {

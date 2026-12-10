@@ -8,7 +8,7 @@
 use std::fmt;
 use std::fs;
 use std::io::Read;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 use json_comments::{CommentSettings, StripComments};
@@ -173,7 +173,10 @@ impl Policy {
     pub fn from_file(path: &Path) -> Result<Policy, ParseError> {
         let canonical = fs::canonicalize(path)
             .map_err(|error| ParseError::in_file(path, format!("cannot open: {error}")))?;
-        let metadata = fs::metadata(&canonical)
+        let file = fs::File::open(&canonical)
+            .map_err(|error| ParseError::in_file(&canonical, format!("cannot open: {error}")))?;
+        let metadata = file
+            .metadata()
             .map_err(|error| ParseError::in_file(&canonical, format!("cannot stat: {error}")))?;
         if !metadata.is_file() {
             return Err(ParseError::in_file(&canonical, "not a regular file"));
@@ -192,7 +195,17 @@ impl Policy {
                 return Err(ParseError::in_file(&canonical, "group- or world-writable"));
             }
         }
-        let text = fs::read_to_string(&canonical)
+        let mut bytes = Vec::new();
+        file.take(MAX_POLICY_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| ParseError::in_file(&canonical, format!("cannot read: {error}")))?;
+        if bytes.len() as u64 > MAX_POLICY_BYTES {
+            return Err(ParseError::in_file(
+                &canonical,
+                format!("larger than {MAX_POLICY_BYTES} bytes"),
+            ));
+        }
+        let text = String::from_utf8(bytes)
             .map_err(|error| ParseError::in_file(&canonical, format!("cannot read: {error}")))?;
         let base = canonical
             .parent()
@@ -468,6 +481,9 @@ fn split_endpoint(value: &str, capability: Capability) -> Result<(&str, Option<u
         };
         if inside.is_empty() {
             return Err(format!("'{value}': an empty address"));
+        }
+        if inside.parse::<Ipv6Addr>().is_err() {
+            return Err(format!("'{value}': bracketed host must be an IPv6 address"));
         }
         if after.is_empty() {
             return Ok((inside, None));
@@ -876,5 +892,29 @@ mod tests {
                 address: Some(&address),
             })
             .is_ok());
+    }
+
+    #[test]
+    fn brackets_only_accept_ipv6_literals() {
+        assert!(in_temp_dir(r#"{ "net": { "connect": ["[::1]"] } }"#).is_ok());
+        assert!(in_temp_dir(r#"{ "net": { "connect": ["[2001:db8::1]:443"] } }"#).is_ok());
+        assert!(in_temp_dir(r#"{ "net": { "connect": ["[example.com]"] } }"#).is_err());
+        assert!(in_temp_dir(r#"{ "net": { "connect": ["[example.com]:443"] } }"#).is_err());
+        assert!(in_temp_dir(r#"{ "net": { "connect": ["[127.0.0.1]:80"] } }"#).is_err());
+        assert!(in_temp_dir(r#"{ "net": { "listen": ["[localhost]:8080"] } }"#).is_err());
+    }
+
+    #[test]
+    fn policy_file_at_exact_max_bytes_is_accepted_and_non_utf8_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut exact = b"{}".to_vec();
+        exact.resize(MAX_POLICY_BYTES as usize, b' ');
+        let exact_path = dir.path().join("exact.json");
+        fs::write(&exact_path, &exact).expect("write exact");
+        assert!(Policy::from_file(&exact_path).is_ok());
+
+        let bad_utf8 = dir.path().join("bad.json");
+        fs::write(&bad_utf8, [0xff, 0xfe]).expect("write bad utf8");
+        assert!(Policy::from_file(&bad_utf8).is_err());
     }
 }

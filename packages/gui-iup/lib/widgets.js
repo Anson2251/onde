@@ -151,10 +151,45 @@ const TYPED_PROPS = {
     textAvailable: { attr: "TEXTAVAILABLE", bool: true },
 };
 
+function resolveTypedAttr(el, key, spec) {
+    if (
+        key === "margin" &&
+        (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid" || el.kind === "multiBox")
+    ) {
+        return "NMARGIN";
+    }
+    if (key === "gap" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")) {
+        return "NGAP";
+    }
+    if (key === "gapHoriz" && el.kind === "multiBox") {
+        return "NGAPHORIZ";
+    }
+    if (key === "gapVert" && el.kind === "multiBox") {
+        return "NGAPVERT";
+    }
+    if (key === "multiple" && el.kind === "fileDialog") {
+        return "MULTIPLEFILES";
+    }
+    return spec.attr;
+}
+
 function setAttribute(el, name, value) {
     const attribute = String(name).toUpperCase();
     if (value === null || value === undefined) {
         symbols.IupStoreAttribute(el.handle, attribute, null);
+        if (el.kind === "dialog") {
+            if (attribute === "MINSIZE") {
+                el.explicitMinSize = null;
+                symbols.IupStoreAttribute(el.handle, "_ONDE_EXPLICIT_MINSIZE", null);
+            } else if (attribute === "MAXSIZE") {
+                el.explicitMaxSize = null;
+            } else if (attribute === "SHRINK") {
+                el.allowShrink = false;
+            }
+        }
+        if (IS_DARWIN && (attribute === "FONT" || attribute === "ALIGNMENT" || attribute === "FGCOLOR")) {
+            el.styles.delete(attribute);
+        }
         return;
     }
     const encoded = encodeAttribute(attribute, value, el.kind);
@@ -170,6 +205,9 @@ function setAttribute(el, name, value) {
     }
     if (el.kind === "dialog" && attribute === "MAXSIZE") {
         el.explicitMaxSize = encoded;
+    }
+    if (el.kind === "dialog" && attribute === "SHRINK") {
+        el.allowShrink = encoded === "YES";
     }
 
     if (IS_DARWIN) {
@@ -306,29 +344,45 @@ function setTypedProperty(el, key, value) {
         );
     }
 
+    const attr = resolveTypedAttr(el, key, spec);
+
     if (spec.onOff) {
+        if (value === null || value === undefined) {
+            setAttribute(el, attr, null);
+            return;
+        }
         if (typeof value !== "boolean") {
             throw new TypeError(`${key} expects a boolean, got ${typeof value}`);
         }
-        setAttribute(el, spec.attr, value ? "ON" : "OFF");
+        setAttribute(el, attr, value ? "ON" : "OFF");
         return;
     }
     if (spec.enumBool) {
         if (typeof value === "boolean") {
-            setAttribute(el, spec.attr, value ? Resize.Yes : Resize.No);
+            setAttribute(el, attr, value ? Resize.Yes : Resize.No);
         } else {
-            setAttribute(el, spec.attr, value);
+            setAttribute(el, attr, value);
         }
         return;
     }
     if (spec.bool) {
+        if (value === null || value === undefined) {
+            setAttribute(el, attr, null);
+            if (key === "shrink" && el.kind === "dialog") {
+                applyAutoMinSize(el);
+            }
+            return;
+        }
         if (typeof value !== "boolean") {
             throw new TypeError(`${key} expects a boolean, got ${typeof value}`);
         }
         if (key === "shrink" && el.kind === "dialog") {
             el.allowShrink = value;
         }
-        setAttribute(el, spec.attr, value);
+        setAttribute(el, attr, value);
+        if (key === "shrink" && el.kind === "dialog" && !value) {
+            applyAutoMinSize(el);
+        }
         return;
     }
     if (key === "value" && el.kind === "text") {
@@ -349,27 +403,7 @@ function setTypedProperty(el, key, value) {
         el.explicitMaxSize = value === null || value === undefined ? null : String(value);
     }
 
-    if (
-        key === "margin" &&
-        (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid" || el.kind === "multiBox")
-    ) {
-        setAttribute(el, "NMARGIN", value);
-        return;
-    }
-    if (key === "gap" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")) {
-        setAttribute(el, "NGAP", value);
-        return;
-    }
-    if (key === "gapHoriz" && el.kind === "multiBox") {
-        setAttribute(el, "NGAPHORIZ", value);
-        return;
-    }
-    if (key === "gapVert" && el.kind === "multiBox") {
-        setAttribute(el, "NGAPVERT", value);
-        return;
-    }
-
-    setAttribute(el, spec.attr, value);
+    setAttribute(el, attr, value);
     if ((key === "minSize" || key === "maxSize") && el.kind === "dialog") {
         applyAutoMinSize(el);
     }
@@ -381,17 +415,7 @@ function getTypedProperty(el, key) {
     }
     const spec = TYPED_PROPS[key];
     if (!spec) return undefined;
-    const attr =
-        key === "margin" &&
-        (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid" || el.kind === "multiBox")
-            ? "NMARGIN"
-            : key === "gap" && (el.kind === "vbox" || el.kind === "hbox" || el.kind === "grid")
-              ? "NGAP"
-              : key === "gapHoriz" && el.kind === "multiBox"
-                ? "NGAPHORIZ"
-                : key === "gapVert" && el.kind === "multiBox"
-                  ? "NGAPVERT"
-                  : spec.attr;
+    const attr = resolveTypedAttr(el, key, spec);
     const val = getAttribute(el, attr);
     if (spec.onOff) return val === "ON";
     if (spec.enumBool) return val === Resize.Yes;
@@ -446,6 +470,47 @@ function setListItems(el, items) {
     for (let i = 0; i < items.length; i++) {
         symbols.IupSetStrAttributeId(el.handle, "", i + 1, String(items[i]));
     }
+}
+
+function collectSubtreeHandles(rootHandle, out, visited) {
+    if (!rootHandle) return;
+    const key = handleKey(rootHandle);
+    if (!key || visited.has(key)) return;
+    visited.add(key);
+
+    const wrapped = state.byHandle.get(key);
+    if (wrapped && wrapped.kind === "dialog") {
+        const menuHandle = symbols.IupGetAttributeHandle(rootHandle, "MENU");
+        if (menuHandle && state.byHandle.has(handleKey(menuHandle))) {
+            collectSubtreeHandles(menuHandle, out, visited);
+        }
+    }
+
+    for (let i = 0; ; i++) {
+        const child = symbols.IupGetChild(rootHandle, i);
+        if (!child) break;
+        collectSubtreeHandles(child, out, visited);
+    }
+    out.push(rootHandle);
+}
+
+function teardownElementJs(raw) {
+    if (!raw || raw.destroyed) return;
+    raw.destroyed = true;
+    for (let i = raw._destroyHooks.length - 1; i >= 0; i--) {
+        try {
+            raw._destroyHooks[i]();
+        } catch {
+            // Isolate hook cleanup errors.
+        }
+    }
+    raw._destroyHooks.length = 0;
+    forgetElement(raw);
+    const key = handleKey(raw.handle);
+    const mapped = state.byHandle.get(key);
+    state.byHandle.delete(key);
+    if (mapped) state.dialogs.delete(mapped);
+    state.dialogs.delete(raw);
 }
 
 class Element {
@@ -571,21 +636,22 @@ class Element {
 
     destroy() {
         if (this.destroyed) return;
-        this.destroyed = true;
-        for (let i = this._destroyHooks.length - 1; i >= 0; i--) {
-            try {
-                this._destroyHooks[i]();
-            } catch {
-                // Isolate hook cleanup errors.
+        // Walk all native descendants bottom-up BEFORE IupDestroy frees their handles,
+        // running full JS teardown on every wrapped Element to prevent UAF and listener leaks.
+        const handles = [];
+        const visited = new Set();
+        collectSubtreeHandles(this.handle, handles, visited);
+
+        for (const h of handles) {
+            const key = handleKey(h);
+            const wrapped = state.byHandle.get(key);
+            if (wrapped && wrapped._raw) {
+                teardownElementJs(wrapped._raw);
+            } else if (h !== this.handle) {
+                symbols.gui_forget(h);
             }
         }
-        this._destroyHooks.length = 0;
-        forgetElement(this);
-        const key = handleKey(this.handle);
-        const mapped = state.byHandle.get(key);
-        state.byHandle.delete(key);
-        if (mapped) state.dialogs.delete(mapped);
-        state.dialogs.delete(this);
+        teardownElementJs(this);
         symbols.IupDestroy(this.handle);
     }
 
@@ -718,9 +784,11 @@ function dialog(options) {
     let childHandle = null;
     if (Array.isArray(opts.children)) {
         childHandle =
-            opts.children.length === 1
-                ? unwrapElement(opts.children[0], "dialog child").handle
-                : vbox(opts.children).handle;
+            opts.children.length === 0
+                ? null
+                : opts.children.length === 1
+                  ? unwrapElement(opts.children[0], "dialog child").handle
+                  : vbox(opts.children).handle;
     } else if (opts.children) {
         childHandle = unwrapElement(opts.children, "dialog children").handle;
     } else if (opts.child) {
@@ -1201,7 +1269,7 @@ function fileDialog(options) {
     if (opts.title !== undefined) setTypedProperty(el, "title", opts.title);
     if (opts.directory !== undefined) setTypedProperty(el, "directory", opts.directory);
     if (opts.filter !== undefined) setTypedProperty(el, "filter", opts.filter);
-    if (opts.multiple !== undefined) setAttribute(el, "MULTIPLEFILES", opts.multiple);
+    if (opts.multiple !== undefined) setTypedProperty(el, "multiple", opts.multiple);
     return el;
 }
 
@@ -1306,6 +1374,7 @@ module.exports = {
     unwrapElement,
     applyCommonOptions,
     applyAutoMinSize,
+    resolveTypedAttr,
     setAttribute,
     getAttribute,
     setTypedProperty,

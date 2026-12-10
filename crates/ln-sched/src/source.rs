@@ -15,6 +15,8 @@
 //! reactor's block.
 
 use std::os::raw::c_int;
+#[cfg(unix)]
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Identity of a registered source. The runtime assigns it; it doubles as the completion id the
@@ -113,11 +115,23 @@ impl Sources {
         Some(self.entries.remove(position).source)
     }
 
-    /// Merge back a registry that was taken out for the duration of a blocking wait. A `wait` that
-    /// registers (or unregisters) runs against an empty registry; both sides survive the merge, and
-    /// ids are unique, so order is the only thing this decides.
-    pub fn absorb(&mut self, mut other: Sources) {
-        self.entries.append(&mut other.entries);
+    /// Merge back a registry that was taken out for the duration of a blocking wait. Preserves
+    /// uniqueness and the single-blocking-source invariant even if both sides were mutated.
+    pub fn absorb(&mut self, other: Sources) {
+        for entry in other.entries {
+            if self.entries.iter().any(|existing| existing.id == entry.id) {
+                continue;
+            }
+            if entry.mode == Mode::Block
+                && self
+                    .entries
+                    .iter()
+                    .any(|existing| existing.mode == Mode::Block)
+            {
+                continue;
+            }
+            self.entries.push(entry);
+        }
     }
 
     /// Remove every source. Used at teardown, before the toolkit closes.
@@ -150,6 +164,11 @@ impl Sources {
             .iter()
             .filter(|entry| entry.source.refed())
             .count()
+    }
+
+    /// True when a blocking source is registered.
+    pub fn has_blocking(&self) -> bool {
+        self.entries.iter().any(|entry| entry.mode == Mode::Block)
     }
 
     /// The blocking source, if one is registered.
@@ -219,13 +238,34 @@ impl Waker {
     }
 }
 
+/// Owned Unix file descriptor closed exactly once when its last handle drops.
+#[cfg(unix)]
+#[derive(Debug)]
+struct WakerFd(c_int);
+
+#[cfg(unix)]
+impl WakerFd {
+    fn raw(&self) -> c_int {
+        self.0
+    }
+}
+
+#[cfg(unix)]
+impl Drop for WakerFd {
+    fn drop(&mut self) {
+        unsafe {
+            libc::close(self.0);
+        }
+    }
+}
+
 /// The runtime side of the wake channel.
 #[derive(Debug)]
 pub struct WakerPipe {
     #[cfg(unix)]
-    read: c_int,
+    read: WakerFd,
     #[cfg(unix)]
-    write: c_int,
+    write: Arc<WakerFd>,
     #[cfg(not(unix))]
     _private: (),
 }
@@ -241,16 +281,23 @@ impl WakerPipe {
             if rc != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            for fd in fds {
-                unsafe {
-                    libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK);
-                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            let read = WakerFd(fds[0]);
+            let write = Arc::new(WakerFd(fds[1]));
+            for fd in [read.raw(), write.raw()] {
+                let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+                if flags < 0
+                    || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let fd_flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+                if fd_flags < 0
+                    || unsafe { libc::fcntl(fd, libc::F_SETFD, fd_flags | libc::FD_CLOEXEC) } < 0
+                {
+                    return Err(std::io::Error::last_os_error());
                 }
             }
-            Ok(WakerPipe {
-                read: fds[0],
-                write: fds[1],
-            })
+            Ok(WakerPipe { read, write })
         }
         #[cfg(not(unix))]
         {
@@ -262,7 +309,7 @@ impl WakerPipe {
     pub fn read_fd(&self) -> c_int {
         #[cfg(unix)]
         {
-            self.read
+            self.read.raw()
         }
         #[cfg(not(unix))]
         {
@@ -275,8 +322,8 @@ impl WakerPipe {
         #[cfg(unix)]
         {
             Waker {
-                fd: self.read,
-                signal: self.write,
+                fd: self.read.raw(),
+                signal: self.write.raw(),
             }
         }
         #[cfg(not(unix))]
@@ -285,12 +332,14 @@ impl WakerPipe {
         }
     }
 
-    /// A writer for [`crate::driver::CompletionSender`].
+    /// A writer for [`crate::driver::CompletionSender`]. Shares the write end via `Arc` without
+    /// duplicating file descriptors.
     pub fn writer(&self) -> WakerWriter {
         #[cfg(unix)]
         {
-            let fd = unsafe { libc::dup(self.write) };
-            WakerWriter { fd }
+            WakerWriter {
+                fd: Arc::clone(&self.write),
+            }
         }
         #[cfg(not(unix))]
         {
@@ -306,7 +355,7 @@ impl WakerPipe {
             loop {
                 let read = unsafe {
                     libc::read(
-                        self.read,
+                        self.read.raw(),
                         buffer.as_mut_ptr() as *mut libc::c_void,
                         buffer.len(),
                     )
@@ -319,21 +368,13 @@ impl WakerPipe {
     }
 }
 
-#[cfg(unix)]
-impl Drop for WakerPipe {
-    fn drop(&mut self) {
-        unsafe {
-            libc::close(self.read);
-            libc::close(self.write);
-        }
-    }
-}
-
 /// The write side held by [`crate::driver::CompletionSender`].
-#[derive(Debug)]
+///
+/// Cloning shares the same underlying file descriptor through an `Arc` rather than duplicating FDs.
+#[derive(Debug, Clone)]
 pub struct WakerWriter {
     #[cfg(unix)]
-    fd: c_int,
+    fd: Arc<WakerFd>,
     #[cfg(not(unix))]
     _private: (),
 }
@@ -345,32 +386,8 @@ impl WakerWriter {
         {
             let byte = [1u8];
             unsafe {
-                libc::write(self.fd, byte.as_ptr() as *const libc::c_void, 1);
+                libc::write(self.fd.raw(), byte.as_ptr() as *const libc::c_void, 1);
             }
-        }
-    }
-}
-
-impl Clone for WakerWriter {
-    fn clone(&self) -> Self {
-        #[cfg(unix)]
-        {
-            WakerWriter {
-                fd: unsafe { libc::dup(self.fd) },
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            WakerWriter { _private: () }
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for WakerWriter {
-    fn drop(&mut self) {
-        unsafe {
-            libc::close(self.fd);
         }
     }
 }
@@ -493,5 +510,61 @@ mod tests {
             revents: 0,
         };
         assert_eq!(unsafe { libc::poll(&mut again, 1, 0) }, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cloning_waker_writer_shares_fd_with_cloexec() {
+        let pipe = WakerPipe::new().expect("pipe");
+        let w1 = pipe.writer();
+        let w2 = w1.clone();
+        let w3 = w2.clone();
+
+        // All clones share the exact same underlying write FD (no dup() per clone).
+        assert_eq!(w1.fd.raw(), w2.fd.raw());
+        assert_eq!(w2.fd.raw(), w3.fd.raw());
+        assert_eq!(w1.fd.raw(), pipe.waker().signal_fd());
+
+        // Both ends have FD_CLOEXEC and O_NONBLOCK set.
+        for fd in [pipe.read_fd(), w1.fd.raw()] {
+            let fd_flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert!(fd_flags >= 0);
+            assert_ne!(fd_flags & libc::FD_CLOEXEC, 0, "fd {fd} missing FD_CLOEXEC");
+            let fl_flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+            assert!(fl_flags >= 0);
+            assert_ne!(fl_flags & libc::O_NONBLOCK, 0, "fd {fd} missing O_NONBLOCK");
+        }
+
+        // Dropping clones does not close the shared FD while another handle exists.
+        drop(w3);
+        drop(w2);
+        w1.wake();
+        let mut pollfd = libc::pollfd {
+            fd: pipe.read_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(unsafe { libc::poll(&mut pollfd, 1, 100) }, 1);
+    }
+
+    #[test]
+    fn absorb_preserves_single_blocking_and_unique_id_invariants() {
+        let mut target = Sources::new();
+        target.add(1, Mode::Block, countdown(10)).expect("block 1");
+        target.add(2, Mode::Poll, countdown(10)).expect("poll 2");
+
+        let mut other = Sources::new();
+        other.add(3, Mode::Block, countdown(5)).expect("block 3");
+        other.add(2, Mode::Poll, countdown(5)).expect("dup 2");
+        other.add(4, Mode::Poll, countdown(5)).expect("poll 4");
+
+        target.absorb(other);
+        // Block 3 and dup 2 were rejected; poll 4 was absorbed.
+        assert_eq!(target.len(), 3);
+        assert!(target.has_blocking());
+        assert!(target.remove(1).is_some());
+        assert!(!target.has_blocking());
+        assert!(target.remove(4).is_some());
+        assert!(target.remove(3).is_none());
     }
 }

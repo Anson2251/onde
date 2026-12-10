@@ -28,7 +28,9 @@ build: ## debug build
 	cargo build
 
 release: ## release binaries for this host (onde, ondec, libonde.a)
-	cargo build --release -p ln-cli -p ondec -p ln-embed
+	cargo build --release -p ln-cli
+	cargo build --release -p ondec
+	cargo build --release -p ln-embed
 
 test: ## default suites; SKIP=ffi,proc skips names
 	./test/run.sh $(if $(SKIP),--skip=$(SKIP),)
@@ -65,13 +67,13 @@ fix: fmt ## apply rustfmt, oxfmt and safe oxlint fixes
 
 check: lint test ## lint plus the default suites
 
-sdk: release ## SDK bundle for this host cell (onde, ondec, onde.h, libonde, SHA256SUMS)
+sdk: ## SDK bundle for this host cell (onde, ondec, onde.h, libonde, SHA256SUMS)
 	./scripts/build-sdk.sh
 
 variants: ## the feature-flag binaries under dist/variants (the set CI tests)
 	./test/features/run.sh --build dist/variants
 
-bundle: release ## the SDK bundle as a release archive (dist/bundle/onde-bundle-<version>-<tuple>.zip)
+bundle: ## the SDK bundle as a release archive (dist/bundle/onde-bundle-<version>-<tuple>.zip)
 	./scripts/build-sdk.sh --zip
 
 # Each run writes one checksum fragment; the release job merges every cell's fragment. A rebuild

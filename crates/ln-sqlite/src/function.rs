@@ -72,7 +72,11 @@ struct AggregateData {
 }
 
 struct AuthorizerData {
-    authorizer: Box<dyn Authorizer>,
+    /// Mandatory runtime policy authorizer (e.g. `--permission` enforcement). Always runs before
+    /// `user` and cannot be cleared or bypassed by `set_authorizer`.
+    policy: Option<Box<dyn Authorizer>>,
+    /// User-supplied authorizer installed via `database.setAuthorizer()`.
+    user: Option<Box<dyn Authorizer>>,
 }
 
 fn text_pointer(pointer: *const c_char) -> Option<String> {
@@ -182,33 +186,59 @@ impl Database {
         Ok(())
     }
 
-    /// Install (or clear, with `None`) the connection's authorizer.
+    /// Install (or clear, with `None`) the connection's user authorizer.
+    ///
+    /// Preserves any mandatory policy authorizer installed via [`Database::set_policy_authorizer`].
     pub fn set_authorizer(&mut self, authorizer: Option<Box<dyn Authorizer>>) -> Result<()> {
         let db = self.handle()?;
-        // Disable first so no callback can observe the data we are about to free.
+        let policy = self
+            .take_authorizer_slots(db)
+            .and_then(|slots| slots.policy);
+        self.install_authorizer_slots(db, policy, authorizer)
+    }
+
+    /// Install a mandatory policy authorizer that runs before any user authorizer and cannot be
+    /// removed or overridden by [`Database::set_authorizer`].
+    pub fn set_policy_authorizer(&mut self, authorizer: Box<dyn Authorizer>) -> Result<()> {
+        let db = self.handle()?;
+        let user = self.take_authorizer_slots(db).and_then(|slots| slots.user);
+        self.install_authorizer_slots(db, Some(authorizer), user)
+    }
+
+    fn take_authorizer_slots(&mut self, db: *mut ffi::sqlite3) -> Option<Box<AuthorizerData>> {
+        // Disable first so no callback can observe the data while we take ownership of it.
         // SAFETY: a live connection; a NULL callback is the documented way to remove one.
         unsafe {
             ffi::sqlite3_set_authorizer(db, None, ptr::null_mut());
         }
-        if let Some(old) = self.authorizer_data.take() {
+        self.authorizer_data.take().map(|old| {
             // SAFETY: the pointer came from `Box::into_raw` below and SQLite no longer holds it.
-            drop(unsafe { Box::from_raw(old.cast::<AuthorizerData>()) });
+            unsafe { Box::from_raw(old.cast::<AuthorizerData>()) }
+        })
+    }
+
+    fn install_authorizer_slots(
+        &mut self,
+        db: *mut ffi::sqlite3,
+        policy: Option<Box<dyn Authorizer>>,
+        user: Option<Box<dyn Authorizer>>,
+    ) -> Result<()> {
+        if policy.is_none() && user.is_none() {
+            return Ok(());
         }
-        if let Some(authorizer) = authorizer {
-            let data = Box::into_raw(Box::new(AuthorizerData { authorizer })).cast::<c_void>();
-            // SAFETY: `data` is a live allocation and the trampoline only reads it during calls.
-            let result = unsafe { ffi::sqlite3_set_authorizer(db, Some(authorize), data) };
-            if result != ffi::SQLITE_OK {
-                // SAFETY: SQLite did not take ownership after a failure.
-                drop(unsafe { Box::from_raw(data.cast::<AuthorizerData>()) });
-                return Err(Error::from_db(db, result));
-            }
-            self.authorizer_data = Some(data);
+        let data = Box::into_raw(Box::new(AuthorizerData { policy, user })).cast::<c_void>();
+        // SAFETY: `data` is a live allocation and the trampoline only reads it during calls.
+        let result = unsafe { ffi::sqlite3_set_authorizer(db, Some(authorize), data) };
+        if result != ffi::SQLITE_OK {
+            // SAFETY: SQLite did not take ownership after a failure.
+            drop(unsafe { Box::from_raw(data.cast::<AuthorizerData>()) });
+            return Err(Error::from_db(db, result));
         }
+        self.authorizer_data = Some(data);
         Ok(())
     }
 
-    /// Release the authorizer and every user-data block at close time.
+    /// Release the authorizer and every user-data block after the connection has closed.
     pub(crate) fn drop_authorizer(&mut self) {
         let Some(data) = self.authorizer_data.take() else {
             return;
@@ -219,7 +249,7 @@ impl Database {
                 ffi::sqlite3_set_authorizer(connection.handle(), None, ptr::null_mut());
             }
         }
-        // SAFETY: the pointer came from `Box::into_raw` in `set_authorizer`.
+        // SAFETY: the pointer came from `Box::into_raw` in `install_authorizer_slots`.
         drop(unsafe { Box::from_raw(data.cast::<AuthorizerData>()) });
     }
 }
@@ -381,13 +411,28 @@ unsafe extern "C" fn authorize(
         let arg2 = text_pointer(arg2);
         let database = text_pointer(database);
         let trigger = text_pointer(trigger);
-        data.authorizer.authorize(
-            action,
-            arg1.as_deref(),
-            arg2.as_deref(),
-            database.as_deref(),
-            trigger.as_deref(),
-        )
+        if let Some(policy) = data.policy.as_mut() {
+            let code = policy.authorize(
+                action,
+                arg1.as_deref(),
+                arg2.as_deref(),
+                database.as_deref(),
+                trigger.as_deref(),
+            );
+            if code != ffi::SQLITE_OK {
+                return code;
+            }
+        }
+        if let Some(user) = data.user.as_mut() {
+            return user.authorize(
+                action,
+                arg1.as_deref(),
+                arg2.as_deref(),
+                database.as_deref(),
+                trigger.as_deref(),
+            );
+        }
+        ffi::SQLITE_OK
     }));
     match outcome {
         Ok(code) => code,

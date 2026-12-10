@@ -56,6 +56,7 @@ eq(typeof sqlite.Statement, "function", "Statement is a class");
 eq(sqlite.DatabaseSync, sqlite.Database, "DatabaseSync aliases Database");
 eq(sqlite.StatementSync, sqlite.Statement, "StatementSync aliases Statement");
 eq(Object.keys(sqlite.constants).length, 45, "45 constants");
+eq(Object.isFrozen(sqlite.constants), true, "constants is frozen");
 eq(sqlite.constants.SQLITE_RECURSIVE, 33, "SQLITE_RECURSIVE");
 eq(typeof sqlite.Session, "function", "Session is a class");
 eq(typeof sqlite.backup, "function", "backup is a function");
@@ -131,6 +132,56 @@ if (tooLarge !== undefined) {
 eq(db.prepare("SELECT ? AS v").get(null).v, null, "null binds NULL");
 eq(db.prepare("SELECT ? AS v").get(undefined).v, null, "undefined binds NULL");
 
+// TypedArray views (with byteOffset/byteLength), DataView, and SharedArrayBuffer
+{
+    const bindBlob = db.prepare("SELECT ? AS b");
+    const u16 = new Uint16Array([0x0102, 0x0304, 0x0506]);
+    const u16Sub = new Uint16Array(u16.buffer, 2, 1);
+    const u16Out = bindBlob.get(u16Sub).b;
+    eq(u16Out.byteLength, 2, "Uint16Array slice byteLength");
+    const u16Expected = new Uint8Array(u16.buffer, 2, 2);
+    eq(u16Out[0], u16Expected[0], "Uint16Array byte 0");
+    eq(u16Out[1], u16Expected[1], "Uint16Array byte 1");
+
+    const i32 = new Int32Array([0x11223344, 0x55667788]);
+    const i32Out = bindBlob.get(i32).b;
+    eq(i32Out.byteLength, 8, "Int32Array byteLength");
+
+    const f64 = new Float64Array([1.5]);
+    const f64Out = bindBlob.get(f64).b;
+    eq(f64Out.byteLength, 8, "Float64Array byteLength");
+
+    const dvBuf = new Uint8Array([10, 20, 30, 40, 50]).buffer;
+    const dv = new DataView(dvBuf, 1, 3);
+    const dvOut = bindBlob.get(dv).b;
+    eq(dvOut.byteLength, 3, "DataView byteLength");
+    eq(Array.from(dvOut).join(","), "20,30,40", "DataView bytes");
+
+    if (typeof SharedArrayBuffer === "function") {
+        const sab = new SharedArrayBuffer(4);
+        new Uint8Array(sab).set([7, 8, 9, 10]);
+        const sabOut = bindBlob.get(sab).b;
+        eq(Array.from(sabOut).join(","), "7,8,9,10", "SharedArrayBuffer bytes");
+        const sabView = new Uint16Array(sab, 2, 1);
+        const sabViewOut = bindBlob.get(sabView).b;
+        eq(Array.from(sabViewOut).join(","), "9,10", "TypedArray over SharedArrayBuffer");
+    }
+}
+
+// run() lastInsertRowid overflow check when readBigInts is false
+{
+    db.exec("CREATE TABLE big_id(id INTEGER PRIMARY KEY)");
+    const ins = db.prepare("INSERT INTO big_id(id) VALUES (?)");
+    throwsCode(
+        () => ins.run(9007199254740993n),
+        "ERR_OUT_OF_RANGE",
+        "run() throws ERR_OUT_OF_RANGE on unsafe lastInsertRowid",
+    );
+    ins.setReadBigInts(true);
+    eq(ins.run(9007199254740994n).lastInsertRowid, 9007199254740994n, "run() with readBigInts");
+    ins.close();
+}
+
 // ---------------------------------------------------------------------------------------------
 // Statement flags and metadata
 // ---------------------------------------------------------------------------------------------
@@ -196,6 +247,9 @@ record(!Buffer.isBuffer(bytes), "serialize is not a Buffer");
 const clone = new sqlite.Database(":memory:");
 clone.deserialize(bytes);
 eq(clone.prepare("SELECT COUNT(*) AS n FROM t").get().n, 1, "deserialize round trip");
+// Deserialized databases are resizeable and can grow on INSERT.
+clone.prepare("INSERT INTO t(name) VALUES (?)").run("x".repeat(16384));
+eq(clone.prepare("SELECT COUNT(*) AS n FROM t").get().n, 2, "deserialize supports growth");
 clone.close();
 
 const store = db.createTagStore(2);
@@ -241,6 +295,21 @@ if (thrown !== undefined) {
 }
 functions.function("type_of_arg", { useBigIntArguments: true }, (value) => typeof value);
 eq(functions.prepare("SELECT type_of_arg(42) AS v").get().v, "bigint", "useBigIntArguments");
+functions.function("unsafe_num", (value) => value);
+throwsCode(
+    () => functions.prepare("SELECT unsafe_num(9007199254740993)").get(),
+    "ERR_OUT_OF_RANGE",
+    "UDF throws ERR_OUT_OF_RANGE for unsafe integer without useBigIntArguments",
+);
+functions.function("dv_blob", () => {
+    const ab = new Uint8Array([1, 2, 3, 4]).buffer;
+    return new DataView(ab, 1, 2);
+});
+eq(
+    Array.from(functions.prepare("SELECT dv_blob() AS b").get().b).join(","),
+    "2,3",
+    "UDF returns DataView as BLOB",
+);
 functions.function("arg_count", { varargs: true }, (...args) => args.length);
 eq(functions.prepare("SELECT arg_count(1, 2, 3) AS v").get().v, 3, "varargs");
 
@@ -417,6 +486,12 @@ throwsCode(
 );
 closedExtensions.close();
 const extensions = new sqlite.Database(":memory:", { allowExtension: true });
+// allowExtension: true enables loading immediately (matching Node.js).
+throwsCode(
+    () => extensions.loadExtension("/definitely-not-a-real-extension.dylib"),
+    "ERR_LOAD_SQLITE_EXTENSION",
+    "missing extension immediately after allowExtension: true",
+);
 extensions.enableLoadExtension(true);
 throwsCode(
     () => extensions.loadExtension("/definitely-not-a-real-extension.dylib"),

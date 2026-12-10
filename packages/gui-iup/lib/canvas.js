@@ -9,7 +9,7 @@
 const ffi = require("onde:ffi");
 const { symbols } = require("./binding");
 const { open, attachEvent, addTeardownHook } = require("./events");
-const { parseColor, formatIupColor, mapCursor } = require("./css");
+const { parseColor, formatIupColor, mapCursor, unmapCursor } = require("./css");
 const { wrapElement, applyCommonOptions } = require("./widgets");
 
 // Reusable 1-element Int32 scratch buffers for IupDrawGet* out-parameters.
@@ -147,7 +147,13 @@ class DrawContext {
     }
 
     scale(sx, sy) {
-        symbols.IupDrawScale(this._handle, Number(sx) || 1, Number(sy) || 1);
+        const x = sx === null || sx === undefined || sx === "" ? 1 : Number(sx);
+        const y = sy === null || sy === undefined || sy === "" ? 1 : Number(sy);
+        symbols.IupDrawScale(
+            this._handle,
+            Number.isFinite(x) ? x : 1,
+            Number.isFinite(y) ? y : 1,
+        );
     }
 
     rotate(deg) {
@@ -305,7 +311,11 @@ class DrawContext {
             offsets[i] = Number(stops[i].offset) || 0;
         }
         // CSS 0deg = up, 90deg = right, 180deg = down; IUP angle = 90 - cssAngle.
-        const iupAngle = 90 - (Number(cssAngleDeg) || 180);
+        const deg =
+            cssAngleDeg === null || cssAngleDeg === undefined || cssAngleDeg === ""
+                ? 180
+                : Number(cssAngleDeg);
+        const iupAngle = 90 - (Number.isFinite(deg) ? deg : 180);
         symbols.gui_draw_linear_gradient_stops(
             this._handle,
             Math.round(x),
@@ -469,6 +479,7 @@ function canvas(options, kind = "canvas") {
     applyCommonOptions(el, opts);
 
     let drawHandler = typeof opts.onDraw === "function" ? opts.onDraw : null;
+    let beforePaintHook = typeof opts._beforePaint === "function" ? opts._beforePaint : null;
     let pointerDownHandler = typeof opts.onPointerDown === "function" ? opts.onPointerDown : null;
     let pointerUpHandler = typeof opts.onPointerUp === "function" ? opts.onPointerUp : null;
     let buttonHandler = typeof opts.onButton === "function" ? opts.onButton : null;
@@ -477,6 +488,10 @@ function canvas(options, kind = "canvas") {
     function paintNow() {
         dirty = false;
         if (el.destroyed || !drawHandler) return;
+        if (beforePaintHook) {
+            beforePaintHook();
+            if (el.destroyed) return;
+        }
         symbols.IupDrawBegin(handle);
         try {
             const { width, height } = queryCanvasSize(handle);
@@ -526,6 +541,13 @@ function canvas(options, kind = "canvas") {
     Object.defineProperties(el._raw, {
         redraw: { value: redraw, enumerable: false, configurable: true },
         paintNow: { value: paintNow, enumerable: false, configurable: true },
+        _setBeforePaint: {
+            value: (fn) => {
+                beforePaintHook = typeof fn === "function" ? fn : null;
+            },
+            enumerable: false,
+            configurable: true,
+        },
         measureText: {
             value: (text, font) => measureTextOnHandle(handle, text, font),
             enumerable: false,
@@ -575,8 +597,17 @@ function canvas(options, kind = "canvas") {
             enumerable: true,
             configurable: true,
         },
+        transparent: {
+            get: () => symbols.IupGetAttribute(handle, "_ONDE_TRANSPARENT") === "YES",
+            set: (val) => {
+                symbols.IupStoreAttribute(handle, "_ONDE_TRANSPARENT", val ? "YES" : null);
+                redraw();
+            },
+            enumerable: true,
+            configurable: true,
+        },
         cursor: {
-            get: () => symbols.IupGetAttribute(handle, "CURSOR") || "ARROW",
+            get: () => unmapCursor(symbols.IupGetAttribute(handle, "CURSOR")),
             set: (val) => {
                 symbols.IupStoreAttribute(handle, "CURSOR", mapCursor(val));
             },

@@ -50,7 +50,7 @@ child_process/04-env-cwd denied
 child_process/05-exec denied
 child_process/06-execfile denied
 child_process/07-kill denied
-child_process/08-spawn-error pass
+child_process/08-spawn-error denied
 child_process/09-fork denied
 child_process/10-stdio-ignore denied
 child_process/11-shell denied

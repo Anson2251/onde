@@ -9,6 +9,7 @@
 //! through the existing frozen `__ln_builtin_exports("util")` binding.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
@@ -82,6 +83,7 @@ impl Isolate {
         if self.finished {
             return self.exit.exit_code.get();
         }
+        self.engine.with_ctx(|ctx| clear_repl_globals(&ctx));
         self.finish(None).exit_code
     }
 
@@ -200,9 +202,9 @@ impl Isolate {
                         Some(t) => t.min(REPL_WAIT_SLICE),
                         None => REPL_WAIT_SLICE,
                     });
-                    let mut sources = std::mem::take(&mut *self.sources.borrow_mut());
+                    let mut sources = self.loop_sources.begin_wait();
                     let completions = self.reactor.wait(slice, &mut sources);
-                    self.sources.borrow_mut().absorb(sources);
+                    self.loop_sources.end_wait(sources);
                     for completion in completions {
                         self.driver.borrow_mut().push_completion(completion);
                     }
@@ -279,7 +281,7 @@ impl Isolate {
                         return Ok(SyncEval::Interrupted);
                     }
                     let caught = ln_engine::caught_from_value(&ctx, exc.clone());
-                    if ln_engine::is_incomplete_syntax_error(source, &caught) {
+                    if is_recoverable_incomplete(source, &caught) {
                         return Ok(SyncEval::Incomplete);
                     }
                     update_repl_global(&ctx, "_error", exc.clone());
@@ -295,7 +297,7 @@ impl Isolate {
                         return Ok(SyncEval::Interrupted);
                     }
                     let caught = ln_engine::caught_from_js_error(&ctx, other);
-                    if ln_engine::is_incomplete_syntax_error(source, &caught) {
+                    if is_recoverable_incomplete(source, &caught) {
                         return Ok(SyncEval::Incomplete);
                     }
                     Ok(SyncEval::Error(format!("Uncaught {}", caught.body())))
@@ -361,50 +363,248 @@ fn wrap_object_literal(engine: &ln_engine::Engine, source: &str) -> String {
     source.to_owned()
 }
 
-fn ensure_repl_globals(ctx: &js::Ctx<'_>) {
-    let globals = ctx.globals();
-    for name in ["_", "_error"] {
-        if !globals.contains_key(name).unwrap_or(true) {
-            let _ = define_repl_global(ctx, name, js::Value::new_undefined(ctx.clone()));
-        }
+/// QuickJS reports `"unexpected end of string"` for both template literals (which CAN continue
+/// across newlines) and single/double-quoted strings (which CANNOT unless ending with `\`).
+fn is_recoverable_incomplete(source: &str, caught: &CaughtError) -> bool {
+    if !ln_engine::is_incomplete_syntax_error(source, caught) {
+        return false;
     }
+    if caught.message == "unexpected end of string" && ends_in_unclosed_single_line_quote(source) {
+        return false;
+    }
+    true
 }
 
+/// True when `source` ends inside a single- or double-quoted string without a trailing `\` line
+/// continuation.
+fn ends_in_unclosed_single_line_quote(source: &str) -> bool {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum State {
+        Normal,
+        SingleQuote,
+        DoubleQuote,
+        Template,
+        LineComment,
+        BlockComment,
+    }
+    let mut state = State::Normal;
+    let mut escaped = false;
+    let chars: Vec<char> = source.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        let next = chars.get(i + 1).copied();
+        match state {
+            State::Normal => {
+                if ch == '/' && next == Some('/') {
+                    state = State::LineComment;
+                    i += 2;
+                    continue;
+                }
+                if ch == '/' && next == Some('*') {
+                    state = State::BlockComment;
+                    i += 2;
+                    continue;
+                }
+                match ch {
+                    '\'' => {
+                        state = State::SingleQuote;
+                        escaped = false;
+                    }
+                    '"' => {
+                        state = State::DoubleQuote;
+                        escaped = false;
+                    }
+                    '`' => {
+                        state = State::Template;
+                        escaped = false;
+                    }
+                    _ => {}
+                }
+            }
+            State::SingleQuote => {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '\'' || ch == '\n' {
+                    state = State::Normal;
+                }
+            }
+            State::DoubleQuote => {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' || ch == '\n' {
+                    state = State::Normal;
+                }
+            }
+            State::Template => {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '`' {
+                    state = State::Normal;
+                }
+            }
+            State::LineComment => {
+                if ch == '\n' {
+                    state = State::Normal;
+                }
+            }
+            State::BlockComment => {
+                if ch == '*' && next == Some('/') {
+                    state = State::Normal;
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    matches!(state, State::SingleQuote | State::DoubleQuote) && !escaped
+}
+
+/// Raw object-pointer identity of our managed `_` and `_error` getters for one live isolate.
+///
+/// Storing only raw pointer addresses (no `js::Persistent` handles) avoids GC reference cycles
+/// while letting `update_repl_global` detect whether user code assigned `_`/`_error` (triggering
+/// our setter, which replaces the accessor with a plain data property), deleted it, or installed
+/// a custom descriptor — matching Node.js REPL semantics without adding any property to
+/// `globalThis`.
+#[derive(Default, Clone, Copy)]
+struct ManagedReplGlobals {
+    underscore: Option<usize>,
+    error: Option<usize>,
+}
+
+thread_local! {
+    static MANAGED_REPL_GLOBALS: RefCell<HashMap<(usize, usize), ManagedReplGlobals>> =
+        RefCell::new(HashMap::new());
+}
+
+fn repl_global_key(ctx: &js::Ctx<'_>) -> (usize, usize) {
+    let ctx_ptr = ctx.as_raw().as_ptr() as usize;
+    // SAFETY: `ctx.globals()` is a live JS object; extracting its pointer identity only reads the
+    // tagged value union.
+    let global_ptr = unsafe { js::qjs::JS_VALUE_GET_PTR(ctx.globals().as_raw()) } as usize;
+    (ctx_ptr, global_ptr)
+}
+
+fn clear_repl_globals(ctx: &js::Ctx<'_>) {
+    let key = repl_global_key(ctx);
+    MANAGED_REPL_GLOBALS.with(|map| {
+        map.borrow_mut().remove(&key);
+    });
+}
+
+fn ensure_repl_globals(ctx: &js::Ctx<'_>) {
+    let key = repl_global_key(ctx);
+    let already_initialized = MANAGED_REPL_GLOBALS.with(|map| map.borrow().contains_key(&key));
+    if already_initialized {
+        return;
+    }
+    let globals = ctx.globals();
+    let mut state = ManagedReplGlobals::default();
+    if !globals.contains_key("_").unwrap_or(true) {
+        if let Ok(ptr) = define_repl_global(ctx, "_", js::Value::new_undefined(ctx.clone())) {
+            state.underscore = Some(ptr);
+        }
+    }
+    if !globals.contains_key("_error").unwrap_or(true) {
+        if let Ok(ptr) = define_repl_global(ctx, "_error", js::Value::new_undefined(ctx.clone())) {
+            state.error = Some(ptr);
+        }
+    }
+    MANAGED_REPL_GLOBALS.with(|map| {
+        map.borrow_mut().insert(key, state);
+    });
+}
+
+/// Install a managed non-enumerable, configurable accessor on `globalThis[name]`.
+///
+/// Reading returns `value`; any user assignment invokes `set`, which converts the property into a
+/// normal writable data property so subsequent REPL turns stop overwriting it.
 fn define_repl_global<'js>(
     ctx: &js::Ctx<'js>,
     name: &str,
     value: js::Value<'js>,
-) -> js::Result<()> {
-    let object_ctor: js::Object = ctx.globals().get("Object")?;
-    let define_prop: js::Function = object_ctor.get("defineProperty")?;
-    let desc = js::Object::new(ctx.clone())?;
-    desc.set("value", value)?;
-    desc.set("writable", true)?;
-    desc.set("enumerable", false)?;
-    desc.set("configurable", true)?;
-    let _: js::Value = define_prop.call((ctx.globals(), name, desc))?;
-    Ok(())
+) -> js::Result<usize> {
+    const INSTALLER: &str = "(function(target, name, value) {\
+        function get() { return value; }\
+        function set(next) {\
+            Object.defineProperty(target, name, {\
+                value: next,\
+                writable: true,\
+                enumerable: false,\
+                configurable: true,\
+            });\
+        }\
+        Object.defineProperty(target, name, {\
+            get,\
+            set,\
+            enumerable: false,\
+            configurable: true,\
+        });\
+        return get;\
+    })";
+    let installer: js::Function = ctx.eval(INSTALLER)?;
+    let getter: js::Value = installer.call((ctx.globals(), name, value))?;
+    // SAFETY: `getter` is a freshly created JS function object.
+    Ok(unsafe { js::qjs::JS_VALUE_GET_PTR(getter.as_raw()) } as usize)
 }
 
 fn update_repl_global<'js>(ctx: &js::Ctx<'js>, name: &str, value: js::Value<'js>) {
-    let res: js::Result<()> = (|| {
+    let key = repl_global_key(ctx);
+    let expected = MANAGED_REPL_GLOBALS.with(|map| {
+        let borrowed = map.borrow();
+        let entry = borrowed.get(&key)?;
+        match name {
+            "_" => entry.underscore,
+            "_error" => entry.error,
+            _ => None,
+        }
+    });
+    let Some(expected_ptr) = expected else {
+        return;
+    };
+
+    let res: js::Result<Option<usize>> = (|| {
         let object_ctor: js::Object = ctx.globals().get("Object")?;
         let get_desc: js::Function = object_ctor.get("getOwnPropertyDescriptor")?;
         let desc: js::Value = get_desc.call((ctx.globals(), name))?;
-        if let Some(obj) = desc.as_object() {
-            let writable: Option<bool> = obj.get("writable").ok();
-            let has_get = obj.contains_key("get").unwrap_or(false);
-            let has_set = obj.contains_key("set").unwrap_or(false);
-            if writable == Some(true) && !has_get && !has_set {
-                ctx.globals().set(name, value)?;
-            }
-        } else {
-            define_repl_global(ctx, name, value)?;
+        let Some(obj) = desc.as_object() else {
+            return Ok(None);
+        };
+        let get_val: js::Value = obj.get("get")?;
+        if !get_val.is_object() {
+            return Ok(None);
         }
-        Ok(())
+        // SAFETY: `get_val` is confirmed to be a JS object (function).
+        let current_ptr = unsafe { js::qjs::JS_VALUE_GET_PTR(get_val.as_raw()) } as usize;
+        if current_ptr != expected_ptr {
+            return Ok(None);
+        }
+        define_repl_global(ctx, name, value).map(Some)
     })();
-    if res.is_err() {
-        let _ = ctx.catch();
+
+    match res {
+        Ok(new_ptr) => {
+            MANAGED_REPL_GLOBALS.with(|map| {
+                if let Some(entry) = map.borrow_mut().get_mut(&key) {
+                    match name {
+                        "_" => entry.underscore = new_ptr,
+                        "_error" => entry.error = new_ptr,
+                        _ => {}
+                    }
+                }
+            });
+        }
+        Err(_) => {
+            let _ = ctx.catch();
+        }
     }
 }
 
@@ -542,6 +742,96 @@ mod tests {
                 .unwrap(),
             ReplTurn::Value("'bad'".to_owned())
         );
+        assert_eq!(iso.shutdown_repl(), 0);
+    }
+
+    #[test]
+    fn underscore_and_error_respect_user_assignment() {
+        let mut iso = repl_isolate();
+        assert_eq!(
+            iso.eval_repl("10 + 5", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("15".to_owned())
+        );
+        assert_eq!(
+            iso.eval_repl("_", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("15".to_owned())
+        );
+
+        // Explicit user assignment latches `_` off for subsequent turns.
+        assert_eq!(
+            iso.eval_repl("_ = 999", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Value("999".to_owned())
+        );
+        assert_eq!(
+            iso.eval_repl("1 + 1", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("2".to_owned())
+        );
+        assert_eq!(
+            iso.eval_repl("_", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("999".to_owned())
+        );
+
+        // `_error` still updates independently until user assigns it.
+        assert!(matches!(
+            iso.eval_repl("throw new Error('first')", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Error(_)
+        ));
+        assert_eq!(
+            iso.eval_repl("_error.message", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Value("'first'".to_owned())
+        );
+        assert_eq!(
+            iso.eval_repl("_error = 'mine'", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Value("'mine'".to_owned())
+        );
+        assert!(matches!(
+            iso.eval_repl("throw new Error('second')", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Error(_)
+        ));
+        assert_eq!(
+            iso.eval_repl("_error", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("'mine'".to_owned())
+        );
+        assert_eq!(iso.shutdown_repl(), 0);
+
+        // Fresh isolate (as after `.clear`) resumes updating `_` and `_error`.
+        let mut fresh = repl_isolate();
+        assert_eq!(
+            fresh
+                .eval_repl("3 + 4", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Value("7".to_owned())
+        );
+        assert_eq!(
+            fresh.eval_repl("_", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("7".to_owned())
+        );
+        assert_eq!(fresh.shutdown_repl(), 0);
+    }
+
+    #[test]
+    fn unclosed_single_or_double_quote_errors_immediately() {
+        let mut iso = repl_isolate();
+        for bad in ["'unclosed", "\"unclosed", "'escaped quote \\'"] {
+            let turn = iso.eval_repl(bad, ReplEvalOptions::default()).unwrap();
+            assert!(
+                matches!(turn, ReplTurn::Error(ref msg) if msg.contains("SyntaxError")),
+                "expected immediate SyntaxError for {bad:?}, got {turn:?}"
+            );
+        }
+        // Line continuation with trailing `\` and template literals remain Incomplete.
+        for cont in ["'line1 \\", "\"line1 \\", "`template"] {
+            assert_eq!(
+                iso.eval_repl(cont, ReplEvalOptions::default()).unwrap(),
+                ReplTurn::Incomplete,
+                "expected Incomplete for {cont:?}"
+            );
+        }
         assert_eq!(iso.shutdown_repl(), 0);
     }
 

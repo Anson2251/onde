@@ -28,7 +28,10 @@ pub struct Closure {
 }
 
 /// The host's callback body: one decoded call, one value back.
-type CallbackBody = Box<dyn FnMut(&[Value]) -> Value>;
+///
+/// Uses `Fn` (not `FnMut`) because a callback may re-enter C and invoke the same closure
+/// recursively; shared `&ClosureCtx` references across nested trampolines avoid aliasing UB.
+type CallbackBody = Box<dyn Fn(&[Value]) -> Value>;
 
 struct ClosureCtx {
     /// The isolate's type table. The closure keeps it alive for its own lifetime, so a callback
@@ -122,14 +125,14 @@ impl Closure {
             ));
         }
 
-        let mut ctx = Box::new(ClosureCtx {
+        let ctx = Box::new(ClosureCtx {
             table,
             arg_entries,
             ret_entry,
             callback,
             thread: std::thread::current().id(),
         });
-        let user_data = &mut *ctx as *mut ClosureCtx as *mut c_void;
+        let user_data = &*ctx as *const ClosureCtx as *mut c_void;
         let status =
             unsafe { raw::ffi_prep_closure_loc(closure, &mut *cif, trampoline, user_data, code) };
         if status != raw::FFI_OK {
@@ -168,7 +171,7 @@ unsafe extern "C" fn trampoline(
     if user.is_null() {
         return;
     }
-    let ctx = &mut *(user as *mut ClosureCtx);
+    let ctx = &*(user as *const ClosureCtx);
     if args.is_null() {
         return;
     }
@@ -176,7 +179,12 @@ unsafe extern "C" fn trampoline(
         // Never enter the engine from a foreign thread. A zeroed return keeps the ABI valid and
         // the isolate untouched; the plan refuses `threadsafe: true` for the same reason.
         if !ret.is_null() && ctx.ret_entry.bytes > 0 {
-            std::ptr::write_bytes(ret as *mut u8, 0, ctx.ret_entry.bytes);
+            let clear_bytes = if matches!(ctx.ret_entry.ty, Type::Int { .. }) {
+                ctx.ret_entry.bytes.max(std::mem::size_of::<raw::ffi_arg>())
+            } else {
+                ctx.ret_entry.bytes
+            };
+            std::ptr::write_bytes(ret as *mut u8, 0, clear_bytes);
         }
         return;
     }

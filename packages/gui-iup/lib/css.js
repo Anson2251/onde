@@ -451,10 +451,25 @@ function parseBorderShorthand(raw, currentColor) {
     return { width, style, color };
 }
 
+const IUP_TO_CSS_CURSOR = Object.freeze({
+    ARROW: "default",
+    HAND: "pointer",
+    IBEAM: "text",
+    MOVE: "move",
+    CROSS: "crosshair",
+    NO: "not-allowed",
+});
+
 function mapCursor(cssCursor) {
     if (!cssCursor) return "ARROW";
     const key = String(cssCursor).trim().toLowerCase();
     return CURSOR_MAP[key] || "ARROW";
+}
+
+function unmapCursor(iupCursor) {
+    if (!iupCursor) return "default";
+    const key = String(iupCursor).trim().toUpperCase();
+    return IUP_TO_CSS_CURSOR[key] || String(iupCursor).trim().toLowerCase();
 }
 
 function buildIupFont({ fontFamily, fontSize, fontWeight, fontStyle }) {
@@ -627,7 +642,11 @@ function parseDeclarationList(block) {
         if (prop.startsWith("--")) {
             customProps[prop] = val;
         } else {
-            declarations[normalizePropName(prop.toLowerCase())] = val;
+            const norm = normalizePropName(prop.toLowerCase());
+            if (Object.prototype.hasOwnProperty.call(declarations, norm)) {
+                delete declarations[norm];
+            }
+            declarations[norm] = val;
         }
     }
     return { declarations, customProps };
@@ -795,6 +814,7 @@ function wrapStyleTarget(target, notify) {
                     if (typeof prop === "symbol") return Reflect.set(t, prop, value);
                     const k = normalizePropName(prop);
                     if (Object.is(t[k], value)) return true;
+                    if (k === "background" || k === "backgroundColor") delete t[k];
                     t[k] = value;
                     notify();
                     return true;
@@ -839,6 +859,7 @@ function wrapStyleTarget(target, notify) {
                 return true;
             }
             if (Object.is(t[k], value)) return true;
+            if (k === "background" || k === "backgroundColor") delete t[k];
             t[k] = value;
             notify();
             return true;
@@ -924,41 +945,54 @@ function matchesPseudoList(pseudos, state) {
     return true;
 }
 
-function applySheetRules(sheet, ctx, declOut, customOut, stateInfo) {
-    if (!sheet || !sheet.rules) return;
-    const matched = [];
-    for (const rule of sheet.rules) {
-        if (rule.media === "dark" && !ctx.isDark) continue;
-        if (rule.media === "light" && ctx.isDark) continue;
-        if (rule.id !== null && rule.id !== ctx.name) continue;
-        let classesOk = true;
-        for (const cls of rule.classes) {
-            if (!ctx.classSet.has(cls)) {
-                classesOk = false;
-                break;
-            }
-        }
-        if (!classesOk) continue;
-        if (!matchesPseudoList(rule.pseudos, ctx.state)) continue;
-        matched.push(rule);
-    }
-    matched.sort(
-        (a, b) =>
-            a.pseudoRank - b.pseudoRank ||
-            a.idCount - b.idCount ||
-            a.classCount - b.classCount ||
-            a.typeCount - b.typeCount ||
-            a.pseudoCount - b.pseudoCount ||
-            a.order - b.order,
-    );
-    for (const rule of matched) {
-        if (rule.pseudos.includes("focus")) stateInfo.hasExplicitFocusRule = true;
-        Object.assign(customOut, rule.customProps);
-        Object.assign(declOut, rule.declarations);
+function recordDeclaration(declOut, bgOps, key, val) {
+    declOut[key] = val;
+    if (key === "background" || key === "backgroundColor") {
+        bgOps.push({ prop: key, value: val });
     }
 }
 
-function applyStyleObject(obj, state, declOut, customOut, stateInfo) {
+function applySheets(sheets, ctx, declOut, customOut, stateInfo, bgOps) {
+    const matched = [];
+    for (let sheetOrder = 0; sheetOrder < sheets.length; sheetOrder++) {
+        const sheet = sheets[sheetOrder];
+        if (!sheet || !sheet.rules) continue;
+        for (const rule of sheet.rules) {
+            if (rule.media === "dark" && !ctx.isDark) continue;
+            if (rule.media === "light" && ctx.isDark) continue;
+            if (rule.id !== null && rule.id !== ctx.name) continue;
+            let classesOk = true;
+            for (const cls of rule.classes) {
+                if (!ctx.classSet.has(cls)) {
+                    classesOk = false;
+                    break;
+                }
+            }
+            if (!classesOk) continue;
+            if (!matchesPseudoList(rule.pseudos, ctx.state)) continue;
+            matched.push({ rule, sheetOrder });
+        }
+    }
+    matched.sort(
+        (a, b) =>
+            a.rule.pseudoRank - b.rule.pseudoRank ||
+            a.rule.idCount - b.rule.idCount ||
+            a.rule.classCount - b.rule.classCount ||
+            a.rule.typeCount - b.rule.typeCount ||
+            a.rule.pseudoCount - b.rule.pseudoCount ||
+            a.sheetOrder - b.sheetOrder ||
+            a.rule.order - b.rule.order,
+    );
+    for (const { rule } of matched) {
+        if (rule.pseudos.includes("focus")) stateInfo.hasExplicitFocusRule = true;
+        Object.assign(customOut, rule.customProps);
+        for (const key of Object.keys(rule.declarations)) {
+            recordDeclaration(declOut, bgOps, key, rule.declarations[key]);
+        }
+    }
+}
+
+function applyStyleObject(obj, state, declOut, customOut, stateInfo, bgOps) {
     const raw = unwrapStyleRaw(obj);
     if (!raw || typeof raw !== "object") return;
 
@@ -980,7 +1014,7 @@ function applyStyleObject(obj, state, declOut, customOut, stateInfo) {
         } else if (key.startsWith("--")) {
             customOut[key] = String(val);
         } else {
-            declOut[normalizePropName(key)] = val;
+            recordDeclaration(declOut, bgOps, normalizePropName(key), val);
         }
     }
 
@@ -994,7 +1028,7 @@ function applyStyleObject(obj, state, declOut, customOut, stateInfo) {
             if (subKey.startsWith("--")) {
                 customOut[subKey] = String(subVal);
             } else {
-                declOut[normalizePropName(subKey)] = subVal;
+                recordDeclaration(declOut, bgOps, normalizePropName(subKey), subVal);
             }
         }
     }
@@ -1006,26 +1040,30 @@ function computeSurfaceStyle({ name, className, state, styleLayers, localSheet, 
         typeof className === "string" ? className.trim().split(/\s+/).filter(Boolean) : [],
     );
     const decls = {};
+    const bgOps = [];
     const elementVars = {};
     const stateInfo = { hasExplicitFocusRule: false };
 
     const ctx = { name: name || "", classSet, state, isDark };
 
-    // 1. Global theme stylesheets
+    // 1 & 2. Global theme stylesheets + local per-surface stylesheet sorted globally by
+    // (specificity, sheetOrder, ruleOrder).
+    const allSheets = [];
     const globalSheets = theme ? theme._sheets : [];
     for (const sheet of globalSheets) {
-        applySheetRules(sheet, ctx, decls, elementVars, stateInfo);
+        if (sheet) allSheets.push(sheet);
     }
-
-    // 2. Local per-surface stylesheet
     if (localSheet) {
-        applySheetRules(localSheet, ctx, decls, elementVars, stateInfo);
+        allSheets.push(localSheet);
+    }
+    if (allSheets.length > 0) {
+        applySheets(allSheets, ctx, decls, elementVars, stateInfo, bgOps);
     }
 
     // 3. Per-surface style layers (plain, reactive, inline string, or array)
     for (const layer of styleLayers) {
         if (!layer) continue;
-        applyStyleObject(layer, state, decls, elementVars, stateInfo);
+        applyStyleObject(layer, state, decls, elementVars, stateInfo, bgOps);
     }
 
     // Build variable lookup closure (element -> app overrides -> local :root -> global :root -> --sys-*)
@@ -1060,15 +1098,18 @@ function computeSurfaceStyle({ name, className, state, styleLayers, localSheet, 
     const fgColor =
         parseColor(getVal("color", "var(--sys-fg)")) || { r: 0, g: 0, b: 0, a: 255 };
 
-    // Background (`background` takes precedence over `backgroundColor` when present)
+    // Background: replay `background` and `backgroundColor` in cascade/declaration order.
     let background = { type: "solid", color: { r: 0, g: 0, b: 0, a: 0 } };
-    if (decls.backgroundColor !== undefined) {
-        const bgc = parseColor(getVal("backgroundColor"), fgColor);
-        if (bgc) background = { type: "solid", color: bgc };
-    }
-    if (decls.background !== undefined) {
-        const parsedBg = parseBackground(getVal("background"), fgColor);
-        if (parsedBg) background = parsedBg;
+    for (const entry of bgOps) {
+        const resolvedVal =
+            typeof entry.value === "string" ? resolveVars(entry.value, lookupVar) : entry.value;
+        if (entry.prop === "backgroundColor") {
+            const bgc = parseColor(resolvedVal, fgColor);
+            if (bgc) background = { type: "solid", color: bgc };
+        } else {
+            const parsedBg = parseBackground(resolvedVal, fgColor);
+            if (parsedBg) background = parsedBg;
+        }
     }
 
     // Opacity
@@ -1122,6 +1163,12 @@ function computeSurfaceStyle({ name, className, state, styleLayers, localSheet, 
     if (decls.outlineOffset !== undefined) {
         const off = parseLength(getVal("outlineOffset"));
         if (off !== null) outline.offset = off;
+    }
+    if (outline.style !== "none" && outline.width === 0 && decls.outlineWidth === undefined) {
+        outline.width = 1;
+    }
+    if (outline.width > 0 && outline.style !== "none" && !outline.color) {
+        outline.color = { ...fgColor };
     }
 
     // Padding
@@ -1203,6 +1250,7 @@ module.exports = {
     parseBackground,
     parseBorderShorthand,
     mapCursor,
+    unmapCursor,
     buildIupFont,
     resolveVars,
     parseInlineCss,

@@ -4,8 +4,8 @@
 //! the first `process.on("SIG…")`, and one reserved completion id that wakes the loop. The service
 //! parks numbers and sends a completion from its pool thread; nothing else crosses (H1).
 //!
-//! Signals deliberately hold no loop ref: `process.on("SIGINT")` alone does not keep a Node process
-//! alive, and matching that costs nothing here.
+//! The bridge holds one loop ref while at least one signal listener is installed, matching Node's
+//! signal watcher (and releasing it when the last listener is removed or on shutdown).
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -69,9 +69,10 @@ impl SignalBridge {
             return Ok(());
         }
         if on {
-            if self.subscribed.borrow_mut().insert(number) {
+            if !self.subscribed.borrow().contains(&number) {
                 let service = self.service()?;
                 service.subscribe(number)?;
+                self.subscribed.borrow_mut().insert(number);
                 self.take_ref();
             }
         } else if self.subscribed.borrow_mut().remove(&number) {

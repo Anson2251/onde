@@ -36,7 +36,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use ln_engine::{js, CaughtError, Engine};
 use ln_sched::ErrorInfo;
@@ -88,6 +88,10 @@ pub(crate) struct AsyncTracker {
     async_stacks: Cell<bool>,
     /// id -> creation site, recorded only while `async_stacks` is on.
     frames: RefCell<HashMap<i64, Frame>>,
+    /// Lazily created `FinalizationRegistry` that evicts `frames` entries when tracked promises
+    /// are collected, even when `node:async_hooks` was never imported. Cleared in `forget_dispatch`
+    /// before the engine drops.
+    frame_finalizer: RefCell<Option<js::Persistent<js::Object<'static>>>>,
     /// True once the engine hooks are installed (see `start_tracking`).
     started: Cell<bool>,
     /// Previous `current` for each async-function body currently on the stack. Node runs an
@@ -109,11 +113,16 @@ pub(crate) fn install_engine_hooks(engine: &Rc<Engine>, tracker: &Rc<AsyncTracke
     // runner, which knows the tag the job carries.
     {
         let tracker = tracker.clone();
-        let engine_ref = engine.clone();
+        // Weak reference breaks the Engine -> Runtime -> promise_hook -> Engine cycle so
+        // `Engine::drop` runs deterministically on isolate shutdown.
+        let engine_ref: Weak<Engine> = Rc::downgrade(engine);
         engine.set_promise_hook(move |ctx, kind, promise, parent| {
             if !tracker.is_started() {
                 return;
             }
+            let Some(engine_ref) = engine_ref.upgrade() else {
+                return;
+            };
             match kind {
                 js::promise::PromiseHookType::Init => {
                     tracker.promise_init(&ctx, &engine_ref, &promise, &parent);
@@ -152,6 +161,7 @@ impl AsyncTracker {
             inits: Cell::new(0),
             async_stacks: Cell::new(false),
             frames: RefCell::new(HashMap::new()),
+            frame_finalizer: RefCell::new(None),
             async_scope: RefCell::new(Vec::new()),
             started: Cell::new(false),
         })
@@ -167,11 +177,13 @@ impl AsyncTracker {
         self.wants.set(mask);
     }
 
-    /// Release the pinned dispatcher. Called from `Isolate::drop`, before the engine is dropped:
-    /// a persistent value outliving its runtime aborts the process when the runtime frees.
+    /// Release the pinned dispatcher and frame finalizer. Called from `Isolate::drop`, before the
+    /// engine is dropped: a persistent value outliving its runtime aborts the process when the
+    /// runtime frees.
     pub(crate) fn forget_dispatch(&self) {
         // Dropping the `Persistent` is what releases the reference in the engine.
         self.dispatch.borrow_mut().take();
+        self.frame_finalizer.borrow_mut().take();
     }
 
     /// True when a kind is subscribed. Used by callers to skip building arguments.
@@ -181,6 +193,11 @@ impl AsyncTracker {
 
     pub(crate) fn inits(&self) -> u64 {
         self.inits.get()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn frames_len(&self) -> usize {
+        self.frames.borrow().len()
     }
 
     /// Begin minting ids and tracking the execution context. Called when `node:async_hooks` is
@@ -297,7 +314,7 @@ impl AsyncTracker {
     /// exactly Node's rule, and it is what makes `triggerAsyncId()` inside a `then` callback point
     /// at the promise whose reaction it is.
     pub(crate) fn promise_init<'js>(
-        &self,
+        self: &Rc<Self>,
         ctx: &js::Ctx<'js>,
         engine: &Engine,
         promise: &js::Value<'js>,
@@ -326,11 +343,51 @@ impl AsyncTracker {
                 // not user frames.
                 if text.contains(" (") && !text.contains("<onde:") {
                     self.frames.borrow_mut().insert(id, Frame { text, trigger });
+                    self.register_frame_finalizer(ctx, promise, id);
                 }
             }
         }
         self.emit(ctx, EVENT_INIT, id, trigger, "PROMISE", promise.clone());
         id
+    }
+
+    /// Register `promise` in the internal `FinalizationRegistry` so its `--async-stack-traces`
+    /// frame entry is evicted when the promise is garbage-collected.
+    fn register_frame_finalizer<'js>(
+        self: &Rc<Self>,
+        ctx: &js::Ctx<'js>,
+        promise: &js::Value<'js>,
+        id: i64,
+    ) {
+        let result: js::Result<()> = (|| {
+            let persistent = {
+                let mut slot = self.frame_finalizer.borrow_mut();
+                if slot.is_none() {
+                    let ctor: js::function::Constructor =
+                        ctx.globals().get("FinalizationRegistry")?;
+                    let weak = Rc::downgrade(self);
+                    let callback = js::Function::new(ctx.clone(), move |evict_id: f64| {
+                        if let Some(tracker) = weak.upgrade() {
+                            tracker.frames.borrow_mut().remove(&(evict_id as i64));
+                        }
+                    })?;
+                    let registry: js::Object = ctor.construct((callback,))?;
+                    *slot = Some(js::Persistent::save(ctx, registry));
+                }
+                slot.as_ref().expect("just installed").clone()
+            };
+            let registry = persistent.restore(ctx)?;
+            let register: js::Function = registry.get("register")?;
+            register.call::<_, ()>((
+                js::function::This(registry.clone()),
+                promise.clone(),
+                id as f64,
+            ))?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = ctx.catch();
+        }
     }
 
     /// Emit `promiseResolve` for a settled promise.
@@ -386,6 +443,7 @@ impl AsyncTracker {
     /// Emit `destroy` for a resource that has finished or was collected.
     pub(crate) fn destroy(&self, ctx: &js::Ctx<'_>, id: i64) {
         if id > 0 {
+            self.frames.borrow_mut().remove(&id);
             self.emit(
                 ctx,
                 EVENT_DESTROY,

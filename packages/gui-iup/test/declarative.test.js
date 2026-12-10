@@ -320,12 +320,160 @@ async function testExtendedDeclarativeWidgets() {
     dbRef.current.set("RESTORE", null);
     dm.update(renderDetach(2));
     dm.destroy();
+    gui.close();
+}
+
+async function testRound1Regressions() {
+    // 1. MVU dropped props reset non-inheritable box spacing and dialog minSize/maxSize/shrink
+    const vboxRef = { current: null };
+    const mboxRef = { current: null };
+    const m = gui.mount(
+        h.dialog(
+            {
+                title: "Drop Props",
+                minSize: "500x400",
+                maxSize: "900x700",
+                shrink: true,
+            },
+            [
+                h.vbox({ ref: vboxRef, margin: "12x12", gap: 10 }, [
+                    h.multiBox({ ref: mboxRef, margin: "6x6", gapHoriz: 8, gapVert: 4 }, [
+                        h.label("A"),
+                    ]),
+                ]),
+            ],
+        ),
+    );
+    assert.strictEqual(vboxRef.current.get("NMARGIN"), "12x12");
+    assert.strictEqual(vboxRef.current.get("NGAP"), "10");
+    assert.strictEqual(mboxRef.current.get("NMARGIN"), "6x6");
+    assert.strictEqual(mboxRef.current.get("NGAPHORIZ"), "8");
+    assert.strictEqual(mboxRef.current.get("NGAPVERT"), "4");
+    assert.deepStrictEqual(m.root._raw.explicitMinSize, [500, 400]);
+    assert.strictEqual(m.root._raw.explicitMaxSize, "900x700");
+    assert.strictEqual(m.root._raw.allowShrink, true);
+    assert.strictEqual(m.root.get("_ONDE_EXPLICIT_MINSIZE"), "500x400");
+
+    // Drop all those props
+    m.update(
+        h.dialog({ title: "Drop Props" }, [
+            h.vbox({ ref: vboxRef }, [h.multiBox({ ref: mboxRef }, [h.label("A")])]),
+        ]),
+    );
+    assert.notStrictEqual(vboxRef.current.get("NMARGIN"), "12x12");
+    assert.notStrictEqual(vboxRef.current.get("NGAP"), "10");
+    assert.notStrictEqual(mboxRef.current.get("NMARGIN"), "6x6");
+    assert.notStrictEqual(mboxRef.current.get("NGAPHORIZ"), "8");
+    assert.notStrictEqual(mboxRef.current.get("NGAPVERT"), "4");
+    assert.strictEqual(m.root._raw.explicitMinSize, null);
+    assert.strictEqual(m.root._raw.explicitMaxSize, null);
+    assert.strictEqual(m.root._raw.allowShrink, false);
+    assert.notStrictEqual(m.root.get("_ONDE_EXPLICIT_MINSIZE"), "500x400");
+    m.destroy();
+
+    // 2. Declarative h.dialog child-count transitions: 0 -> 1 -> 3 -> 1 -> 0
+    const dm = gui.mount(h.dialog({ title: "Child Transitions" }, []));
+    const dlgH = dm.root.handle;
+    assert.strictEqual(symbols.IupGetChildCount(dlgH), 1);
+    const wrapperH = symbols.IupGetChild(dlgH, 0);
+    assert.strictEqual(symbols.IupGetChildCount(wrapperH), 0);
+
+    // 0 -> 1
+    dm.update(h.dialog({ title: "Child Transitions" }, [h.label("One", { key: "1" })]));
+    assert.strictEqual(symbols.IupGetChildCount(dlgH), 1);
+    assert.strictEqual(symbols.IupGetChildCount(wrapperH), 1);
+
+    // 1 -> 3
+    dm.update(
+        h.dialog({ title: "Child Transitions" }, [
+            h.label("One", { key: "1" }),
+            h.label("Two", { key: "2" }),
+            h.label("Three", { key: "3" }),
+        ]),
+    );
+    assert.strictEqual(symbols.IupGetChildCount(dlgH), 1);
+    assert.strictEqual(symbols.IupGetChildCount(wrapperH), 3);
+
+    // 3 -> 1
+    dm.update(h.dialog({ title: "Child Transitions" }, [h.label("Two", { key: "2" })]));
+    assert.strictEqual(symbols.IupGetChildCount(dlgH), 1);
+    assert.strictEqual(symbols.IupGetChildCount(wrapperH), 1);
+    assert.strictEqual(symbols.IupGetAttribute(symbols.IupGetChild(wrapperH, 0), "TITLE"), "Two");
+
+    // 1 -> 0
+    dm.update(h.dialog({ title: "Child Transitions" }, []));
+    assert.strictEqual(symbols.IupGetChildCount(dlgH), 1);
+    assert.strictEqual(symbols.IupGetChildCount(wrapperH), 0);
+    dm.destroy();
+
+    // 3. h("surface", props, "Text") string-child folding
+    const surfVNode = h("surface", { className: "btn" }, "Folded Surface");
+    assert.strictEqual(surfVNode.props.text, "Folded Surface");
+    assert.strictEqual(surfVNode.children.length, 0);
+    const surfMount = gui.mount(h.dialog({ title: "Surf Fold" }, [surfVNode]));
+    const surfWrapper = symbols.IupGetChild(surfMount.root.handle, 0);
+    const surfH = symbols.IupGetChild(surfWrapper, 0);
+    const surfEl = require("../lib/events").state.byHandle.get(
+        require("../lib/events").handleKey(surfH),
+    );
+    assert.strictEqual(surfEl.text, "Folded Surface");
+    surfMount.destroy();
+
+    // 4. Factory ctx.index() returns target index during init() and initial view()
+    const seenInit = [];
+    const seenView = [];
+    const IndexedFactory = gui.factory({
+        key: (d) => d.id,
+        init(data, ctx) {
+            seenInit.push({ id: data.id, index: ctx.index() });
+            return { ...data, initIdx: ctx.index() };
+        },
+        view(state, ctx) {
+            seenView.push({ id: state.id, index: ctx.index() });
+            return h.label(`${state.id}@${ctx.index()}`);
+        },
+    });
+    const inst = IndexedFactory.mount();
+    inst.push({ id: "a" }, { id: "b" });
+    inst.insert(1, { id: "mid" });
+    inst.unshift({ id: "u0" }, { id: "u1" });
+    inst.sync([
+        { id: "u0" },
+        { id: "syncNew" },
+        { id: "a" },
+    ]);
+
+    assert.deepStrictEqual(seenInit, [
+        { id: "a", index: 0 },
+        { id: "b", index: 1 },
+        { id: "mid", index: 1 },
+        { id: "u0", index: 0 },
+        { id: "u1", index: 1 },
+        { id: "u0", index: 0 },
+        { id: "syncNew", index: 1 },
+        { id: "a", index: 2 },
+    ]);
+    assert.deepStrictEqual(seenView.slice(0, 5), [
+        { id: "a", index: 0 },
+        { id: "b", index: 1 },
+        { id: "mid", index: 1 },
+        { id: "u0", index: 0 },
+        { id: "u1", index: 1 },
+    ]);
+    // Verify syncNew initial view saw index 1 (never -1)
+    assert.ok(
+        seenView.every((entry) => entry.index >= 0),
+        `expected all ctx.index() >= 0, got ${JSON.stringify(seenView)}`,
+    );
+    inst.destroy();
+    gui.close();
 }
 
 async function main() {
     await testMountAndReconcile();
     await testFactory();
     await testExtendedDeclarativeWidgets();
+    await testRound1Regressions();
     await testMvuApp();
     console.log("declarative.test.js: PASS");
 }

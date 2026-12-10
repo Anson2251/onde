@@ -102,13 +102,21 @@ impl FfiState {
         })
     }
 
-    /// Drop the closures and libraries while the engine is still alive.
+    /// Release all QuickJS `Persistent` roots before the engine drops.
+    ///
+    /// Libraries stay mapped here so live deallocator-backed `ExternalBuffer`s can run their
+    /// deallocators while `Engine` tears down; call [`FfiState::unload_libraries`] (or drop
+    /// `FfiState`) after `Engine` has dropped.
     pub(crate) fn shutdown(&self) {
         let mut inner = self.inner.borrow_mut();
-        // The persistent function references must be released before the runtime is freed.
         inner.closures.clear();
-        inner.libraries.clear();
+        inner.declared_plans.clear();
         let _ = self.pending.borrow_mut().take();
+    }
+
+    /// Unload every `dlopen` handle after the engine (and its external buffers) have dropped.
+    pub(crate) fn unload_libraries(&self) {
+        self.inner.borrow_mut().libraries.clear();
     }
 }
 
@@ -133,11 +141,7 @@ pub(crate) fn install<'js>(
                 move |ctx: js::Ctx<'js>, path: String| -> js::Result<u32> {
                     // The capability check happens before the loader is touched, so a denied
                     // script learns nothing about the filesystem through the error text.
-                    permit
-                        .check(&Request::Toggle {
-                            capability: Capability::FfiLoad,
-                        })
-                        .map_err(|error| throw_node_error_value(&ctx, &error))?;
+                    check_ffi(&ctx, &permit)?;
                     let mut inner = ffi_state.inner.borrow_mut();
                     let library = Library::open(&path).map_err(|error| ffi_error(&ctx, error))?;
                     inner.libraries.push(Some(LibraryEntry {
@@ -156,11 +160,13 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "close",
             js::Function::new(
                 ctx.clone(),
                 move |ctx: js::Ctx<'js>, handle: u32| -> js::Result<bool> {
+                    check_ffi(&ctx, &permit)?;
                     let mut inner = ffi_state.inner.borrow_mut();
                     let Some(entry) = inner
                         .libraries
@@ -197,6 +203,11 @@ pub(crate) fn install<'js>(
                     // because JavaScript's handle object is marked closed first.
                     let path = entry.library.path().to_owned();
                     inner.libraries[handle as usize] = None;
+                    for slot in &mut inner.declared_plans {
+                        if slot.as_ref().is_some_and(|plan| plan.handle == handle) {
+                            *slot = None;
+                        }
+                    }
                     if ffi_state.trace.enabled() {
                         trace_line(ffi_state.trace, format_args!("close {path}"));
                     }
@@ -208,6 +219,7 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "declare",
             js::Function::new(
@@ -220,6 +232,7 @@ pub(crate) fn install<'js>(
                       varargs: bool,
                       strict: bool|
                       -> js::Result<u32> {
+                    check_ffi(&ctx, &permit)?;
                     // Validate the declaration now: a bad type id must fail at dlopen, not at the
                     // first call (the plan's WP0 exit criterion).
                     for id in args.iter().chain(std::iter::once(&ret)) {
@@ -314,6 +327,7 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "address",
             js::Function::new(
@@ -322,6 +336,7 @@ pub(crate) fn install<'js>(
                       handle: u32,
                       name: String|
                       -> js::Result<js::BigInt<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     let mut inner = ffi_state.inner.borrow_mut();
                     let Some(entry) = inner
                         .libraries
@@ -472,6 +487,7 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "call",
             js::Function::new(
@@ -484,6 +500,7 @@ pub(crate) fn install<'js>(
                       ret_id: u32,
                       options: js::Value<'js>|
                       -> js::Result<js::Value<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     let (shape, varargs) = parse_call_options(&options);
                     // Off the trace path, do not pay for a property lookup per call.
                     let frame = if ffi_state.trace.enabled() {
@@ -581,6 +598,7 @@ pub(crate) fn install<'js>(
         // Fast path for a symbol that was declared at `dlopen`. The plan, argument entries and
         // (after the first call) the resolved symbol address are all held host-side.
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "callPlan",
             js::Function::new(
@@ -591,6 +609,7 @@ pub(crate) fn install<'js>(
                       values: js::Array<'js>,
                       frame: js::Value<'js>|
                       -> js::Result<js::Value<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     let frame = frame.as_string().and_then(|text| text.to_string().ok());
                     let (plan, address, trace_info) = {
                         let mut inner = ffi_state.inner.borrow_mut();
@@ -687,6 +706,7 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "read",
             js::Function::new(
@@ -696,12 +716,20 @@ pub(crate) fn install<'js>(
                       address: js::Value<'js>,
                       offset: f64|
                       -> js::Result<js::Value<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     let entry = ffi_state
                         .types
                         .get(type_id)
                         .map_err(|error| ffi_error(&ctx, error))?;
                     let base = as_address(&ctx, &address)?;
                     let pointer = base.wrapping_add(offset.max(0.0) as u64);
+                    if base == 0 || pointer == 0 {
+                        return Err(throw_node_error(
+                            &ctx,
+                            "ERR_FFI_INVALID_ADDRESS",
+                            "cannot read from a null address",
+                        ));
+                    }
                     // SAFETY: the caller owns the address; this is the same contract as C.
                     let value = unsafe { read_in(&ffi_state.types, &entry, pointer as usize) }
                         .map_err(|error| ffi_error(&ctx, error))?;
@@ -715,6 +743,7 @@ pub(crate) fn install<'js>(
         // `CString(ptr, offset, length)` clones out of native memory, so the result is safe after
         // the pointer is freed. A missing length means NUL-terminated.
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "cstring",
             js::Function::new(
@@ -724,6 +753,7 @@ pub(crate) fn install<'js>(
                       offset: f64,
                       length: js::Value<'js>|
                       -> js::Result<js::Value<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     let _ = &ffi_state;
                     let base = as_address(&ctx, &address)?;
                     if base == 0 {
@@ -746,6 +776,7 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "write",
             js::Function::new(
@@ -756,12 +787,20 @@ pub(crate) fn install<'js>(
                       offset: f64,
                       value: js::Value<'js>|
                       -> js::Result<()> {
+                    check_ffi(&ctx, &permit)?;
                     let entry = ffi_state
                         .types
                         .get(type_id)
                         .map_err(|error| ffi_error(&ctx, error))?;
                     let base = as_address(&ctx, &address)?;
                     let pointer = base.wrapping_add(offset.max(0.0) as u64);
+                    if base == 0 || pointer == 0 {
+                        return Err(throw_node_error(
+                            &ctx,
+                            "ERR_FFI_INVALID_ADDRESS",
+                            "cannot write to a null address",
+                        ));
+                    }
                     let reduced = js_to_value(&ctx, &ffi_state.types, &entry, &value)?;
                     // SAFETY: the caller owns the address; the same contract as `read`.
                     unsafe { write_in(&ffi_state.types, &entry, pointer as usize, &reduced) }
@@ -773,6 +812,7 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "pointer",
             js::Function::new(
@@ -780,7 +820,8 @@ pub(crate) fn install<'js>(
                 move |ctx: js::Ctx<'js>,
                       view: js::TypedArray<'js, u8>|
                       -> js::Result<js::BigInt<'js>> {
-                    let _ = (&ffi_state, &ctx);
+                    check_ffi(&ctx, &permit)?;
+                    let _ = &ffi_state;
                     let address = view
                         .as_raw()
                         .map(|raw| raw.as_ptr() as *mut u8 as usize)
@@ -792,11 +833,13 @@ pub(crate) fn install<'js>(
     }
 
     {
+        let permit = state.permit.clone();
         ffi.set(
             "alloc",
             js::Function::new(
                 ctx.clone(),
                 move |ctx: js::Ctx<'js>, size: f64| -> js::Result<js::BigInt<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     let size = size.max(0.0) as usize;
                     let pointer = if size == 0 {
                         0
@@ -811,12 +854,14 @@ pub(crate) fn install<'js>(
     }
 
     {
+        let permit = state.permit.clone();
         ffi.set(
             "free",
             js::Function::new(
                 ctx.clone(),
-                move |_ctx: js::Ctx<'js>, address: js::Value<'js>| -> js::Result<()> {
-                    let pointer = as_address(&_ctx, &address)? as usize;
+                move |ctx: js::Ctx<'js>, address: js::Value<'js>| -> js::Result<()> {
+                    check_ffi(&ctx, &permit)?;
+                    let pointer = as_address(&ctx, &address)? as usize;
                     if pointer != 0 {
                         // SAFETY: the caller promises the pointer came from `alloc` (or a C
                         // allocation it owns) and is freed once.
@@ -830,6 +875,7 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "toArrayBuffer",
             js::Function::new(
@@ -840,6 +886,7 @@ pub(crate) fn install<'js>(
                       deallocator: js::Value<'js>,
                       context_value: js::Value<'js>|
                       -> js::Result<js::ArrayBuffer<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     let address = as_address(&ctx, &address)? as usize;
                     let length = length.max(0.0) as usize;
                     if address == 0 && length != 0 {
@@ -905,11 +952,13 @@ pub(crate) fn install<'js>(
     }
 
     {
+        let permit = state.permit.clone();
         ffi.set(
             "allocZeroed",
             js::Function::new(
                 ctx.clone(),
                 move |ctx: js::Ctx<'js>, size: f64| -> js::Result<js::BigInt<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     let size = size.max(0.0) as usize;
                     let pointer = if size == 0 {
                         0
@@ -928,6 +977,7 @@ pub(crate) fn install<'js>(
         // library handle behind it, so this path prepares a plan directly instead of consulting
         // the handle's cache.
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "callAt",
             js::Function::new(
@@ -939,6 +989,7 @@ pub(crate) fn install<'js>(
                       ret_id: u32,
                       options: js::Value<'js>|
                       -> js::Result<js::Value<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     let (_shape, varargs) = parse_call_options(&options);
                     let args = convert_args(&ctx, &ffi_state.types, &arg_ids, &values)?;
                     let target = as_address(&ctx, &address)?;
@@ -983,6 +1034,7 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "callback",
             js::Function::new(
@@ -993,6 +1045,7 @@ pub(crate) fn install<'js>(
                       threadsafe: bool,
                       wrapper: js::Function<'js>|
                       -> js::Result<js::Object<'js>> {
+                    check_ffi(&ctx, &permit)?;
                     if threadsafe {
                         // v1 invokes callbacks on the isolate thread only. A foreign-thread call
                         // cannot enter the engine, and the deferred queue is deliberately not
@@ -1038,28 +1091,38 @@ pub(crate) fn install<'js>(
                             let Some(value) = args.get(index) else {
                                 break;
                             };
-                            if let Ok(js_value) =
-                                value_to_js(&ctx, &table_for_call, entry, value.clone())
-                            {
-                                let _ = array.set(index, js_value);
+                            match value_to_js(&ctx, &table_for_call, entry, value.clone()) {
+                                Ok(js_value) => {
+                                    let _ = array.set(index, js_value);
+                                }
+                                Err(js::Error::Exception) => {
+                                    let _ = ctx.catch();
+                                }
+                                Err(_) => {}
                             }
                         }
                         let function = match persistent.clone().restore(&ctx) {
                             Ok(function) => function,
-                            Err(_) => return FfiValue::Void,
+                            Err(_) => return zero_value(&ret_entry_for_call.ty),
                         };
-                        match function.call::<_, js::Value>((array,)) {
+                        let outcome = match function.call::<_, js::Value>((array,)) {
                             Ok(value) => {
                                 js_to_value(&ctx, &table_for_call, &ret_entry_for_call, &value)
-                                    .unwrap_or(FfiValue::Void)
                             }
+                            Err(error) => Err(error),
+                        };
+                        match outcome {
+                            Ok(value) => value,
                             Err(error) => {
                                 // Park the exception itself, not a copy: the outer call rethrows
-                                // the value the callback threw, with its own stack.
+                                // the value the callback threw (or a return-conversion error),
+                                // with its own stack.
                                 if matches!(error, js::Error::Exception) {
                                     let value = ctx.catch();
-                                    *pending_state.pending.borrow_mut() =
-                                        Some(js::Persistent::save(&ctx, value));
+                                    let mut pending = pending_state.pending.borrow_mut();
+                                    if pending.is_none() {
+                                        *pending = Some(js::Persistent::save(&ctx, value));
+                                    }
                                 }
                                 zero_value(&ret_entry_for_call.ty)
                             }
@@ -1083,11 +1146,13 @@ pub(crate) fn install<'js>(
 
     {
         let ffi_state = ffi_state.clone();
+        let permit = state.permit.clone();
         ffi.set(
             "callbackClose",
             js::Function::new(
                 ctx.clone(),
                 move |ctx: js::Ctx<'js>, id: u32| -> js::Result<bool> {
+                    check_ffi(&ctx, &permit)?;
                     let mut inner = ffi_state.inner.borrow_mut();
                     if inner.calls_in_flight > 0 {
                         return Err(ffi_error(
@@ -1144,6 +1209,14 @@ fn target_libc() -> &'static str {
     {
         "libc.so.6"
     }
+}
+
+fn check_ffi<'js>(ctx: &js::Ctx<'js>, permit: &ln_io::Permit) -> js::Result<()> {
+    permit
+        .check(&Request::Toggle {
+            capability: Capability::FfiLoad,
+        })
+        .map_err(|error| throw_node_error_value(ctx, &error))
 }
 
 fn ffi_error<'js>(ctx: &js::Ctx<'js>, error: FfiError) -> js::Error {
@@ -1503,16 +1576,68 @@ fn convert_args<'js>(
     Ok(args)
 }
 
+fn abi_class_str(ty: &Type) -> &'static str {
+    match ty.abi_class() {
+        ln_ffi::AbiClass::Void => "void",
+        ln_ffi::AbiClass::Int(8) => "int:8",
+        ln_ffi::AbiClass::Int(16) => "int:16",
+        ln_ffi::AbiClass::Int(32) => "int:32",
+        ln_ffi::AbiClass::Int(64) => "int:64",
+        ln_ffi::AbiClass::Int(_) => "int",
+        ln_ffi::AbiClass::F32 => "f32",
+        ln_ffi::AbiClass::F64 => "f64",
+        ln_ffi::AbiClass::Pointer => "pointer",
+        ln_ffi::AbiClass::Struct => "struct",
+    }
+}
+
+fn boxed_abi_class(object: &js::Object<'_>) -> Option<String> {
+    if let Ok(abi) = object.get::<_, String>("__ffiAbi") {
+        if !abi.is_empty() {
+            return Some(abi);
+        }
+    }
+    let ty = object.get::<_, js::Object>("type").ok()?;
+    let name = ty.get::<_, String>("name").ok()?;
+    match name.as_str() {
+        "f32" => Some("f32".to_owned()),
+        "f64" => Some("f64".to_owned()),
+        "void" => Some("void".to_owned()),
+        "cstring" => Some("pointer".to_owned()),
+        _ => {
+            if ty.get::<_, bool>("__integer").unwrap_or(false) {
+                let bits = ty.get::<_, u16>("__bits").ok()?;
+                return Some(format!("int:{bits}"));
+            }
+            None
+        }
+    }
+}
+
 /// A boxed scalar from `js/lib/ffi.js` (`i32(1)`, `f64(2)`) arrives as an object carrying its
-/// value. The host unwraps it here so the fast path does not need a per-argument JavaScript scan
-/// for typed values.
+/// value and ABI class. The host verifies the ABI class matches the declared parameter type and
+/// unwraps it here so the fast path does not need a per-argument JavaScript scan.
 fn unwrap_typed<'js>(
-    _ctx: &js::Ctx<'js>,
+    ctx: &js::Ctx<'js>,
+    entry: &TypeEntry,
     value: &js::Value<'js>,
 ) -> js::Result<Option<js::Value<'js>>> {
     if value.is_object() {
         if let Some(object) = value.as_object() {
             if object.get::<_, bool>("__ffiTyped").unwrap_or(false) {
+                let boxed = boxed_abi_class(object);
+                let wanted = abi_class_str(&entry.ty);
+                if boxed.as_deref() != Some(wanted) {
+                    return Err(throw_node_error(
+                        ctx,
+                        "ERR_FFI_SIGNATURE_CONFLICT",
+                        &format!(
+                            "a {} box cannot fill a {} parameter",
+                            boxed.as_deref().unwrap_or("typed"),
+                            entry.ty.name(),
+                        ),
+                    ));
+                }
                 return object.get("value").map(Some);
             }
         }
@@ -1526,7 +1651,7 @@ fn js_to_value<'js>(
     entry: &TypeEntry,
     value: &js::Value<'js>,
 ) -> js::Result<FfiValue> {
-    let unwrapped = unwrap_typed(ctx, value)?;
+    let unwrapped = unwrap_typed(ctx, entry, value)?;
     let value = unwrapped.as_ref().unwrap_or(value);
     if value.is_undefined() {
         return Err(throw_node_error(
@@ -1703,12 +1828,9 @@ fn int_value<'js>(
     signed: bool,
 ) -> js::Result<i128> {
     let (minimum, maximum) = int_range(bits, signed);
-    if let Some(boolean) = value.as_bool() {
-        return Ok(i128::from(boolean));
-    }
-    if let Some(big) = value.as_big_int() {
+    if value.is_big_int() {
         let number: i128 = if signed {
-            big.clone().to_i64().map_err(|_| out_of_range(ctx))? as i128
+            bigint_to_i64(ctx, value).ok_or_else(|| out_of_range(ctx))? as i128
         } else {
             bigint_to_u64(ctx, value).ok_or_else(|| out_of_range(ctx))? as i128
         };
@@ -1770,28 +1892,65 @@ fn number_value<'js>(ctx: &js::Ctx<'js>, value: &js::Value<'js>) -> js::Result<f
         .ok_or_else(|| throw_node_error(ctx, "ERR_INVALID_ARG_TYPE", "expected a number"))
 }
 
+/// Maximum depth when unwrapping `{ address }` wrappers (`Struct.view` -> `Ptr` -> `BigInt` is 2).
+/// Caps recursion so cyclic objects like `const x = {}; x.address = x` error instead of overflowing
+/// the stack.
+const MAX_ADDRESS_UNWRAP_DEPTH: u8 = 4;
+
+fn check_closed_handle<'js>(ctx: &js::Ctx<'js>, object: &js::Object<'js>) -> js::Result<()> {
+    match object.get::<_, js::Value>("__ffiClosed") {
+        Ok(flag) if flag.as_bool() == Some(true) => {
+            let is_ref = object
+                .get::<_, js::Value>("__ffiRef")
+                .ok()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let message = if is_ref {
+                "this ref handle has been freed"
+            } else {
+                "this callback has been closed"
+            };
+            Err(throw_node_error(ctx, "ERR_FFI_CLOSED", message))
+        }
+        Err(js::Error::Exception) => Err(js::Error::Exception),
+        _ => Ok(()),
+    }
+}
+
 /// A pointer argument. Numbers are allowed by the generic address helper (for `read` and
 /// `toArrayBuffer`), but not here: a bare number in a pointer slot is the shortest path to a
 /// segmentation fault. A BigInt, a `Ptr`/`Callback`/`ref` object or null is explicit.
 fn as_pointer_argument<'js>(ctx: &js::Ctx<'js>, value: &js::Value<'js>) -> js::Result<u64> {
+    as_pointer_argument_depth(ctx, value, 0)
+}
+
+fn as_pointer_argument_depth<'js>(
+    ctx: &js::Ctx<'js>,
+    value: &js::Value<'js>,
+    depth: u8,
+) -> js::Result<u64> {
     if value.is_null() || value.is_undefined() {
         return Ok(0);
     }
     if let Some(object) = value.as_object() {
-        if let Ok(address) = object.get::<_, js::Value>("address") {
-            if !address.is_undefined() && !address.is_null() {
-                return as_pointer_argument(ctx, &address);
+        check_closed_handle(ctx, object)?;
+        if depth >= MAX_ADDRESS_UNWRAP_DEPTH {
+            return Err(throw_node_error(
+                ctx,
+                "ERR_FFI_INVALID_ADDRESS",
+                "address object exceeds maximum nesting depth",
+            ));
+        }
+        match object.get::<_, js::Value>("address") {
+            Ok(address) if !address.is_undefined() && !address.is_null() => {
+                return as_pointer_argument_depth(ctx, &address, depth + 1);
             }
+            Err(js::Error::Exception) => return Err(js::Error::Exception),
+            _ => {}
         }
     }
     if value.is_big_int() {
-        return bigint_to_u64(ctx, value).ok_or_else(|| {
-            throw_node_error(
-                ctx,
-                "ERR_INVALID_ARG_TYPE",
-                "expected a Ptr, Callback, ref, BigInt or null address",
-            )
-        });
+        return bigint_to_u64(ctx, value).ok_or_else(|| address_out_of_range(ctx));
     }
     Err(throw_node_error(
         ctx,
@@ -1801,26 +1960,34 @@ fn as_pointer_argument<'js>(ctx: &js::Ctx<'js>, value: &js::Value<'js>) -> js::R
 }
 
 fn as_address<'js>(ctx: &js::Ctx<'js>, value: &js::Value<'js>) -> js::Result<u64> {
+    as_address_depth(ctx, value, 0)
+}
+
+fn as_address_depth<'js>(ctx: &js::Ctx<'js>, value: &js::Value<'js>, depth: u8) -> js::Result<u64> {
     if value.is_null() || value.is_undefined() {
         return Ok(0);
     }
     // The direct declared path hands the host a `Ptr`, `Callback` or `ref` object rather than
     // unwrapping it in JavaScript. All three expose an `address` property.
     if let Some(object) = value.as_object() {
-        if let Ok(address) = object.get::<_, js::Value>("address") {
-            if !address.is_undefined() && !address.is_null() {
-                return as_address(ctx, &address);
+        check_closed_handle(ctx, object)?;
+        if depth >= MAX_ADDRESS_UNWRAP_DEPTH {
+            return Err(throw_node_error(
+                ctx,
+                "ERR_FFI_INVALID_ADDRESS",
+                "address object exceeds maximum nesting depth",
+            ));
+        }
+        match object.get::<_, js::Value>("address") {
+            Ok(address) if !address.is_undefined() && !address.is_null() => {
+                return as_address_depth(ctx, &address, depth + 1);
             }
+            Err(js::Error::Exception) => return Err(js::Error::Exception),
+            _ => {}
         }
     }
     if value.is_big_int() {
-        return bigint_to_u64(ctx, value).ok_or_else(|| {
-            throw_node_error(
-                ctx,
-                "ERR_INVALID_ARG_TYPE",
-                "expected an unsigned 64-bit address",
-            )
-        });
+        return bigint_to_u64(ctx, value).ok_or_else(|| address_out_of_range(ctx));
     }
     let Some(number) = value.as_number() else {
         return Err(throw_node_error(
@@ -1830,36 +1997,62 @@ fn as_address<'js>(ctx: &js::Ctx<'js>, value: &js::Value<'js>) -> js::Result<u64
         ));
     };
     if !number.is_finite() || number < 0.0 || number > u64::MAX as f64 {
-        return Err(throw_node_error(
-            ctx,
-            "ERR_INVALID_ARG_TYPE",
-            "expected an unsigned 64-bit address",
-        ));
+        return Err(address_out_of_range(ctx));
     }
     Ok(number as u64)
 }
 
-/// Convert a BigInt to `u64` with QuickJS's own conversion.
+/// Convert a BigInt strictly in `0..=u64::MAX` without silent wraparound.
 ///
-/// rquickjs exposes `BigInt::to_i64` only, which cannot represent a value above `i64::MAX` (a
-/// full-width pointer or `u64::MAX`). The engine's `JS_ToBigUint64` is exact and is the same call
-/// QuickJS's own operators use.
-fn bigint_to_u64(ctx: &js::Ctx<'_>, value: &js::Value<'_>) -> Option<u64> {
-    let mut out: u64 = 0;
-    let status =
-        unsafe { js::qjs::JS_ToBigUint64(ctx.as_raw().as_ptr(), &mut out, value.as_raw()) };
-    if status == 0 {
-        Some(out)
-    } else {
-        None
+/// QuickJS's `JS_ToBigUint64` wraps modulo 2^64 (turning `-1n` into `u64::MAX` and `2n ** 64n`
+/// into `0`). Formatting the primitive BigInt as base-10 text and parsing with `u64::from_str`
+/// enforces the exact range without invoking user-overridable JS methods.
+fn bigint_to_u64<'js>(ctx: &js::Ctx<'js>, value: &js::Value<'js>) -> Option<u64> {
+    if !value.is_big_int() {
+        return None;
     }
+    use js::FromJs as _;
+    let text = js::Coerced::<js::String>::from_js(ctx, value.clone())
+        .ok()?
+        .0
+        .to_string()
+        .ok()?;
+    text.parse::<u64>().ok()
+}
+
+/// Convert a BigInt strictly in `i64::MIN..=i64::MAX` without silent wraparound.
+fn bigint_to_i64<'js>(ctx: &js::Ctx<'js>, value: &js::Value<'js>) -> Option<i64> {
+    if !value.is_big_int() {
+        return None;
+    }
+    use js::FromJs as _;
+    let text = js::Coerced::<js::String>::from_js(ctx, value.clone())
+        .ok()?
+        .0
+        .to_string()
+        .ok()?;
+    text.parse::<i64>().ok()
+}
+
+fn address_out_of_range<'js>(ctx: &js::Ctx<'js>) -> js::Error {
+    throw_node_error_value(
+        ctx,
+        &NodeError::out_of_range(
+            "address",
+            ">= 0 && <= 18446744073709551615",
+            "out-of-range BigInt",
+        ),
+    )
 }
 
 fn out_of_range<'js>(ctx: &js::Ctx<'js>) -> js::Error {
-    throw_node_error(
+    throw_node_error_value(
         ctx,
-        "ERR_INVALID_ARG_TYPE",
-        "integer is outside the declared type's range",
+        &NodeError::out_of_range(
+            "value",
+            "within the declared integer range",
+            "out-of-range integer",
+        ),
     )
 }
 

@@ -87,6 +87,24 @@ function randomInt(max) {
     return Math.floor(random() * max);
 }
 
+// The conformance corpus pins the legacy decoders' non-ASCII masking. A reference Node build that
+// does not implement that edge cannot be compared on those inputs, so leave them to
+// `test/conformance/buffer/codec-edges`.
+const NODE_MASKS_CODE_UNITS = NodeBuffer.from("QU\u0161JD", "base64").toString("hex") === "414689";
+let skipped = 0;
+
+function comparable(string, encoding) {
+    if (NODE_MASKS_CODE_UNITS) return true;
+    if (encoding !== "hex" && encoding !== "base64" && encoding !== "base64url") return true;
+    for (let i = 0; i < string.length; i += 1) {
+        if (string.charCodeAt(i) > 0x7f) {
+            skipped += 1;
+            return false;
+        }
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------------------------------------
 // 1. Strings to bytes, byte length and back again
 // ---------------------------------------------------------------------------------------------
@@ -132,12 +150,14 @@ const STRINGS = [
 for (const string of STRINGS) {
     for (const encoding of ENCODINGS) {
         const inputBytes = Array.from(string).map((ch) => ch.codePointAt(0));
-        check(
-            "Buffer.from(" + JSON.stringify(string) + ", " + encoding + ")",
-            inputBytes,
-            hex(Buffer.from(string, encoding)),
-            hex(NodeBuffer.from(string, encoding)),
-        );
+        if (comparable(string, encoding)) {
+            check(
+                "Buffer.from(" + JSON.stringify(string) + ", " + encoding + ")",
+                inputBytes,
+                hex(Buffer.from(string, encoding)),
+                hex(NodeBuffer.from(string, encoding)),
+            );
+        }
         check(
             "Buffer.byteLength(" + JSON.stringify(string) + ", " + encoding + ")",
             inputBytes,
@@ -211,18 +231,22 @@ const BASE64_EDGE_CASES = [
 
 for (const string of BASE64_EDGE_CASES) {
     const inputBytes = Array.from(string).map((ch) => ch.codePointAt(0));
-    check(
-        "base64 decode " + JSON.stringify(string),
-        inputBytes,
-        hex(Buffer.from(string, "base64")),
-        hex(NodeBuffer.from(string, "base64")),
-    );
-    check(
-        "base64url decode " + JSON.stringify(string),
-        inputBytes,
-        hex(Buffer.from(string, "base64url")),
-        hex(NodeBuffer.from(string, "base64url")),
-    );
+    if (comparable(string, "base64")) {
+        check(
+            "base64 decode " + JSON.stringify(string),
+            inputBytes,
+            hex(Buffer.from(string, "base64")),
+            hex(NodeBuffer.from(string, "base64")),
+        );
+    }
+    if (comparable(string, "base64url")) {
+        check(
+            "base64url decode " + JSON.stringify(string),
+            inputBytes,
+            hex(Buffer.from(string, "base64url")),
+            hex(NodeBuffer.from(string, "base64url")),
+        );
+    }
     check(
         "base64 byteLength " + JSON.stringify(string),
         inputBytes,
@@ -251,12 +275,14 @@ const HEX_EDGE_CASES = [
 ];
 for (const string of HEX_EDGE_CASES) {
     const inputBytes = Array.from(string).map((ch) => ch.codePointAt(0));
-    check(
-        "hex decode " + JSON.stringify(string),
-        inputBytes,
-        hex(Buffer.from(string, "hex")),
-        hex(NodeBuffer.from(string, "hex")),
-    );
+    if (comparable(string, "hex")) {
+        check(
+            "hex decode " + JSON.stringify(string),
+            inputBytes,
+            hex(Buffer.from(string, "hex")),
+            hex(NodeBuffer.from(string, "hex")),
+        );
+    }
     check(
         "hex byteLength " + JSON.stringify(string),
         inputBytes,
@@ -1135,4 +1161,9 @@ for (const from of ["utf8", "latin1", "ascii", "ucs2"]) {
 if (failures.length > 0) {
     assert.fail(failures.length + " differential mismatch(es); see the messages above");
 }
-console.log("# buffer.oracle: " + checks + " comparisons, 0 mismatches");
+console.log(
+    "# buffer.oracle: " +
+        checks +
+        " comparisons, 0 mismatches" +
+        (skipped === 0 ? "" : ", " + skipped + " skipped"),
+);

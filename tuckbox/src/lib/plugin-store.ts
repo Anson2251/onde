@@ -16,7 +16,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type {
   PluginLock,
@@ -26,7 +26,8 @@ import type {
   TarEntry,
   TarPackEntry,
 } from "../types";
-import { PluginError, validatePluginManifest } from "./plugin-manifest";
+import { isValidPluginEntryDir } from "./plugin-lock";
+import { isValidPluginName, PluginError, validatePluginManifest } from "./plugin-manifest";
 import { list, pack, TarError } from "./tar";
 import { zstdCompress, zstdDecompress } from "./zstd";
 
@@ -162,10 +163,121 @@ export function packPlugin(
   };
 }
 
-function insideRoot(root: string, target: string): boolean {
+function strictlyInsideRoot(root: string, target: string): boolean {
   const resolvedRoot = resolve(root);
   const resolvedTarget = resolve(target);
-  return resolvedTarget === resolvedRoot || resolvedTarget.startsWith(`${resolvedRoot}${sep}`);
+  return resolvedTarget.startsWith(`${resolvedRoot}${sep}`);
+}
+
+/**
+ * Validate a lock entry's `id` and `dir` and return the resolved directory strictly inside
+ * `<projectDir>/plugins/`.
+ */
+export function resolveSafePluginDir(
+  projectDir: string,
+  entry: Pick<PluginLockEntry, "id" | "dir">,
+): string {
+  if (!isValidPluginName(entry.id) || !isValidPluginEntryDir(entry.id, entry.dir)) {
+    throw new PluginError(
+      "ERR_PLUGIN_MANIFEST",
+      `unsafe plugin directory ${JSON.stringify(entry.dir)} for plugin ${JSON.stringify(entry.id)}`,
+    );
+  }
+  const root = resolve(projectDir);
+  const pluginsRoot = join(root, "plugins");
+  const pluginDir = resolve(root, ...entry.dir.split("/"));
+  if (!strictlyInsideRoot(pluginsRoot, pluginDir)) {
+    throw new PluginError(
+      "ERR_PLUGIN_MANIFEST",
+      `plugin directory ${JSON.stringify(entry.dir)} escapes ${pluginsRoot}`,
+    );
+  }
+  return pluginDir;
+}
+
+/**
+ * Verify that an existing content-addressed store directory still contains the exact expected
+ * regular files and SHA-256 digests before reusing it.
+ */
+function isStoreDirValid(
+  storeDir: string,
+  expectedFiles: ReadonlyArray<{ path: string; hash: string }>,
+): boolean {
+  if (!existsSync(storeDir)) return false;
+  let rootStat;
+  try {
+    rootStat = lstatSync(storeDir);
+  } catch {
+    return false;
+  }
+  if (!rootStat.isDirectory()) return false;
+
+  const expectedByPath = new Map(expectedFiles.map((f) => [f.path, f.hash]));
+  const seen = new Set<string>();
+
+  function walk(current: string): boolean {
+    let names: string[];
+    try {
+      names = readdirSync(current);
+    } catch {
+      return false;
+    }
+    for (const name of names) {
+      const full = join(current, name);
+      let st;
+      try {
+        st = lstatSync(full);
+      } catch {
+        return false;
+      }
+      if (st.isSymbolicLink()) return false;
+      if (st.isDirectory()) {
+        if (!walk(full)) return false;
+      } else if (st.isFile()) {
+        const rel = relative(storeDir, full).split(sep).join("/");
+        const want = expectedByPath.get(rel);
+        if (want === undefined) return false;
+        let actual: string;
+        try {
+          actual = sha256Hex(readFileSync(full));
+        } catch {
+          return false;
+        }
+        if (actual !== want) return false;
+        seen.add(rel);
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  return walk(storeDir) && seen.size === expectedByPath.size;
+}
+
+function uniqueTmpSuffix(): string {
+  return `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+}
+
+/** Atomically swap a freshly staged directory into `targetDir`, rolling back on rename failure. */
+function atomicSwapDir(stageDir: string, targetDir: string): void {
+  if (!existsSync(targetDir)) {
+    renameSync(stageDir, targetDir);
+    return;
+  }
+  const backupDir = join(dirname(targetDir), `.bak-${basename(targetDir)}-${uniqueTmpSuffix()}`);
+  renameSync(targetDir, backupDir);
+  try {
+    renameSync(stageDir, targetDir);
+  } catch (error) {
+    try {
+      renameSync(backupDir, targetDir);
+    } catch {
+      // Best-effort rollback.
+    }
+    throw error;
+  }
+  rmSync(backupDir, { recursive: true, force: true });
 }
 
 export interface InstallArchiveOptions {
@@ -279,47 +391,61 @@ export function installPluginArchive(
     },
   );
 
-  // Content-addressed store unpack (atomic rename into `.tuckbox/store/plugins/<sha256>`).
+  const sortedFiles = [...regularFiles]
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .map((file) => ({ ...file, hash: sha256Hex(file.data) }));
+
+  // Content-addressed store unpack (verify before reusing; atomic swap into `.tuckbox/store/plugins/<sha256>`).
   const storeRoot = join(root, ".tuckbox", "store", "plugins");
   const storeDir = join(storeRoot, sha256);
-  if (!existsSync(storeDir)) {
+  if (!isStoreDirValid(storeDir, sortedFiles)) {
     mkdirSync(storeRoot, { recursive: true });
-    const stageDir = join(storeRoot, `.tmp-${sha256.slice(0, 12)}-${process.pid}-${Date.now()}`);
+    const stageDir = join(storeRoot, `.tmp-${sha256.slice(0, 12)}-${uniqueTmpSuffix()}`);
     mkdirSync(stageDir, { recursive: true });
     try {
-      for (const file of regularFiles) {
+      for (const file of sortedFiles) {
         const dest = join(stageDir, file.path);
-        if (!insideRoot(stageDir, dest)) {
+        if (!strictlyInsideRoot(stageDir, dest)) {
           throw new TarError("ETARUNSAFE", `path escapes store directory: ${file.path}`);
         }
         mkdirSync(dirname(dest), { recursive: true });
         writeFileSync(dest, file.data, { mode: file.mode });
         chmodSync(dest, file.mode);
       }
-      renameSync(stageDir, storeDir);
+      atomicSwapDir(stageDir, storeDir);
     } catch (error) {
       rmSync(stageDir, { recursive: true, force: true });
       throw error;
     }
   }
 
-  // Materialize into `<projectDir>/plugins/<id>/`.
+  // Atomically materialize into `<projectDir>/plugins/<id>/` via a sibling staging directory.
   const relDir = `plugins/${manifest.name}`;
-  const targetDir = join(root, ...relDir.split("/"));
-  if (!insideRoot(join(root, "plugins"), targetDir)) {
-    throw new PluginError("ERR_PLUGIN_MANIFEST", `unsafe plugin install path: ${relDir}`);
-  }
-  rmSync(targetDir, { recursive: true, force: true });
-  mkdirSync(targetDir, { recursive: true });
+  const targetDir = resolveSafePluginDir(root, { id: manifest.name, dir: relDir });
+  mkdirSync(dirname(targetDir), { recursive: true });
+  const stageTargetDir = join(
+    dirname(targetDir),
+    `.tmp-${basename(targetDir)}-${uniqueTmpSuffix()}`,
+  );
+  mkdirSync(stageTargetDir, { recursive: true });
 
   const fileHashes: Record<string, string> = {};
-  for (const file of regularFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
-    const src = join(storeDir, file.path);
-    const dst = join(targetDir, file.path);
-    // Copy rather than hardlink so in-place edits or code-signing inside `plugins/<id>/` can
-    // never mutate the content-addressed store under `.tuckbox/store/plugins/<sha256>/`.
-    copyWithMode(src, dst, file.mode);
-    fileHashes[file.path] = sha256Hex(file.data);
+  try {
+    for (const file of sortedFiles) {
+      const src = join(storeDir, file.path);
+      const dst = join(stageTargetDir, file.path);
+      if (!strictlyInsideRoot(stageTargetDir, dst)) {
+        throw new TarError("ETARUNSAFE", `path escapes plugin directory: ${file.path}`);
+      }
+      // Copy rather than hardlink so in-place edits or code-signing inside `plugins/<id>/` can
+      // never mutate the content-addressed store under `.tuckbox/store/plugins/<sha256>/`.
+      copyWithMode(src, dst, file.mode);
+      fileHashes[file.path] = file.hash;
+    }
+    atomicSwapDir(stageTargetDir, targetDir);
+  } catch (error) {
+    rmSync(stageTargetDir, { recursive: true, force: true });
+    throw error;
   }
 
   return {
@@ -347,8 +473,7 @@ export interface VerifyResult {
  * `onde.plugins.lock`.
  */
 export function verifyPluginEntry(projectDir: string, entry: PluginLockEntry): VerifyResult {
-  const root = resolve(projectDir);
-  const pluginDir = join(root, ...entry.dir.split("/"));
+  const pluginDir = resolveSafePluginDir(projectDir, entry);
   const expected = entry.files;
   const missing: string[] = [];
   const modified: string[] = [];
@@ -416,13 +541,18 @@ export function removeManagedPlugin(projectDir: string, id: string, lock: Plugin
     );
   }
   const root = resolve(projectDir);
-  const pluginDir = join(root, ...owned.dir.split("/"));
+  const pluginsRoot = join(root, "plugins");
+  const pluginDir = resolveSafePluginDir(root, owned);
   rmSync(pluginDir, { recursive: true, force: true });
 
   // Clean up an empty `@scope` parent directory under `plugins/`.
   if (id.startsWith("@")) {
     const scopeDir = dirname(pluginDir);
-    if (existsSync(scopeDir) && readdirSync(scopeDir).length === 0) {
+    if (
+      strictlyInsideRoot(pluginsRoot, scopeDir) &&
+      existsSync(scopeDir) &&
+      readdirSync(scopeDir).length === 0
+    ) {
       rmSync(scopeDir, { recursive: true, force: true });
     }
   }

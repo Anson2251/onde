@@ -564,6 +564,7 @@ function teardown() {
     state.closures.clear();
     state.messages.clear();
     state.nextClosureId = -1;
+    state.dispatchHandler = null;
 
     for (const hook of Array.from(state.teardownHooks)) {
         try {

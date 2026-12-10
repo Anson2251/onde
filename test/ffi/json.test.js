@@ -158,4 +158,12 @@ test("a standalone struct has no class tag and is not revived", () => {
     equal(revived.tv_sec, 1n);
 });
 
+test("bare Callback struct fields refuse revival of non-null values", () => {
+    class Hook extends ffi.Struct {
+        static fields = [["fn", ffi.Callback]];
+    }
+    equal(Hook.fromJSON({ fn: null }).fn, null);
+    throwsCode(() => Hook.fromJSON({ fn: "0x1234" }), "ERR_FFI_NOT_REVIVABLE");
+});
+
 run();

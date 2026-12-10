@@ -129,18 +129,27 @@ pub fn run(request: &Request) -> Result<(), String> {
 
     if request.packager == Packager::Wrappe {
         let mut frontend_opts = request.frontend.clone();
-        frontend_opts.plugins = discovered;
+        frontend_opts.plugins = discovered.clone();
         frontend_opts.bundle_plugins = request.bundle_plugins;
         let frontend::Bundle {
             chunks,
+            entry,
             maps,
             warnings,
-            ..
         } = frontend::bundle(&frontend_opts)?;
         for warning in &warnings {
             eprintln!("ondec: warning: {warning}");
         }
-        return crate::wrappe::pack(request, &target, &output, &chunks, &maps, started);
+        return crate::wrappe::pack(
+            request,
+            &target,
+            &output,
+            &chunks,
+            &entry,
+            &maps,
+            &discovered,
+            started,
+        );
     }
 
     let built = build_executable(request, &target, &output, &discovered)?;
@@ -315,12 +324,24 @@ pub(crate) fn build_executable(
 
     // 8. Strip and write maps. Signing is handled by the caller after plugin staging.
     if request.strip {
-        let strip = crate::toolchain::strip_command(output);
-        if request.print_command {
-            println!("{}", Toolchain::render(&strip));
-        } else {
-            verbose(request, &format!("strip: {}", Toolchain::render(&strip)));
-            toolchain.run(&strip)?;
+        match toolchain.strip_command(output) {
+            Some(strip) => {
+                if request.print_command {
+                    println!("{}", Toolchain::render(&strip));
+                } else {
+                    verbose(request, &format!("strip: {}", Toolchain::render(&strip)));
+                    toolchain.run(&strip)?;
+                }
+            }
+            None => {
+                if !toolchain.family.is_msvc() && target.libc != crate::target::Libc::Msvc {
+                    eprintln!(
+                        "ondec: warning: skipping strip for cross target {} (no target strip tool found; pass --no-strip or set STRIP_{})",
+                        target,
+                        target.tuple.replace('-', "_")
+                    );
+                }
+            }
         }
     }
 

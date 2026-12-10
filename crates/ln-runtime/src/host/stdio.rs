@@ -81,23 +81,29 @@ pub(super) fn install<'js>(
         })?,
     )?;
 
-    host.set(
-        "columns",
-        js::Function::new(ctx.clone(), |fd: u8| -> js::Result<u32> {
-            let tty = match fd {
-                0 => io::stdin().is_terminal(),
-                1 => io::stdout().is_terminal(),
-                _ => io::stderr().is_terminal(),
-            };
-            if !tty {
-                return Ok(0);
-            }
-            Ok(std::env::var("COLUMNS")
-                .ok()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(0))
-        })?,
-    )?;
+    {
+        let permit = state.permit.clone();
+        host.set(
+            "columns",
+            js::Function::new(ctx.clone(), move |fd: u8| -> js::Result<u32> {
+                let tty = match fd {
+                    0 => io::stdin().is_terminal(),
+                    1 => io::stdout().is_terminal(),
+                    _ => io::stderr().is_terminal(),
+                };
+                if !tty {
+                    return Ok(0);
+                }
+                if !permit.allows(&ln_perm::Request::Env { name: "COLUMNS" }) {
+                    return Ok(0);
+                }
+                Ok(std::env::var("COLUMNS")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0))
+            })?,
+        )?;
+    }
 
     Ok(())
 }

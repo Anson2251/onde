@@ -246,7 +246,7 @@ unsafe extern "C" fn vtab_best_index(
         let constraints = unsafe { std::slice::from_raw_parts(info.aConstraint, count) };
         let usage = unsafe { std::slice::from_raw_parts_mut(info.aConstraintUsage, count) };
         let mut argument = 0;
-        let mut mask = 0;
+        let mut matched_columns = Vec::new();
         // Walk the hidden columns in declaration order so `rows()` sees its arguments in order,
         // regardless of the order SQLite lists the constraints in.
         for (column, definition) in module.columns.iter().enumerate() {
@@ -261,12 +261,31 @@ unsafe extern "C" fn vtab_best_index(
                     argument += 1;
                     usage[index].argvIndex = argument;
                     usage[index].omit = 1;
-                    mask |= 1 << column;
+                    matched_columns.push(column);
                     break;
                 }
             }
         }
-        info.idxNum = mask;
+        info.idxNum = 0;
+        if !matched_columns.is_empty() {
+            let encoded = matched_columns
+                .iter()
+                .map(|column| column.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let bytes = encoded.as_bytes();
+            // SAFETY: SQLite frees `idxStr` via `sqlite3_free` when `needToFreeIdxStr != 0`.
+            let pointer = unsafe { ffi::sqlite3_malloc64((bytes.len() + 1) as u64) }.cast::<u8>();
+            if pointer.is_null() {
+                return ffi::SQLITE_NOMEM;
+            }
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
+                *pointer.add(bytes.len()) = 0;
+            }
+            info.idxStr = pointer.cast();
+            info.needToFreeIdxStr = 1;
+        }
         info.estimatedCost = 100.0;
         info.estimatedRows = 100;
         ffi::SQLITE_OK
@@ -309,8 +328,8 @@ unsafe extern "C" fn vtab_close(cursor: *mut ffi::sqlite3_vtab_cursor) -> c_int 
 
 unsafe extern "C" fn vtab_filter(
     cursor: *mut ffi::sqlite3_vtab_cursor,
-    idx_num: c_int,
-    _idx_str: *const c_char,
+    _idx_num: c_int,
+    idx_str: *const c_char,
     argc: c_int,
     argv: *mut *mut ffi::sqlite3_value,
 ) -> c_int {
@@ -326,10 +345,23 @@ unsafe extern "C" fn vtab_filter(
             // SAFETY: SQLite provides `argc` values.
             unsafe { std::slice::from_raw_parts(argv, count) }
         };
+        let mut matched = vec![false; module.columns.len()];
+        if !idx_str.is_null() {
+            // SAFETY: `idx_str` is a NUL-terminated ASCII string allocated in `vtab_best_index`.
+            if let Ok(encoded) = unsafe { std::ffi::CStr::from_ptr(idx_str) }.to_str() {
+                for part in encoded.split(',').filter(|part| !part.is_empty()) {
+                    if let Ok(column) = part.parse::<usize>() {
+                        if let Some(slot) = matched.get_mut(column) {
+                            *slot = true;
+                        }
+                    }
+                }
+            }
+        }
         let mut args = vec![Value::Null; module.columns.len()];
         let mut next = 0;
         for (column, definition) in module.columns.iter().enumerate() {
-            if !definition.hidden || (idx_num & (1 << column)) == 0 {
+            if !definition.hidden || !matched[column] {
                 continue;
             }
             let Some(value) = values.get(next) else {
@@ -351,7 +383,7 @@ unsafe extern "C" fn vtab_filter(
             if !definition.hidden {
                 continue;
             }
-            if (idx_num & (1 << column)) == 0 {
+            if !matched[column] {
                 break;
             }
             hidden.push(args[column].clone());

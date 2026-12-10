@@ -70,6 +70,10 @@ pub enum Error {
     UnsupportedFormat(u16),
     /// A flag this build does not know.
     UnsupportedFlags(u16),
+    /// The endian byte is neither 0 (little) nor 1 (big).
+    InvalidEndian(u8),
+    /// The blob has extra bytes after the declared bytecode length.
+    TrailingBytes { expected: usize, actual: usize },
     /// The bytecode was produced by an engine with a different `BC_VERSION`.
     BytecodeVersion { snapshot: u8, engine: u8 },
     /// The producer and this runtime are of different byte order.
@@ -90,6 +94,15 @@ impl std::fmt::Display for Error {
                 write!(
                     f,
                     "snapshot flags {flags:#06x} are not understood by this build"
+                )
+            }
+            Error::InvalidEndian(byte) => {
+                write!(f, "snapshot byte order {byte} is not 0 or 1")
+            }
+            Error::TrailingBytes { expected, actual } => {
+                write!(
+                    f,
+                    "snapshot header claims {expected} total bytes, but the blob is {actual} bytes"
                 )
             }
             Error::BytecodeVersion { snapshot, engine } => write!(
@@ -119,11 +132,12 @@ impl std::error::Error for Error {}
 /// links, so the two agree by construction and the check only catches a stale build directory.
 pub fn encode(bytecode: &[u8], stamp: &Stamp) -> Vec<u8> {
     let len = u32::try_from(bytecode.len()).expect("bootstrap bytecode fits in u32");
+    let bc = u8::try_from(stamp.bc).expect("bootstrap BC_VERSION fits in u8");
     let mut out = Vec::with_capacity(HEADER_LEN + bytecode.len());
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&FORMAT.to_le_bytes());
     out.extend_from_slice(&FLAG_NONE.to_le_bytes());
-    out.push(stamp.bc as u8);
+    out.push(bc);
     out.push(endian_byte(stamp.endian));
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&len.to_le_bytes());
@@ -150,21 +164,26 @@ pub fn parse<'a>(blob: &'a [u8], engine: &Stamp) -> Result<Snapshot<'a>, Error> 
         return Err(Error::UnsupportedFlags(flags));
     }
     let bc_version = blob[13];
-    let endian = byte_endian(blob[14]);
+    let endian = byte_endian(blob[14])?;
     let reserved = u16::from_le_bytes([blob[15], blob[16]]);
     if reserved != 0 {
         return Err(Error::UnsupportedFlags(reserved));
     }
     let len = u32::from_le_bytes([blob[17], blob[18], blob[19], blob[20]]) as usize;
     let atom = u32::from_le_bytes([blob[21], blob[22], blob[23], blob[24]]);
-    let body = blob
-        .get(HEADER_LEN..HEADER_LEN + len)
-        .ok_or(Error::Truncated)?;
+    let end = HEADER_LEN.checked_add(len).ok_or(Error::Truncated)?;
+    let body = blob.get(HEADER_LEN..end).ok_or(Error::Truncated)?;
+    if blob.len() != end {
+        return Err(Error::TrailingBytes {
+            expected: end,
+            actual: blob.len(),
+        });
+    }
 
-    if bc_version != engine.bc as u8 {
+    if u8::try_from(engine.bc) != Ok(bc_version) {
         return Err(Error::BytecodeVersion {
             snapshot: bc_version,
-            engine: engine.bc as u8,
+            engine: u8::try_from(engine.bc).unwrap_or(u8::MAX),
         });
     }
     if endian != engine.endian {
@@ -195,13 +214,11 @@ fn endian_byte(endian: Endian) -> u8 {
     }
 }
 
-fn byte_endian(byte: u8) -> Endian {
-    // Any value other than 1 is little: a byte order we do not know cannot silently pass the check
-    // because `Endian` has only two values and the comparison below is what refuses a foreign one.
-    if byte == 1 {
-        Endian::Big
-    } else {
-        Endian::Little
+fn byte_endian(byte: u8) -> Result<Endian, Error> {
+    match byte {
+        0 => Ok(Endian::Little),
+        1 => Ok(Endian::Big),
+        other => Err(Error::InvalidEndian(other)),
     }
 }
 
@@ -298,5 +315,34 @@ mod tests {
             parse(&blob, &host_stamp()),
             Err(Error::UnsupportedFlags(1))
         ));
+    }
+
+    #[test]
+    fn an_invalid_endian_byte_is_refused() {
+        for bad in [2u8, 42, 255] {
+            let mut blob = encode(b"abc", &host_stamp());
+            blob[14] = bad;
+            assert_eq!(parse(&blob, &host_stamp()), Err(Error::InvalidEndian(bad)));
+        }
+    }
+
+    #[test]
+    fn max_u32_length_fails_without_overflow() {
+        let mut blob = encode(b"abc", &host_stamp());
+        blob[17..21].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(parse(&blob, &host_stamp()), Err(Error::Truncated));
+    }
+
+    #[test]
+    fn trailing_bytes_are_refused() {
+        let mut blob = encode(b"abc", &host_stamp());
+        blob.push(0x99);
+        assert_eq!(
+            parse(&blob, &host_stamp()),
+            Err(Error::TrailingBytes {
+                expected: HEADER_LEN + 3,
+                actual: HEADER_LEN + 4,
+            })
+        );
     }
 }

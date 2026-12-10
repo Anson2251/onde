@@ -55,6 +55,29 @@ function parseSemver(input) {
     };
 }
 
+function comparePrerelease(aPre, bPre) {
+    const aParts = aPre.split(".");
+    const bParts = bPre.split(".");
+    const len = Math.min(aParts.length, bParts.length);
+    for (let i = 0; i < len; i += 1) {
+        const aPart = aParts[i];
+        const bPart = bParts[i];
+        if (aPart === bPart) continue;
+        const aNum = /^\d+$/.test(aPart);
+        const bNum = /^\d+$/.test(bPart);
+        if (aNum && bNum) {
+            const aVal = BigInt(aPart);
+            const bVal = BigInt(bPart);
+            if (aVal !== bVal) return aVal < bVal ? -1 : 1;
+            continue;
+        }
+        if (aNum !== bNum) return aNum ? -1 : 1;
+        return aPart < bPart ? -1 : 1;
+    }
+    if (aParts.length === bParts.length) return 0;
+    return aParts.length < bParts.length ? -1 : 1;
+}
+
 function compareSemver(a, b) {
     if (a.major !== b.major) return a.major < b.major ? -1 : 1;
     if (a.minor !== b.minor) return a.minor < b.minor ? -1 : 1;
@@ -62,7 +85,7 @@ function compareSemver(a, b) {
     if (a.pre === b.pre) return 0;
     if (a.pre === "") return 1;
     if (b.pre === "") return -1;
-    return a.pre < b.pre ? -1 : 1;
+    return comparePrerelease(a.pre, b.pre);
 }
 
 function matchesComparator(ver, token) {
@@ -143,9 +166,14 @@ function scanRootEntries(rootDir) {
         const full = path.join(rootDir, name);
         let st;
         try {
-            st = fs.lstatSync(full);
-        } catch {
-            found.push({ id: name, dir: full, unreadable: true });
+            st = fs.statSync(full);
+        } catch (error) {
+            if (error && (error.code === "ENOENT" || error.code === "ELOOP")) {
+                continue;
+            }
+            if (!name.startsWith("@")) {
+                found.push({ id: name, dir: full, unreadable: true });
+            }
             continue;
         }
         if (!st.isDirectory()) continue;
@@ -155,7 +183,6 @@ function scanRootEntries(rootDir) {
             try {
                 scoped = fs.readdirSync(full).toSorted();
             } catch {
-                found.push({ id: name, dir: full, unreadable: true });
                 continue;
             }
             for (const child of scoped) {
@@ -163,8 +190,11 @@ function scanRootEntries(rootDir) {
                 const childDir = path.join(full, child);
                 let childStat;
                 try {
-                    childStat = fs.lstatSync(childDir);
-                } catch {
+                    childStat = fs.statSync(childDir);
+                } catch (error) {
+                    if (error && (error.code === "ENOENT" || error.code === "ELOOP")) {
+                        continue;
+                    }
                     found.push({ id: `${name}/${child}`, dir: childDir, unreadable: true });
                     continue;
                 }

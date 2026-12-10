@@ -100,16 +100,17 @@ class FactoryInstance {
         return this._nextAutoKey++;
     }
 
-    _makeEntry(data, forcedKey) {
+    _makeEntry(data, forcedKey, initialIndex = -1) {
         const key = forcedKey !== undefined ? forcedKey : this._resolveKey(data);
         if (this._byKey.has(key)) {
             throw new Error(`Duplicate factory item key: ${String(key)}`);
         }
 
-        const entry = { key, state: null, inst: null, ctx: null };
+        const entry = { key, state: null, inst: null, ctx: null, _pendingIndex: initialIndex };
         const ctx = {
             key,
-            index: () => this._entries.indexOf(entry),
+            index: () =>
+                entry._pendingIndex !== -1 ? entry._pendingIndex : this._entries.indexOf(entry),
             send: (msg) => this._dispatchItem(entry, msg),
             emit: (output) => {
                 if (this._onOutput) {
@@ -122,6 +123,7 @@ class FactoryInstance {
         entry.ctx = ctx;
         entry.state = typeof this._spec.init === "function" ? this._spec.init(data, ctx) : data;
         entry.inst = mountNode(this._spec.view(entry.state, ctx));
+        entry._pendingIndex = -1;
         return entry;
     }
 
@@ -163,7 +165,7 @@ class FactoryInstance {
     insert(index, data) {
         this._assertAlive();
         const pos = Math.max(0, Math.min(index, this._entries.length));
-        const entry = this._makeEntry(data);
+        const entry = this._makeEntry(data, undefined, pos);
         this._entries.splice(pos, 0, entry);
         this._byKey.set(entry.key, entry);
         insertChildAt(this.element.handle, entry.inst.el.handle, pos);
@@ -176,8 +178,8 @@ class FactoryInstance {
         this._assertAlive();
         const keys = [];
         for (const data of items) {
-            const entry = this._makeEntry(data);
             const pos = this._entries.length;
+            const entry = this._makeEntry(data, undefined, pos);
             this._entries.push(entry);
             this._byKey.set(entry.key, entry);
             insertChildAt(this.element.handle, entry.inst.el.handle, pos);
@@ -193,12 +195,12 @@ class FactoryInstance {
     unshift(...items) {
         this._assertAlive();
         const keys = [];
-        for (let i = items.length - 1; i >= 0; i--) {
-            const entry = this._makeEntry(items[i]);
-            this._entries.unshift(entry);
+        for (let i = 0; i < items.length; i++) {
+            const entry = this._makeEntry(items[i], undefined, i);
+            this._entries.splice(i, 0, entry);
             this._byKey.set(entry.key, entry);
-            insertChildAt(this.element.handle, entry.inst.el.handle, 0);
-            keys.unshift(entry.key);
+            insertChildAt(this.element.handle, entry.inst.el.handle, i);
+            keys.push(entry.key);
         }
         if (keys.length > 0) {
             refreshContainer(this.element.handle);
@@ -312,22 +314,27 @@ class FactoryInstance {
             const { key, data } = planned[i];
             let entry = this._byKey.get(key);
             if (entry) {
-                const nextState =
-                    typeof this._spec.syncItem === "function"
-                        ? this._spec.syncItem(entry.state, data, entry.ctx)
-                        : typeof this._spec.init === "function"
-                          ? this._spec.init(data, entry.ctx)
-                          : data;
-                if (!Object.is(nextState, entry.state)) {
-                    entry.state = nextState;
-                    const patched = patchNode(entry.inst, this._spec.view(entry.state, entry.ctx));
-                    if (patched !== entry.inst) {
-                        symbols.IupDetach(entry.inst.el.handle);
-                        destroyInst(entry.inst);
-                        entry.inst = patched;
-                        insertChildAt(parentHandle, entry.inst.el.handle, i);
+                entry._pendingIndex = i;
+                try {
+                    const nextState =
+                        typeof this._spec.syncItem === "function"
+                            ? this._spec.syncItem(entry.state, data, entry.ctx)
+                            : typeof this._spec.init === "function"
+                              ? this._spec.init(data, entry.ctx)
+                              : data;
+                    if (!Object.is(nextState, entry.state)) {
+                        entry.state = nextState;
+                        const patched = patchNode(entry.inst, this._spec.view(entry.state, entry.ctx));
+                        if (patched !== entry.inst) {
+                            symbols.IupDetach(entry.inst.el.handle);
+                            destroyInst(entry.inst);
+                            entry.inst = patched;
+                            insertChildAt(parentHandle, entry.inst.el.handle, i);
+                        }
+                        changed = true;
                     }
-                    changed = true;
+                } finally {
+                    entry._pendingIndex = -1;
                 }
                 const currentAtPos = symbols.IupGetChild(parentHandle, i);
                 if (
@@ -339,7 +346,7 @@ class FactoryInstance {
                     changed = true;
                 }
             } else {
-                entry = this._makeEntry(data, key);
+                entry = this._makeEntry(data, key, i);
                 this._byKey.set(key, entry);
                 insertChildAt(parentHandle, entry.inst.el.handle, i);
                 changed = true;

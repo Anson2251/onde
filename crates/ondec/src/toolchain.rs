@@ -57,6 +57,13 @@ impl Toolchain {
             None => target.default_family(),
         };
 
+        if family.is_msvc() && options.sysroot.is_some() {
+            return Err(
+                "--sysroot is not supported with the MSVC toolchain (pass --cflags /I<dir> and --ldflags /LIBPATH:<dir> instead)"
+                    .to_owned(),
+            );
+        }
+
         let (program, prefix) = resolve_program(target, family, options.cc.as_deref())?;
 
         Ok(Toolchain {
@@ -85,7 +92,12 @@ impl Toolchain {
 
         args.extend(self.cflags.iter().cloned());
         if let Some(sysroot) = &self.sysroot {
-            args.push(format!("-isysroot{}", sysroot.display()));
+            if self.target.is_macho() && self.family != Family::Gcc {
+                args.push("-isysroot".to_owned());
+                args.push(sysroot.display().to_string());
+            } else {
+                args.push(format!("--sysroot={}", sysroot.display()));
+            }
         }
         args.push(format!("-I{}", job.include_dir.display()));
 
@@ -147,6 +159,48 @@ impl Toolchain {
             .map(|argument| quote(argument))
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    /// The command that strips a linked executable for this toolchain/target, or `None` when
+    /// stripping should be skipped (MSVC, or cross-compilation with no matching target strip tool).
+    pub fn strip_command(&self, output: &Path) -> Option<Vec<String>> {
+        if self.family.is_msvc() || self.target.libc == Libc::Msvc {
+            return None;
+        }
+        if self.target.is_host() || (self.target.is_macho() && cfg!(target_os = "macos")) {
+            return Some(vec!["strip".to_owned(), output.display().to_string()]);
+        }
+
+        // Cross target: check `STRIP_<tuple>` env var, a target-prefixed strip beside/matching
+        // the configured compiler, or `<tuple>-strip` in PATH. Never blindly run host `strip`.
+        let strip_var = format!("STRIP_{}", self.target.tuple.replace('-', "_"));
+        if let Some(value) = env::var_os(&strip_var) {
+            let value = value.to_string_lossy();
+            if !value.trim().is_empty() {
+                if let Ok(mut tokens) = tokenize(&value) {
+                    if !tokens.is_empty() {
+                        tokens.push(output.display().to_string());
+                        return Some(tokens);
+                    }
+                }
+            }
+        }
+
+        for suffix in ["-gcc", "-clang", "-cc"] {
+            if let Some(prefix) = self.program.strip_suffix(suffix) {
+                let candidate = format!("{prefix}-strip");
+                if program_exists(&candidate) {
+                    return Some(vec![candidate, output.display().to_string()]);
+                }
+            }
+        }
+
+        let tuple_strip = format!("{}-strip", self.target.tuple);
+        if program_exists(&tuple_strip) {
+            return Some(vec![tuple_strip, output.display().to_string()]);
+        }
+
+        None
     }
 
     /// Run one command with inherited stdio.
@@ -313,7 +367,18 @@ pub fn quote(argument: &str) -> String {
     format!("'{}'", argument.replace('\'', "'\\''"))
 }
 
-/// The command that strips a linked executable.
+fn program_exists(name: &str) -> bool {
+    let path = Path::new(name);
+    if path.components().count() > 1 {
+        return path.is_file();
+    }
+    let Some(paths) = env::var_os("PATH") else {
+        return false;
+    };
+    env::split_paths(&paths).any(|dir| dir.join(name).is_file())
+}
+
+/// The command that strips a linked executable on the host.
 pub fn strip_command(output: &Path) -> Vec<String> {
     vec!["strip".to_owned(), output.display().to_string()]
 }
@@ -459,5 +524,121 @@ mod tests {
                 .any(|argument| argument.contains("sectcreate,__DATA,__onde,app.bc")),
             "{command:?}"
         );
+    }
+
+    #[test]
+    fn sysroot_uses_target_appropriate_flag_and_rejects_msvc() {
+        // Apple Clang uses `-isysroot <path>`.
+        let darwin = Target::parse("aarch64-apple-darwin").unwrap();
+        let tc = Toolchain::resolve(
+            &darwin,
+            &Options {
+                cc: Some("clang".to_owned()),
+                sysroot: Some(PathBuf::from("/sdk/MacOSX.sdk")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let cmd = tc.link_command(&LinkJob {
+            c_file: Path::new("app.c"),
+            assembly: None,
+            section_file: None,
+            include_dir: Path::new("sdk"),
+            archive: Path::new("sdk/libonde.a"),
+            output: Path::new("app"),
+        });
+        let idx = cmd
+            .iter()
+            .position(|a| a == "-isysroot")
+            .expect("-isysroot");
+        assert_eq!(
+            cmd.get(idx + 1).map(String::as_str),
+            Some("/sdk/MacOSX.sdk")
+        );
+
+        // Linux GCC uses `--sysroot=<path>`.
+        let linux = Target::parse("x86_64-unknown-linux-gnu").unwrap();
+        let tc = Toolchain::resolve(
+            &linux,
+            &Options {
+                cc: Some("x86_64-linux-gnu-gcc".to_owned()),
+                sysroot: Some(PathBuf::from("/opt/sysroot")),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let cmd = tc.link_command(&LinkJob {
+            c_file: Path::new("app.c"),
+            assembly: None,
+            section_file: None,
+            include_dir: Path::new("sdk"),
+            archive: Path::new("sdk/libonde.a"),
+            output: Path::new("app"),
+        });
+        assert!(
+            cmd.contains(&"--sysroot=/opt/sysroot".to_owned()),
+            "{cmd:?}"
+        );
+        assert!(!cmd.iter().any(|a| a.starts_with("-isysroot")), "{cmd:?}");
+
+        // MSVC rejects --sysroot clearly instead of silently ignoring it.
+        let msvc = Target::parse("x86_64-pc-windows-msvc").unwrap();
+        let err = Toolchain::resolve(
+            &msvc,
+            &Options {
+                cc: Some("cl".to_owned()),
+                sysroot: Some(PathBuf::from("C:\\sdk")),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("--sysroot"), "{err}");
+    }
+
+    #[test]
+    fn strip_command_skips_msvc_and_unknown_cross_targets() {
+        let msvc = Target::parse("x86_64-pc-windows-msvc").unwrap();
+        let tc = Toolchain::resolve(
+            &msvc,
+            &Options {
+                cc: Some("cl".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(tc.strip_command(Path::new("app.exe")), None);
+
+        // A foreign target without a matching `<prefix>-strip` in PATH must not fall back to
+        // host `strip`.
+        let foreign = if cfg!(target_os = "macos") {
+            Target::parse("x86_64-unknown-linux-gnu").unwrap()
+        } else {
+            Target::parse("aarch64-apple-darwin").unwrap()
+        };
+        let tc = Toolchain::resolve(
+            &foreign,
+            &Options {
+                cc: Some("nonexistent-cross-driver-cc".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if let Some(cmd) = tc.strip_command(Path::new("app")) {
+            assert_ne!(
+                cmd[0], "strip",
+                "must never run bare host strip on cross binary"
+            );
+        }
+
+        // Host non-MSVC target still uses host `strip`.
+        if let Ok(host) = Target::host() {
+            if host.libc != Libc::Msvc {
+                let tc = Toolchain::resolve(&host, &Options::default()).unwrap();
+                assert_eq!(
+                    tc.strip_command(Path::new("app")),
+                    Some(vec!["strip".to_owned(), "app".to_owned()])
+                );
+            }
+        }
     }
 }

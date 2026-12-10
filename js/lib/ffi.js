@@ -88,7 +88,7 @@ const RESERVED = new Set([
 
 const typeObjects = []; // id -> JavaScript type object
 const structLayouts = new WeakMap(); // class -> layout record
-const builtinStructs = new Set(); // Struct.define results, for `isStructClass`
+const builtinStructs = new WeakSet(); // Struct.define results, for `isStructClass`
 const codecs = new Map();
 
 function ffiError(code, message) {
@@ -107,7 +107,8 @@ function abiClass(type) {
     if (type === voidType) return "void";
     if (type === f32) return "f32";
     if (type === f64) return "f64";
-    if (isPtrType(type) || type === cstring) return "pointer";
+    if (isPtrType(type) || type === cstring || type === buffer) return "pointer";
+    if (type === buffer_length) return `int:${POINTER_BITS}`;
     if (type === bool) return "int:8";
     if (isScalarType(type)) return `int:${type.__bits}`;
     if (isCallbackType(type)) return "pointer";
@@ -189,11 +190,13 @@ function normalizeType(type) {
 // --- scalars ---------------------------------------------------------------------------------
 
 function makeScalar(name, descriptor, bits, coerce, integer) {
+    const abi = descriptor.k === "f32" ? "f32" : descriptor.k === "f64" ? "f64" : `int:${bits}`;
     const type = function boxed(value) {
         if (typeof value === "object" && value !== null && value[TYPED] === true) return value;
         return Object.freeze({
             [TYPED]: true,
             __ffiTyped: true,
+            __ffiAbi: abi,
             type,
             value: coerce(name, value),
         });
@@ -259,6 +262,9 @@ function makeIntBoxer(name, bits, signed) {
                     return value;
                 }
                 if (typeof value === "number" && Number.isSafeInteger(value)) {
+                    if (!signed && value < 0) {
+                        throw invalidArgValue(label, value, `is outside ${name}'s range`);
+                    }
                     return BigInt(value);
                 }
                 throw invalidArgValue(
@@ -401,7 +407,15 @@ class Ptr {
     }
 
     add(offset) {
-        return new Ptr(this.address + BigInt(Math.trunc(offset)), this.type);
+        let delta;
+        if (typeof offset === "bigint") {
+            delta = offset;
+        } else if (typeof offset === "number" && Number.isFinite(offset)) {
+            delta = BigInt(Math.trunc(offset));
+        } else {
+            throw invalidArgType("offset", "number or BigInt", offset);
+        }
+        return new Ptr(this.address + delta, this.type);
     }
 
     deref() {
@@ -526,13 +540,31 @@ class Callback {
             false,
             wrapper,
         );
+        const raw = { id, closed: false, address };
+        const cachedPtr = address === 0n ? null : new Ptr(address, Ptr);
         Object.defineProperties(this, {
-            [RAW]: { value: { id, closed: false } },
+            [RAW]: { value: raw },
             __args: { value: argTypes, enumerable: false },
             __ret: { value: retType, enumerable: false },
             __type: { value: callbackType(argTypes, retType), enumerable: false },
-            address: { value: address, enumerable: false },
-            ptr: { value: address === 0n ? null : new Ptr(address, Ptr), enumerable: true },
+            __ffiClosed: {
+                get() {
+                    return raw.closed;
+                },
+                enumerable: false,
+            },
+            address: {
+                get() {
+                    return raw.closed ? 0n : raw.address;
+                },
+                enumerable: false,
+            },
+            ptr: {
+                get() {
+                    return raw.closed ? null : cachedPtr;
+                },
+                enumerable: true,
+            },
         });
     }
 
@@ -543,8 +575,9 @@ class Callback {
     close() {
         const raw = this[RAW];
         if (raw.closed) return;
-        raw.closed = true;
         ffiHost.callbackClose(raw.id);
+        raw.closed = true;
+        raw.address = 0n;
     }
 
     [Symbol.dispose]() {
@@ -592,10 +625,14 @@ ALIASES.buffer_length = buffer_length;
 // Addresses and plain-value conversion
 // ---------------------------------------------------------------------------------------------
 
+const MAX_U64 = 0xffff_ffff_ffff_ffffn;
+
 function toAddress(label, value) {
     if (value instanceof Ptr) return value.address;
     if (typeof value === "bigint") {
-        if (value < 0n) throw invalidArgValue(label, value, "must not be negative");
+        if (value < 0n || value > MAX_U64) {
+            throw invalidArgValue(label, value, "is outside u64 range");
+        }
         return value;
     }
     if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
@@ -610,10 +647,17 @@ function toAddress(label, value) {
 function pointerArgument(label, value) {
     if (value === null || value === undefined) return null;
     if (value instanceof Ptr) return value.address;
-    if (value instanceof Callback) return value.address;
-    if (isRefHandle(value)) return value.address;
+    if (value instanceof Callback) return callbackAddress(label, value);
+    if (isRefHandle(value)) {
+        if (value.__ffiClosed) {
+            throw ffiError("ERR_FFI_CLOSED", `${label}: this ref handle has been freed`);
+        }
+        return value.address;
+    }
     if (typeof value === "bigint") {
-        if (value < 0n) throw invalidArgValue(label, value, "must not be negative");
+        if (value < 0n || value > MAX_U64) {
+            throw invalidArgValue(label, value, "is outside u64 range");
+        }
         return value;
     }
     throw invalidArgType(label, "Ptr, Callback, ref, BigInt or null", value);
@@ -652,10 +696,10 @@ function ptr(view) {
 function toHost(type, value, label) {
     label = label || "argument";
     if (isTypedValue(value)) {
-        // A boxed value is a type assertion: a pointer box can never fill an integer slot.
+        // A boxed value is a type assertion: its ABI class must match the target parameter.
         const boxedClass = abiClass(value.type);
         const wantedClass = abiClass(type);
-        if ((boxedClass === "pointer") !== (wantedClass === "pointer") && boxedClass !== "void") {
+        if (boxedClass !== wantedClass && boxedClass !== "void") {
             throw ffiError(
                 "ERR_FFI_SIGNATURE_CONFLICT",
                 `${label}: a ${typeName(value.type)} box cannot fill a ${typeName(type)} parameter`,
@@ -693,7 +737,7 @@ function toHost(type, value, label) {
     }
     if (type === bool) {
         if (typeof value !== "boolean") throw invalidArgType(label, "boolean", value);
-        return value;
+        return value ? 1 : 0;
     }
     if (type === f32 || type === f64) {
         if (typeof value !== "number") throw invalidArgType(label, "number", value);
@@ -1215,6 +1259,9 @@ function coerceField(type, value, name) {
             value instanceof Callback ||
             isRefHandle(value)
         ) {
+            if (value !== null && value.__ffiClosed) {
+                throw ffiError("ERR_FFI_CLOSED", `${name}: handle has been closed or freed`);
+            }
             return value;
         }
         throw invalidArgType(name, "Ptr or null", value);
@@ -1341,6 +1388,12 @@ function makeArrayView(view, type, offset) {
     const write = (index, value) => {
         if (!Number.isInteger(index) || index < 0 || index >= count) {
             throw invalidArgValue("index", index, `must be within 0..${count - 1}`);
+        }
+        if (element === cstring) {
+            throw ffiError(
+                "ERR_FFI_UNSUPPORTED_LAYOUT",
+                "a cstring element cannot be written through a view (the bytes would have no owner)",
+            );
         }
         ffiHost.write(
             ensureRegistered(element),
@@ -1516,7 +1569,7 @@ function decodeField(type, value, name) {
         if (value === null || typeof value === "string") return value;
         throw invalidArgType(name, "string or null", value);
     }
-    if (isPtrType(type) || isCallbackType(type)) {
+    if (isPtrType(type) || isCallbackType(type) || type === Callback) {
         if (value === null) return null;
         throw ffiError(
             "ERR_FFI_NOT_REVIVABLE",
@@ -1993,29 +2046,48 @@ const registry =
 function ref(type) {
     const resolved = normalizeType(type);
     const bytes = typeInfo(resolved).bytes;
-    const address = ffiHost.allocZeroed(bytes);
+    let currentAddress = ffiHost.allocZeroed(bytes);
     let freed = false;
+    const assertLive = () => {
+        if (freed) {
+            throw ffiError("ERR_FFI_CLOSED", "this ref handle has been freed");
+        }
+    };
     const handle = {
         __ffiRef: true,
-        address,
+        get __ffiClosed() {
+            return freed;
+        },
+        get address() {
+            return currentAddress;
+        },
         bytes,
         get value() {
-            return fromHost(resolved, ffiHost.read(ensureRegistered(resolved), address, 0));
+            assertLive();
+            return fromHost(resolved, ffiHost.read(ensureRegistered(resolved), currentAddress, 0));
         },
         set value(next) {
-            ffiHost.write(ensureRegistered(resolved), address, 0, toHost(resolved, next, "value"));
+            assertLive();
+            ffiHost.write(
+                ensureRegistered(resolved),
+                currentAddress,
+                0,
+                toHost(resolved, next, "value"),
+            );
         },
         free() {
             if (freed) return;
+            const addr = currentAddress;
+            ffiHost.free(addr);
             freed = true;
+            currentAddress = 0n;
             if (registry !== null) registry.unregister(handle);
-            ffiHost.free(address);
         },
         [Symbol.dispose]() {
             handle.free();
         },
     };
-    if (registry !== null) registry.register(handle, address, handle);
+    if (registry !== null) registry.register(handle, currentAddress, handle);
     return handle;
 }
 

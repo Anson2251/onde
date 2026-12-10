@@ -548,6 +548,12 @@ pub unsafe fn read_value(entry: &TypeEntry, address: usize) -> Value {
 /// `address` must point to at least `entry.bytes` readable bytes (and each pointer field, when
 /// read as `cstring`, must be NUL-terminated or null).
 pub unsafe fn read_in(table: &TypeTable, entry: &TypeEntry, address: usize) -> Result<Value> {
+    if address == 0 {
+        return Err(Error::fault(
+            "ERR_FFI_INVALID_ADDRESS",
+            "cannot read from a null address".to_owned(),
+        ));
+    }
     match &entry.ty {
         Type::Array { of, count } => {
             let element = table.get(*of)?;
@@ -582,6 +588,15 @@ pub unsafe fn write_in(
     address: usize,
     value: &Value,
 ) -> Result<()> {
+    if matches!(entry.ty, Type::Void) {
+        return Ok(());
+    }
+    if address == 0 {
+        return Err(Error::fault(
+            "ERR_FFI_INVALID_ADDRESS",
+            "cannot write to a null address".to_owned(),
+        ));
+    }
     match &entry.ty {
         Type::Void => Ok(()),
         Type::Int { bits, signed } => {

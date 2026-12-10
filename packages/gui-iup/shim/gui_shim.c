@@ -244,7 +244,8 @@ static int gui_offer(
     }
 #define GUI_TRAMPOLINE_INT3(fn, cb) \
     static int fn(Ihandle* ih, int a, int b, int c) { \
-        return gui_offer(ih, cb, (int32_t)a, (int32_t)((b & 0xFFFF) | ((c & 0xFFFF) << 16)), IUP_DEFAULT); \
+        uint32_t packed = ((uint32_t)b & 0xFFFFu) | (((uint32_t)c & 0xFFFFu) << 16); \
+        return gui_offer(ih, cb, (int32_t)a, (int32_t)packed, IUP_DEFAULT); \
     }
 #define GUI_TRAMPOLINE_PTR_INT2(fn, cb) \
     static int fn(Ihandle* ih, Ihandle* other, int x, int y) { \

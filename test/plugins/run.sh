@@ -244,4 +244,53 @@ test -f "$proj/plugins/hand-made/index.js"
 test ! -d "$proj/plugins/@test/c-math"
 echo "ok        tuckbox plugin ls live merge, vendored protection, and managed remove"
 
+# --- 8. Symlinked plugin dirs, broken symlinks, numeric prerelease semver, ONDE_PLUGIN_PATH shadow ---
+
+mkdir -p "$work/symlink-target/linked-plugin" "$work/symlink-target/scoped-target" "$proj/plugins/@linked"
+cat > "$work/symlink-target/linked-plugin/onde.plugin.json" <<'EOF'
+{
+  "format": "onde-plugin/1",
+  "name": "linked-plugin",
+  "version": "1.0.0",
+  "target": "any",
+  "engines": { "onde": "<1.0.0-alpha.10 || >=0.1.0" }
+}
+EOF
+printf 'module.exports = { linked: true };\n' > "$work/symlink-target/linked-plugin/index.js"
+printf 'module.exports = { scoped: true };\n' > "$work/symlink-target/scoped-target/index.js"
+ln -s "$work/symlink-target/linked-plugin" "$proj/plugins/linked-plugin"
+ln -s "$work/symlink-target/scoped-target" "$proj/plugins/@linked/sub"
+ln -s "$work/does-not-exist" "$proj/plugins/broken-link"
+ln -s "$work/does-not-exist" "$proj/plugins/@linked/broken-child"
+
+cat > "$proj/sub/symlink-check.js" <<'EOF'
+const assert = require("node:assert");
+const plugin = require("onde:plugin");
+
+const linked = require("onde:plugin/linked-plugin");
+assert.strictEqual(linked.linked, true);
+const scoped = require("onde:plugin/@linked/sub");
+assert.strictEqual(scoped.scoped, true);
+
+const records = plugin.list();
+const linkedRec = records.find((r) => r.id === "linked-plugin");
+assert(linkedRec && linkedRec.active && linkedRec.usable, `expected usable linked-plugin: ${JSON.stringify(linkedRec)}`);
+const scopedRec = records.find((r) => r.id === "@linked/sub");
+assert(scopedRec && scopedRec.active && scopedRec.usable, `expected usable @linked/sub: ${JSON.stringify(scopedRec)}`);
+assert(!records.some((r) => r.id === "broken-link" || r.id === "@linked/broken-child"), "broken symlinks must be skipped");
+console.log("symlink-ok");
+EOF
+
+out="$("$onde" "$proj/sub/symlink-check.js")"
+[ "$out" = "symlink-ok" ] || { echo "FAIL symlink-check: $out" >&2; exit 1; }
+
+# Verify `tuckbox plugin ls` reports [shadowed] when shadowed by ONDE_PLUGIN_PATH.
+mkdir -p "$work/env-shadow/sys-strlen"
+ls_shadow="$(cd "$proj" && ONDE_PLUGIN_PATH="$work/env-shadow" "$onde" "$tuckbox" plugin ls)"
+echo "$ls_shadow" | grep -q 'sys-strlen@.*\[ok\] \[shadowed\]' || {
+  echo "FAIL ls missing ONDE_PLUGIN_PATH [shadowed]: $ls_shadow" >&2
+  exit 1
+}
+echo "ok        symlinked plugins, broken symlinks, and ONDE_PLUGIN_PATH [shadowed] in tuckbox plugin ls"
+
 echo "plugins suite passed"

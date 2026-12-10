@@ -228,6 +228,7 @@ pub(crate) struct PayloadImage {
 }
 
 /// Why a payload cannot be run by this runtime.
+#[derive(Debug)]
 pub(crate) enum PayloadFailure {
     /// Built for a different engine: its bytecode must not be read (exit 78).
     Abi(String),
@@ -275,6 +276,15 @@ impl ModuleRuntime {
                 // The stream covers everything after the header, and the runtime needs the whole
                 // image back (the parser reads the header too), so rebuild it with the compressed
                 // bit cleared.
+                // Cap initial pre-allocation and reject implausibly huge headers before touching
+                // the allocator: `total_len` comes from the payload header and may be corrupt.
+                const MAX_PAYLOAD_LEN: usize = 512 * 1024 * 1024;
+                const MAX_PREALLOC: usize = 4 * 1024 * 1024;
+                if total_len > MAX_PAYLOAD_LEN {
+                    return Err(PayloadFailure::Corrupt(format!(
+                        "payload header claims {total_len} bytes, exceeding the {MAX_PAYLOAD_LEN}-byte limit"
+                    )));
+                }
                 let body_len = total_len
                     .checked_sub(ln_payload::HEADER_LEN)
                     .ok_or_else(|| {
@@ -282,9 +292,9 @@ impl ModuleRuntime {
                             "payload header claims {total_len} bytes, less than the header"
                         ))
                     })?;
-                // The image is built once: header first, then the body decoded straight into the
-                // same allocation. No second buffer, no copy.
-                let mut image = Vec::with_capacity(total_len);
+                let initial_body_cap =
+                    body_len.min(stream.len().saturating_mul(4).clamp(4096, MAX_PREALLOC));
+                let mut image = Vec::with_capacity(ln_payload::HEADER_LEN + initial_body_cap);
                 image.extend_from_slice(&bytes[..ln_payload::HEADER_LEN]);
                 match codec {
                     ln_payload::Codec::Zlib => {
@@ -299,7 +309,10 @@ impl ModuleRuntime {
                         image.len()
                     )));
                 }
-                image[10] &= !(ln_payload::FLAG_COMPRESSED as u8);
+                // Clear both FLAG_COMPRESSED (bit 0) and the 2-bit codec id (bits 1..=2).
+                let flags = u16::from_le_bytes([image[10], image[11]])
+                    & !(ln_payload::FLAG_COMPRESSED | (0b11 << 1));
+                image[10..12].copy_from_slice(&flags.to_le_bytes());
                 &*Box::leak(image.into_boxed_slice())
             }
             Err(error) => return Err(PayloadFailure::Corrupt(error.to_string())),
@@ -326,6 +339,26 @@ impl ModuleRuntime {
     /// The payload, when this process was compiled.
     pub fn payload(&self) -> Option<Rc<PayloadImage>> {
         self.payload.borrow().clone()
+    }
+
+    /// Resolve `import.meta.resolve(specifier)` in compiled mode.
+    ///
+    /// Returns `Ok(Some(url))` when the importer lives in the payload, matching compiled-mode
+    /// `import` resolution. Returns `Ok(None)` in normal mode or when `base` is an unbundled
+    /// plugin loaded from disk, letting the caller fall back to filesystem resolution.
+    pub(crate) fn resolve_meta_in_payload<'js>(
+        &self,
+        ctx: &js::Ctx<'js>,
+        base: &str,
+        specifier: &str,
+    ) -> js::Result<Option<String>> {
+        let Some(payload) = self.payload() else {
+            return Ok(None);
+        };
+        if self.resolved.borrow().contains_key(base) {
+            return Ok(None);
+        }
+        resolve_in_payload(ctx, self, &payload, base, specifier).map(Some)
     }
 
     /// Install the engine's module loader. Called once, before the bootstrap runs.
@@ -583,6 +616,7 @@ fn load_from_payload<'js>(
                     &format!("payload module '{key}' is not UTF-8"),
                 )
             })?;
+            let source = ln_engine::strip_source_prefix(source);
             let module = js::Module::declare(ctx.clone(), name, source)?;
             meta_payload(ctx, &module, name, key)?;
             Ok(module)
@@ -627,7 +661,9 @@ fn decompress_zlib_into(
     _body_len: usize,
 ) -> Result<(), PayloadFailure> {
     Err(PayloadFailure::Corrupt(
-        "this payload is zlib-compressed, but this runtime was built without the zlib payload          decoder; rebuild the app with `--compress none` or `--compress zstd`, or link a runtime          that enables the `zlib-payload` feature"
+        "this payload is zlib-compressed, but this runtime was built without the zlib payload \
+         decoder; rebuild the app with `--compress none` or `--compress zstd`, or link a runtime \
+         that enables the `zlib-payload` feature"
             .to_owned(),
     ))
 }
@@ -670,18 +706,33 @@ fn decompress_zstd_into(
     ))
 }
 
-/// Decode an LZ4 raw-block payload body straight into the pre-allocated image buffer.
+/// Decode an LZ4 raw-block payload body into `out`, growing progressively up to `body_len` so a
+/// corrupt header claiming a huge `total_len` for a tiny stream never triggers a huge allocation.
 fn decompress_lz4_into(
     stream: &[u8],
     out: &mut Vec<u8>,
     body_len: usize,
 ) -> Result<(), PayloadFailure> {
     let start = out.len();
-    out.resize(start + body_len, 0);
-    let written = lz4_flex::block::decompress_into(stream, &mut out[start..])
-        .map_err(|error| PayloadFailure::Corrupt(format!("cannot inflate lz4 payload: {error}")))?;
-    out.truncate(start + written);
-    Ok(())
+    let mut cap = body_len.min(stream.len().saturating_mul(4).max(4096));
+    loop {
+        out.resize(start + cap, 0);
+        match lz4_flex::block::decompress_into(stream, &mut out[start..]) {
+            Ok(written) => {
+                out.truncate(start + written);
+                return Ok(());
+            }
+            Err(lz4_flex::block::DecompressError::OutputTooSmall { .. }) if cap < body_len => {
+                cap = cap.saturating_mul(2).min(body_len);
+            }
+            Err(error) => {
+                out.truncate(start);
+                return Err(PayloadFailure::Corrupt(format!(
+                    "cannot inflate lz4 payload: {error}"
+                )));
+            }
+        }
+    }
 }
 
 /// The `file:///<key>` form of a payload key.
@@ -1016,6 +1067,61 @@ mod tests {
         assert_eq!(
             ln_modules::lookup_builtin("node:fs/promises"),
             Some("fs/promises")
+        );
+    }
+
+    #[test]
+    fn corrupt_huge_total_len_does_not_oom_on_compressed_payload() {
+        // Build a valid minimal uncompressed image, then forge a compressed header with a huge
+        // `total_len` and tiny LZ4 stream.
+        let mut builder =
+            ln_payload::Builder::new(&ln_engine::engine_stamp_parsed()).expect("builder");
+        builder
+            .push("entry.js", ln_payload::Kind::Source, b"export default 1;\n")
+            .expect("push");
+        builder.set_entry("entry.js").expect("entry");
+        let mut raw = builder.build().expect("build");
+
+        // Set FLAG_COMPRESSED | LZ4 (codec = 2 -> bits 0b101 = 5), and total_len = u32::MAX.
+        let flags: u16 = ln_payload::FLAG_COMPRESSED | ((ln_payload::Codec::Lz4.id()) << 1);
+        raw[10..12].copy_from_slice(&flags.to_le_bytes());
+        raw[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+        raw.truncate(ln_payload::HEADER_LEN + 8);
+
+        let leaked: &'static [u8] = Box::leak(raw.into_boxed_slice());
+        let runtime =
+            ModuleRuntime::with_plugin_roots(".", Vec::new(), ln_io::Permit::unconfined());
+        let err = runtime
+            .set_payload(leaked)
+            .expect_err("must reject huge total_len");
+        assert!(matches!(err, PayloadFailure::Corrupt(_)));
+    }
+
+    #[test]
+    fn lz4_decompression_clears_codec_flag_bits_and_handles_high_ratio() {
+        let mut builder =
+            ln_payload::Builder::new(&ln_engine::engine_stamp_parsed()).expect("builder");
+        // Highly repetitive source (> 10x compression ratio) exercises progressive buffer growth.
+        let repetitive = format!("// {}\nexport const x = 1;\n", "a".repeat(64 * 1024));
+        builder
+            .push("entry.js", ln_payload::Kind::Source, repetitive.as_bytes())
+            .expect("push");
+        builder.set_entry("entry.js").expect("entry");
+        let image = builder.build().expect("build");
+        let compressed = ln_payload::compress(&image, ln_payload::Codec::Lz4, |body| {
+            Ok(lz4_flex::block::compress(body))
+        })
+        .expect("compress lz4");
+
+        let leaked: &'static [u8] = Box::leak(compressed.into_boxed_slice());
+        let runtime =
+            ModuleRuntime::with_plugin_roots(".", Vec::new(), ln_io::Permit::unconfined());
+        runtime.set_payload(leaked).expect("lz4 payload loads");
+        let image = runtime.payload().expect("payload present");
+        assert_eq!(
+            image.payload.header().flags,
+            0,
+            "compressed and codec bits must all be cleared after decompression"
         );
     }
 }

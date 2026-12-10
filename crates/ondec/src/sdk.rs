@@ -21,9 +21,10 @@
 //! bytecode and `cc`, and `curl` is present on macOS, most Linux distributions, and Windows 10
 //! and later. `--sdk <dir>` and a warm cache need no network at all.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use ln_abi::{Stamp, PREFIX};
 use sha2::{Digest, Sha256};
@@ -78,7 +79,7 @@ pub fn resolve(target: &crate::target::Target, options: &Options) -> Result<Sdk,
         }
         None => {
             let dir = cache_dir(&options.version, target)?;
-            if !is_populated(&dir) {
+            if !is_populated(&dir, target) {
                 if options.no_fetch {
                     return Err(format!(
                         "no SDK for {} in the cache ({}) and --no-fetch was given\n  \
@@ -112,6 +113,11 @@ pub fn verify(dir: &Path, target: &crate::target::Target) -> Result<Sdk, String>
             dir.display(),
             target.archive_name()
         ));
+    }
+
+    let sums_path = dir.join("SHA256SUMS");
+    if sums_path.is_file() {
+        verify_checksum(&sums_path, dir, target)?;
     }
 
     let bytes =
@@ -195,8 +201,9 @@ pub fn cache_dir(version: &str, target: &crate::target::Target) -> Result<PathBu
     Ok(cache_root().join(version).join(&target.tuple))
 }
 
-fn is_populated(dir: &Path) -> bool {
-    dir.join("onde.h").is_file()
+/// True when a cache directory contains both the header and the target archive.
+pub fn is_populated(dir: &Path, target: &crate::target::Target) -> bool {
+    dir.join("onde.h").is_file() && dir.join(target.archive_name()).is_file()
 }
 
 fn base_url(options: &Options, version: &str) -> String {
@@ -209,21 +216,56 @@ fn base_url(options: &Options, version: &str) -> String {
 }
 
 fn download(dir: &Path, target: &crate::target::Target, options: &Options) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    download_with(dir, target, options, fetch)
+}
+
+fn download_with<F>(
+    dir: &Path,
+    target: &crate::target::Target,
+    options: &Options,
+    mut fetch_fn: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, &Path) -> Result<(), String>,
+{
+    let parent = dir
+        .parent()
+        .ok_or_else(|| format!("invalid SDK cache directory {}", dir.display()))?;
+    fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
+
+    // Stage all downloads into a sibling temp directory so failed transfers or bad checksums
+    // never leave a poisoned or partial cache behind.
+    let staging = tempfile::Builder::new()
+        .prefix(".sdk-staging-")
+        .tempdir_in(parent)
+        .map_err(|error| format!("create staging directory in {}: {error}", parent.display()))?;
     let url = base_url(options, &options.version);
 
-    fetch(&format!("{url}/onde.h"), &dir.join("onde.h"))?;
-    fetch(
+    fetch_fn(&format!("{url}/onde.h"), &staging.path().join("onde.h"))?;
+    fetch_fn(
         &format!("{url}/{}", target.archive_name()),
-        &dir.join(target.archive_name()),
+        &staging.path().join(target.archive_name()),
     )?;
 
     // The checksum file is release metadata, not part of the SDK; verify when it is available and
     // refuse a mismatch. A release without it still has the ABI stamp check below.
-    let sums_path = dir.join("SHA256SUMS");
-    match fetch(&format!("{url}/SHA256SUMS"), &sums_path) {
-        Ok(()) => verify_checksum(&sums_path, dir, target)?,
-        Err(error) => eprintln!("ondec: warning: no SHA256SUMS to verify the download ({error})"),
+    let sums_path = staging.path().join("SHA256SUMS");
+    match fetch_fn(&format!("{url}/SHA256SUMS"), &sums_path) {
+        Ok(()) => verify_checksum(&sums_path, staging.path(), target)?,
+        Err(error) => {
+            let _ = fs::remove_file(&sums_path);
+            eprintln!("ondec: warning: no SHA256SUMS to verify the download ({error})");
+        }
+    }
+
+    if dir.exists() {
+        fs::remove_dir_all(dir)
+            .map_err(|error| format!("replace incomplete SDK cache {}: {error}", dir.display()))?;
+    }
+    let staged_path = staging.keep();
+    if let Err(error) = fs::rename(&staged_path, dir) {
+        let _ = fs::remove_dir_all(&staged_path);
+        return Err(format!("move verified SDK into {}: {error}", dir.display()));
     }
     Ok(())
 }
@@ -246,22 +288,77 @@ fn fetch(url: &str, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_checksum(sums: &Path, dir: &Path, target: &crate::target::Target) -> Result<(), String> {
+/// Parse a `SHA256SUMS` file produced by `shasum -a 256` or `sha256sum`.
+///
+/// Accepts `<hex>  <file>` (two spaces, text mode), `<hex> *<file>` (space + asterisk, binary
+/// mode), and `<hex> <file>` (single space), rejecting malformed lines.
+pub fn parse_sha256sums(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut entries = BTreeMap::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some((hash, rest)) = line.split_once([' ', '\t']) else {
+            return Err(format!("malformed line in SHA256SUMS: {line:?}"));
+        };
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("malformed SHA-256 digest in SHA256SUMS: {hash:?}"));
+        }
+        let file = rest.trim_start_matches([' ', '\t']);
+        let file = file.strip_prefix('*').unwrap_or(file);
+        if file.is_empty() {
+            return Err(format!("missing filename in SHA256SUMS line: {line:?}"));
+        }
+        entries.insert(file.to_owned(), hash.to_ascii_lowercase());
+    }
+    Ok(entries)
+}
+
+/// Verify the required SDK files (and any other listed files present in `dir`) against `sums`.
+pub fn verify_checksum(
+    sums: &Path,
+    dir: &Path,
+    target: &crate::target::Target,
+) -> Result<(), String> {
     let text =
         fs::read_to_string(sums).map_err(|error| format!("read {}: {error}", sums.display()))?;
-    for name in ["onde.h", target.archive_name().as_str()] {
-        let expected = text
-            .lines()
-            .find_map(|line| {
-                let (hash, file) = line.split_once(char::is_whitespace)?;
-                (file.trim_start_matches('*') == name).then(|| hash.to_lowercase())
-            })
+    let parsed = parse_sha256sums(&text)?;
+
+    let archive_name = target.archive_name();
+    let required = ["onde.h", archive_name.as_str()];
+    for name in required {
+        let expected = parsed
+            .get(name)
             .ok_or_else(|| format!("SHA256SUMS has no entry for {name}"))?;
         let actual = sha256(&dir.join(name))?;
-        if actual != expected {
+        if actual != *expected {
             return Err(format!(
                 "{name} does not match SHA256SUMS\n  expected {expected}\n  actual   {actual}"
             ));
+        }
+    }
+
+    // Also verify any other listed bundle files (e.g. `onde`, `ondec`) that are present in `dir`,
+    // ignoring entries for other targets in a merged release `SHA256SUMS` and rejecting traversal.
+    for (name, expected) in &parsed {
+        if required.contains(&name.as_str()) {
+            continue;
+        }
+        let rel = Path::new(name);
+        let is_plain_file = rel.components().all(|c| matches!(c, Component::Normal(_)))
+            && rel.components().count() == 1;
+        if !is_plain_file {
+            continue;
+        }
+        let candidate = dir.join(rel);
+        if candidate.is_file() {
+            let actual = sha256(&candidate)?;
+            if actual != *expected {
+                return Err(format!(
+                    "{name} does not match SHA256SUMS\n  expected {expected}\n  actual   {actual}"
+                ));
+            }
         }
     }
     Ok(())
@@ -328,5 +425,107 @@ mod tests {
         let error = verify(&dir, &target).unwrap_err();
         assert!(error.contains("libonde-aarch64-apple-darwin.a"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verifies_two_space_binary_star_and_single_space_sha256sums() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = crate::target::Target::parse("aarch64-apple-darwin").unwrap();
+        let header = dir.path().join("onde.h");
+        let archive = dir.path().join(target.archive_name());
+        fs::write(&header, b"/* header */\n").unwrap();
+        fs::write(&archive, b"archive-bytes").unwrap();
+
+        let h_sum = sha256(&header).unwrap();
+        let a_sum = sha256(&archive).unwrap();
+
+        // Standard two-space output from `shasum -a 256` / `sha256sum`.
+        let sums = dir.path().join("SHA256SUMS");
+        fs::write(
+            &sums,
+            format!("{h_sum}  onde.h\n{a_sum}  {}\n", target.archive_name()),
+        )
+        .unwrap();
+        verify_checksum(&sums, dir.path(), &target).expect("two-space format must pass");
+
+        // Binary-mode `*` prefix (`<hex> *<file>` and `<hex>  *<file>`).
+        fs::write(
+            &sums,
+            format!("{h_sum} *onde.h\n{a_sum}  *{}\n", target.archive_name()),
+        )
+        .unwrap();
+        verify_checksum(&sums, dir.path(), &target).expect("binary * prefix must pass");
+
+        // Single-space format (`<hex> <file>`).
+        fs::write(
+            &sums,
+            format!("{h_sum} onde.h\n{a_sum} {}\n", target.archive_name()),
+        )
+        .unwrap();
+        verify_checksum(&sums, dir.path(), &target).expect("single-space format must pass");
+    }
+
+    #[test]
+    fn rejects_checksum_mismatch_and_malformed_sha256sums() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = crate::target::Target::parse("aarch64-apple-darwin").unwrap();
+        let header = dir.path().join("onde.h");
+        let archive = dir.path().join(target.archive_name());
+        fs::write(&header, b"/* header */\n").unwrap();
+        fs::write(&archive, b"archive-bytes").unwrap();
+
+        let h_sum = sha256(&header).unwrap();
+        let bad_sum = "0".repeat(64);
+        let sums = dir.path().join("SHA256SUMS");
+        fs::write(
+            &sums,
+            format!("{h_sum}  onde.h\n{bad_sum}  {}\n", target.archive_name()),
+        )
+        .unwrap();
+        let err = verify_checksum(&sums, dir.path(), &target).unwrap_err();
+        assert!(err.contains("does not match SHA256SUMS"), "{err}");
+
+        // Malformed line (short hash) must be rejected.
+        fs::write(&sums, "not-a-hash  onde.h\n").unwrap();
+        let err = verify_checksum(&sums, dir.path(), &target).unwrap_err();
+        assert!(err.contains("malformed"), "{err}");
+    }
+
+    #[test]
+    fn failed_download_verification_leaves_cache_clean() {
+        let root = tempfile::tempdir().unwrap();
+        let target = crate::target::Target::parse("aarch64-apple-darwin").unwrap();
+        let cache = root.path().join("0.1.0").join(&target.tuple);
+        let options = Options {
+            dir: None,
+            version: "0.1.0".to_owned(),
+            no_fetch: false,
+            base_url: Some("https://example.invalid".to_owned()),
+        };
+
+        let archive_name = target.archive_name();
+        let err = download_with(&cache, &target, &options, |url, dest| {
+            if url.ends_with("/onde.h") {
+                fs::write(dest, b"/* header */").unwrap();
+            } else if url.ends_with(&format!("/{archive_name}")) {
+                fs::write(dest, b"tampered-archive").unwrap();
+            } else if url.ends_with("/SHA256SUMS") {
+                let bad = "f".repeat(64);
+                fs::write(dest, format!("{bad}  onde.h\n{bad}  {archive_name}\n")).unwrap();
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(err.contains("does not match SHA256SUMS"), "{err}");
+        assert!(
+            !cache.exists(),
+            "cache dir must not exist after failed checksum verification"
+        );
+        assert!(!is_populated(&cache, &target));
+
+        // Partial directory with only onde.h is not considered populated.
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("onde.h"), b"/* partial */").unwrap();
+        assert!(!is_populated(&cache, &target));
     }
 }

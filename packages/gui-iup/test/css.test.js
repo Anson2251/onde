@@ -55,6 +55,13 @@ assert.strictEqual(css.parseRadius("9999px", 100, 40), 20);
 assert.strictEqual(css.parseRadius("8px", 100, 40), 8);
 assert.strictEqual(css.mapCursor("pointer"), "HAND");
 assert.strictEqual(css.mapCursor("not-allowed"), "NO");
+assert.strictEqual(css.unmapCursor("HAND"), "pointer");
+assert.strictEqual(css.unmapCursor("ARROW"), "default");
+assert.strictEqual(css.unmapCursor("IBEAM"), "text");
+assert.strictEqual(css.unmapCursor("MOVE"), "move");
+assert.strictEqual(css.unmapCursor("CROSS"), "crosshair");
+assert.strictEqual(css.unmapCursor("NO"), "not-allowed");
+assert.strictEqual(css.unmapCursor(null), "default");
 
 const bd = css.parseBorderShorthand("2px dashed rgba(255, 0, 0, 0.5)");
 assert.strictEqual(bd.width, 2);
@@ -186,6 +193,156 @@ assert.deepStrictEqual(darkCard.background.color, { r: 30, g: 41, b: 59, a: 255 
     assert.strictEqual(subA, 1);
     assert.strictEqual(subB, 2);
     offB();
+
+    // 8. Outline standalone outlineWidth / outlineStyle falls back to fgColor
+    const baseState = { hover: false, active: false, checked: false, focused: true, disabled: false };
+    const outWidthOnly = css.computeSurfaceStyle({
+        name: "",
+        className: "",
+        state: baseState,
+        styleLayers: [{ color: "#123456", outlineWidth: 2, outlineOffset: 4 }],
+        localSheet: null,
+        theme: mockTheme,
+    });
+    assert.strictEqual(outWidthOnly.outline.width, 2);
+    assert.strictEqual(outWidthOnly.outline.style, "solid");
+    assert.strictEqual(outWidthOnly.outline.offset, 4);
+    assert.deepStrictEqual(outWidthOnly.outline.color, { r: 0x12, g: 0x34, b: 0x56, a: 255 });
+
+    const outStyleOnly = css.computeSurfaceStyle({
+        name: "",
+        className: "",
+        state: baseState,
+        styleLayers: [{ color: "#abcdef", outlineStyle: "dashed" }],
+        localSheet: null,
+        theme: mockTheme,
+    });
+    assert.strictEqual(outStyleOnly.outline.width, 1);
+    assert.strictEqual(outStyleOnly.outline.style, "dashed");
+    assert.deepStrictEqual(outStyleOnly.outline.color, { r: 0xab, g: 0xcd, b: 0xef, a: 255 });
+
+    // 9. background vs backgroundColor cascade & declaration order
+    const bgSheet = css.styleSheet(`
+        .grad-then-color { background: linear-gradient(90deg, #ff0000, #0000ff); }
+        .grad-then-color:hover { background-color: #00ff00; }
+        .color-then-grad { background-color: #00ff00; }
+        .color-then-grad:hover { background: linear-gradient(0deg, #ff0000, #0000ff); }
+        .same-rule { background: #ff0000; background-color: #00ff00; background: #0000ff; }
+    `);
+    const bgTheme = { ...mockTheme, isDark: false, _sheets: [bgSheet] };
+    const hoverState = { hover: true, active: false, checked: false, focused: false, disabled: false };
+    const idleState = { hover: false, active: false, checked: false, focused: false, disabled: false };
+
+    const gtcHover = css.computeSurfaceStyle({
+        name: "",
+        className: "grad-then-color",
+        state: hoverState,
+        styleLayers: [],
+        localSheet: null,
+        theme: bgTheme,
+    });
+    assert.strictEqual(gtcHover.background.type, "solid");
+    assert.deepStrictEqual(gtcHover.background.color, { r: 0, g: 255, b: 0, a: 255 });
+
+    const ctgHover = css.computeSurfaceStyle({
+        name: "",
+        className: "color-then-grad",
+        state: hoverState,
+        styleLayers: [],
+        localSheet: null,
+        theme: bgTheme,
+    });
+    assert.strictEqual(ctgHover.background.type, "linear");
+    assert.strictEqual(ctgHover.background.angle, 0);
+
+    const sameRuleRes = css.computeSurfaceStyle({
+        name: "",
+        className: "same-rule",
+        state: idleState,
+        styleLayers: [],
+        localSheet: null,
+        theme: bgTheme,
+    });
+    assert.deepStrictEqual(sameRuleRes.background.color, { r: 0, g: 0, b: 255, a: 255 });
+
+    // Inline layer backgroundColor overrides earlier sheet background
+    const inlineOverride = css.computeSurfaceStyle({
+        name: "",
+        className: "grad-then-color",
+        state: idleState,
+        styleLayers: [{ backgroundColor: "#112233" }],
+        localSheet: null,
+        theme: bgTheme,
+    });
+    assert.strictEqual(inlineOverride.background.type, "solid");
+    assert.deepStrictEqual(inlineOverride.background.color, { r: 0x11, g: 0x22, b: 0x33, a: 255 });
+
+    // Reactive style mutation order: later write between background and backgroundColor wins
+    const reactBg = css.reactiveStyle({ background: "#ff0000", backgroundColor: "#00ff00" });
+    let rBg = css.computeSurfaceStyle({
+        name: "",
+        className: "",
+        state: idleState,
+        styleLayers: [reactBg],
+        localSheet: null,
+        theme: bgTheme,
+    });
+    assert.deepStrictEqual(rBg.background.color, { r: 0, g: 255, b: 0, a: 255 });
+    reactBg.background = "#0000ff";
+    rBg = css.computeSurfaceStyle({
+        name: "",
+        className: "",
+        state: idleState,
+        styleLayers: [reactBg],
+        localSheet: null,
+        theme: bgTheme,
+    });
+    assert.deepStrictEqual(rBg.background.color, { r: 0, g: 0, b: 255, a: 255 });
+
+    // 10. Cross-stylesheet specificity cascade
+    const sheetEarly = css.styleSheet(`
+        #hero { background: #10b981; }
+        .btn:hover { background: #1d4ed8; }
+        .btn { background: #ef4444; }
+    `);
+    const sheetLate = css.styleSheet(`
+        surface { background: #ffffff; }
+        .btn { background: #64748b; }
+    `);
+    const multiSheetTheme = { ...mockTheme, isDark: false, _sheets: [sheetEarly, sheetLate] };
+
+    // #hero in earlier sheet beats .btn and surface in later sheet
+    const heroCross = css.computeSurfaceStyle({
+        name: "hero",
+        className: "btn",
+        state: idleState,
+        styleLayers: [],
+        localSheet: null,
+        theme: multiSheetTheme,
+    });
+    assert.deepStrictEqual(heroCross.background.color, { r: 16, g: 185, b: 129, a: 255 });
+
+    // .btn:hover in earlier sheet beats .btn in later sheet
+    const hoverCross = css.computeSurfaceStyle({
+        name: "",
+        className: "btn",
+        state: hoverState,
+        styleLayers: [],
+        localSheet: null,
+        theme: multiSheetTheme,
+    });
+    assert.deepStrictEqual(hoverCross.background.color, { r: 29, g: 78, b: 216, a: 255 });
+
+    // Equal specificity (.btn) in later sheet still beats .btn in earlier sheet
+    const tieCross = css.computeSurfaceStyle({
+        name: "",
+        className: "btn",
+        state: idleState,
+        styleLayers: [],
+        localSheet: null,
+        theme: multiSheetTheme,
+    });
+    assert.deepStrictEqual(tieCross.background.color, { r: 100, g: 116, b: 139, a: 255 });
 
     console.log("css.test.js: PASS");
 })();

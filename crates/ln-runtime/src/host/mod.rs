@@ -23,7 +23,7 @@
 //! they are part of the bootstrap handshake, not a separate capability family.
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -72,7 +72,8 @@ mod zstd;
 
 /// All state a host function may touch.
 pub(crate) struct HostState {
-    /// The isolate's engine: `process.exit` marks its sentinel uncatchable through this.
+    /// The isolate's engine: kept on `HostState` for host modules that need engine access.
+    #[allow(dead_code)]
     pub engine: Rc<ln_engine::Engine>,
     pub driver: Rc<RefCell<ln_sched::Driver>>,
     pub bridge: Rc<RefCell<Bridge>>,
@@ -186,13 +187,13 @@ pub(crate) fn install<'js>(
     {
         // `JS_SetUncatchableError` for the `process.exit` sentinel. JS creates the Error so it
         // has a normal stack, then marks it here; no user `catch` can intercept the unwind.
-        let engine = state.engine.clone();
+        // Uses the free function so this JS closure does not retain an `Rc<Engine>` cycle.
         host.set(
             "setUncatchable",
             js::Function::new(
                 ctx.clone(),
                 move |ctx: js::Ctx<'js>, value: js::Value<'js>| {
-                    engine.set_uncatchable(&ctx, &value);
+                    ln_engine::set_uncatchable(&ctx, &value);
                 },
             )?,
         )?;
@@ -659,45 +660,48 @@ pub(crate) fn install<'js>(
         )?;
     }
 
-    host.set(
-        "osInfo",
-        js::Function::new(
-            ctx.clone(),
-            |ctx: js::Ctx<'js>| -> js::Result<js::Object<'js>> {
-                let info = js::Object::new(ctx.clone())?;
-                let platform = crate::platform();
-                info.set("platform", platform)?;
-                info.set("arch", node_arch())?;
-                info.set("type", os_type(platform))?;
-                info.set("release", os_release())?;
-                info.set(
-                    "endianness",
-                    if cfg!(target_endian = "little") {
-                        "LE"
-                    } else {
-                        "BE"
-                    },
-                )?;
-                info.set("homedir", home_dir())?;
-                info.set("tmpdir", temp_dir())?;
-                info.set("hostname", hostname())?;
-                info.set("shell", std::env::var("SHELL").ok())?;
-                info.set("username", username())?;
-                info.set("uid", current_uid())?;
-                info.set("gid", current_gid())?;
-                info.set(
-                    "cpus",
-                    std::thread::available_parallelism()
-                        .map(|count| count.get())
-                        .unwrap_or(1),
-                )?;
-                info.set("totalmem", total_memory())?;
-                info.set("freemem", free_memory())?;
-                info.set("uptime", 0.0f64)?;
-                Ok(info)
-            },
-        )?,
-    )?;
+    {
+        let permit = state.permit.clone();
+        host.set(
+            "osInfo",
+            js::Function::new(
+                ctx.clone(),
+                move |ctx: js::Ctx<'js>| -> js::Result<js::Object<'js>> {
+                    let info = js::Object::new(ctx.clone())?;
+                    let platform = crate::platform();
+                    info.set("platform", platform)?;
+                    info.set("arch", node_arch())?;
+                    info.set("type", os_type(platform))?;
+                    info.set("release", os_release())?;
+                    info.set(
+                        "endianness",
+                        if cfg!(target_endian = "little") {
+                            "LE"
+                        } else {
+                            "BE"
+                        },
+                    )?;
+                    info.set("homedir", home_dir(&permit))?;
+                    info.set("tmpdir", temp_dir(&permit))?;
+                    info.set("hostname", hostname())?;
+                    info.set("shell", allowed_env(&permit, "SHELL"))?;
+                    info.set("username", username(&permit))?;
+                    info.set("uid", current_uid())?;
+                    info.set("gid", current_gid())?;
+                    info.set(
+                        "cpus",
+                        std::thread::available_parallelism()
+                            .map(|count| count.get())
+                            .unwrap_or(1),
+                    )?;
+                    info.set("totalmem", total_memory())?;
+                    info.set("freemem", free_memory())?;
+                    info.set("uptime", 0.0f64)?;
+                    Ok(info)
+                },
+            )?,
+        )?;
+    }
 
     // --- module system ---------------------------------------------------------------------
 
@@ -763,6 +767,11 @@ pub(crate) fn install<'js>(
             js::Function::new(
                 ctx.clone(),
                 move |ctx: js::Ctx<'js>, specifier: String, base: String| -> js::Result<String> {
+                    if let Some(resolved) =
+                        modules.resolve_meta_in_payload(&ctx, &base, &specifier)?
+                    {
+                        return Ok(resolved);
+                    }
                     let resolution = modules
                         .resolver
                         .resolve(&specifier, Path::new(&base), Kind::Import)
@@ -1058,10 +1067,18 @@ fn permission_has(permit: &ln_io::Permit, scope: &str, reference: Option<&str>) 
         "ffi.load" => Capability::FfiLoad,
         _ => return false,
     };
+    // ADR-0011 §5.9: when no policy is enforced, every valid scope is allowed (even without a
+    // reference).
+    if !permit.enforced() {
+        return true;
+    }
     match capability {
         Capability::FsRead | Capability::FsWrite => {
             let Some(reference) = reference else {
-                return false;
+                return permit
+                    .policy()
+                    .rules(capability)
+                    .contains(&ln_perm::Rule::Any);
             };
             let Ok(resolved) = permit.resolve_create(Path::new(reference), "access") else {
                 return false;
@@ -1071,33 +1088,161 @@ fn permission_has(permit: &ln_io::Permit, scope: &str, reference: Option<&str>) 
                 resolved: &resolved,
             })
         }
-        Capability::NetResolve => reference.is_some_and(|host| {
-            // A literal address needs no grant, matching the lookup gate.
-            host.parse::<std::net::IpAddr>().is_ok() || permit.allows(&Request::Host { host })
-        }),
-        Capability::NetConnect | Capability::NetListen => {
-            reference.is_some_and(|reference| endpoint_has(permit, capability, reference))
-        }
-        Capability::ChildSpawn => reference.is_some_and(|path| {
-            // The gate matches the resolved executable; resolve the same way here so a relative
-            // or symlinked spelling answers like the gate would.
-            let resolved = permit
-                .resolve_read(Path::new(path), "access")
-                .unwrap_or_else(|_| Path::new(path).to_path_buf());
-            permit.allows(&Request::Executable {
-                resolved: &resolved,
-            })
-        }),
-        Capability::EnvRead => reference.is_some_and(|name| permit.allows(&Request::Env { name })),
+        Capability::NetResolve => match reference {
+            None => permit
+                .policy()
+                .rules(capability)
+                .contains(&ln_perm::Rule::Any),
+            Some(host) => {
+                // A literal address needs no grant, matching the lookup gate.
+                host.parse::<std::net::IpAddr>().is_ok() || permit.allows(&Request::Host { host })
+            }
+        },
+        Capability::NetConnect | Capability::NetListen => match reference {
+            None => permit
+                .policy()
+                .rules(capability)
+                .contains(&ln_perm::Rule::Any),
+            Some(reference) => endpoint_has(permit, capability, reference),
+        },
+        Capability::ChildSpawn => match reference {
+            None => permit
+                .policy()
+                .rules(capability)
+                .contains(&ln_perm::Rule::Any),
+            Some(path) => {
+                // Match `ln-io/src/proc.rs::resolve_program`: a bare name is searched on PATH and
+                // canonicalised; a path with a separator is canonicalised directly.
+                let resolved = resolve_executable(permit, Path::new(path));
+                permit.allows(&Request::Executable {
+                    resolved: &resolved,
+                })
+            }
+        },
+        Capability::EnvRead => match reference {
+            None => permit
+                .policy()
+                .rules(capability)
+                .contains(&ln_perm::Rule::Any),
+            Some(name) => permit.allows(&Request::Env { name }),
+        },
         Capability::WorkerSpawn | Capability::FfiLoad => {
             permit.allows(&Request::Toggle { capability })
         }
     }
 }
 
+/// Resolve an executable path the same way `ln-io`'s `child.spawn` gate does: search `PATH` for a
+/// bare command name, or canonicalise a path containing a separator.
+fn resolve_executable(permit: &ln_io::Permit, program: &Path) -> PathBuf {
+    let text = program.as_os_str().to_string_lossy();
+    let has_separator = text.contains('/') || text.contains('\\');
+    if has_separator {
+        return permit
+            .resolve_read(program, "access")
+            .unwrap_or_else(|_| program.to_path_buf());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        for directory in std::env::split_paths(&path) {
+            let candidate = directory.join(program);
+            if candidate
+                .metadata()
+                .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+            {
+                if let Ok(resolved) = permit.resolve_read(&candidate, "access") {
+                    return resolved;
+                }
+            }
+        }
+    }
+    permit
+        .resolve_read(program, "access")
+        .unwrap_or_else(|_| program.to_path_buf())
+}
+
+/// Match an endpoint query that omitted the port (`port == None`): only rules with no port
+/// constraint (`EndpointRule::port() == None`) or `Rule::Any` match, never a rule pinned to `:0`.
+fn endpoint_has_any_port(
+    permit: &ln_io::Permit,
+    capability: Capability,
+    host: Option<&str>,
+    ip: Option<std::net::IpAddr>,
+) -> bool {
+    let address = ip.map(|ip| std::net::SocketAddr::new(ip, 0));
+    permit
+        .policy()
+        .rules(capability)
+        .iter()
+        .any(|rule| match rule {
+            ln_perm::Rule::Any => true,
+            ln_perm::Rule::Endpoint(endpoint) => {
+                endpoint.port().is_none()
+                    && match endpoint.host() {
+                        ln_perm::HostPattern::Any => true,
+                        ln_perm::HostPattern::Ip(_) => address
+                            .as_ref()
+                            .is_some_and(|addr| endpoint.host().matches_address(addr)),
+                        ln_perm::HostPattern::Name(_) | ln_perm::HostPattern::Wildcard(_) => {
+                            host.is_some_and(|name| endpoint.host().matches_host(name))
+                        }
+                    }
+            }
+            _ => false,
+        })
+}
+
 fn endpoint_has(permit: &ln_io::Permit, capability: Capability, reference: &str) -> bool {
-    // A literal endpoint is matched as an address; a name as a name. A missing port is `0`, which
-    // only a rule with no port constraint matches.
+    if reference.is_empty() {
+        return false;
+    }
+    // Unix-domain socket paths are matched against `Rule::UnixPath`, resolved like `fs` paths.
+    if reference == "."
+        || reference == ".."
+        || reference.starts_with('/')
+        || reference.starts_with("./")
+        || reference.starts_with("../")
+    {
+        let Ok(resolved) = permit.resolve_create(Path::new(reference), "access") else {
+            return false;
+        };
+        return permit.allows(&Request::Unix {
+            capability,
+            resolved: &resolved,
+        });
+    }
+    // Bracketed IPv6 literal, with or without `:port` (`[::1]` or `[::1]:8080`).
+    if let Some(rest) = reference.strip_prefix('[') {
+        let Some((inside, after)) = rest.split_once(']') else {
+            return false;
+        };
+        let Ok(ip) = inside.parse::<std::net::IpAddr>() else {
+            return false;
+        };
+        if after.is_empty() {
+            return endpoint_has_any_port(permit, capability, None, Some(ip));
+        }
+        let Some(port_str) = after.strip_prefix(':') else {
+            return false;
+        };
+        if port_str.is_empty() || !port_str.bytes().all(|byte| byte.is_ascii_digit()) {
+            return false;
+        }
+        let Ok(port) = port_str.parse::<u16>() else {
+            return false;
+        };
+        let address = std::net::SocketAddr::new(ip, port);
+        return permit.allows(&Request::Endpoint {
+            capability,
+            host: None,
+            port,
+            address: Some(&address),
+        });
+    }
+    // Literal `ip:port` (`127.0.0.1:8080`).
     if let Ok(address) = reference.parse::<std::net::SocketAddr>() {
         return permit.allows(&Request::Endpoint {
             capability,
@@ -1106,25 +1251,32 @@ fn endpoint_has(permit: &ln_io::Permit, capability: Capability, reference: &str)
             address: Some(&address),
         });
     }
-    let (host, port) = match reference.rsplit_once(':') {
-        Some((host, port))
-            if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) =>
-        {
-            let Ok(port) = port.parse::<u16>() else {
+    // Bare IPv4 or IPv6 literal without port (`127.0.0.1`, `::1`).
+    if let Ok(ip) = reference.parse::<std::net::IpAddr>() {
+        return endpoint_has_any_port(permit, capability, None, Some(ip));
+    }
+    // Remaining forms: `host:port`, `:port` (listen), or bare `host`.
+    if reference.matches(':').count() > 1 {
+        return false;
+    }
+    match reference.rsplit_once(':') {
+        Some((host, port_str)) => {
+            if port_str.is_empty() || !port_str.bytes().all(|byte| byte.is_ascii_digit()) {
+                return false;
+            }
+            let Ok(port) = port_str.parse::<u16>() else {
                 return false;
             };
-            (host, port)
+            let host = if host.is_empty() { None } else { Some(host) };
+            permit.allows(&Request::Endpoint {
+                capability,
+                host,
+                port,
+                address: None,
+            })
         }
-        Some(_) => return false,
-        None => (reference, 0),
-    };
-    let host = if host.is_empty() { None } else { Some(host) };
-    permit.allows(&Request::Endpoint {
-        capability,
-        host,
-        port,
-        address: None,
-    })
+        None => endpoint_has_any_port(permit, capability, Some(reference), None),
+    }
 }
 
 /// The loader's two read functions: `Source` needs no grant, `Data` checks `fs.read` at the
@@ -1195,17 +1347,21 @@ fn os_type(platform: &str) -> &'static str {
     }
 }
 
-fn home_dir() -> Option<String> {
-    std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok()
+fn allowed_env(permit: &ln_io::Permit, name: &str) -> Option<String> {
+    if !permit.allows(&Request::Env { name }) {
+        return None;
+    }
+    std::env::var(name).ok()
 }
 
-fn temp_dir() -> Option<String> {
-    std::env::var("TMPDIR")
-        .or_else(|_| std::env::var("TMP"))
-        .or_else(|_| std::env::var("TEMP"))
-        .ok()
+fn home_dir(permit: &ln_io::Permit) -> Option<String> {
+    allowed_env(permit, "HOME").or_else(|| allowed_env(permit, "USERPROFILE"))
+}
+
+fn temp_dir(permit: &ln_io::Permit) -> Option<String> {
+    allowed_env(permit, "TMPDIR")
+        .or_else(|| allowed_env(permit, "TMP"))
+        .or_else(|| allowed_env(permit, "TEMP"))
         .or_else(|| {
             if cfg!(unix) {
                 Some("/tmp".to_owned())
@@ -1215,10 +1371,10 @@ fn temp_dir() -> Option<String> {
         })
 }
 
-fn username() -> String {
-    std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .unwrap_or_else(|_| "unknown".to_owned())
+fn username(permit: &ln_io::Permit) -> String {
+    allowed_env(permit, "USER")
+        .or_else(|| allowed_env(permit, "USERNAME"))
+        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 #[cfg(unix)]
@@ -1382,4 +1538,133 @@ fn free_memory() -> u64 {
 fn free_memory() -> u64 {
     // `_SC_AVPHYS_PAGES` is not portable (macOS has no equivalent sysconf); report 0 until M7.
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ln_perm::{EndpointRule, ExecRule, HostPattern, Origin, PathRule, Policy, Rule};
+
+    #[test]
+    fn permission_has_returns_true_when_unconfined_even_without_reference() {
+        let permit = ln_io::Permit::unconfined();
+        for scope in [
+            "fs.read",
+            "fs.write",
+            "net.connect",
+            "net.listen",
+            "net.resolve",
+            "child.spawn",
+            "child",
+            "worker.spawn",
+            "worker",
+            "env.read",
+            "ffi.load",
+        ] {
+            assert!(
+                permission_has(&permit, scope, None),
+                "unconfined scope {scope} without reference must be true"
+            );
+        }
+        assert!(!permission_has(&permit, "unknown.scope", None));
+    }
+
+    #[test]
+    fn endpoint_has_handles_unix_paths_bare_ips_bracketed_ipv6_and_port_zero() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sock_dir = std::fs::canonicalize(dir.path()).expect("canonicalize");
+        let sock_path = sock_dir.join("app.sock");
+
+        let mut policy = Policy::deny_all();
+        policy.grant(
+            Capability::NetConnect,
+            Rule::UnixPath(PathRule::new(sock_dir.clone())),
+            Origin::CommandLine,
+        );
+        policy.grant(
+            Capability::NetConnect,
+            Rule::Endpoint(EndpointRule::new(
+                HostPattern::Ip("127.0.0.1".parse().unwrap()),
+                None,
+            )),
+            Origin::CommandLine,
+        );
+        policy.grant(
+            Capability::NetConnect,
+            Rule::Endpoint(EndpointRule::new(
+                HostPattern::Ip("::1".parse().unwrap()),
+                None,
+            )),
+            Origin::CommandLine,
+        );
+        policy.grant(
+            Capability::NetListen,
+            Rule::Endpoint(EndpointRule::new(
+                HostPattern::Ip("127.0.0.1".parse().unwrap()),
+                Some(0),
+            )),
+            Origin::CommandLine,
+        );
+        policy.grant(
+            Capability::NetListen,
+            Rule::Endpoint(EndpointRule::new(
+                HostPattern::Ip("::1".parse().unwrap()),
+                Some(8080),
+            )),
+            Origin::CommandLine,
+        );
+        let permit = ln_io::Permit::new(policy);
+
+        // Unix socket path matches Rule::UnixPath.
+        assert!(permission_has(
+            &permit,
+            "net.connect",
+            Some(&sock_path.display().to_string())
+        ));
+        assert!(!permission_has(&permit, "net.connect", Some("/etc/hosts")));
+
+        // Bare IPv4 / IPv6 and bracketed IPv6 without port match port-unconstrained IP rules.
+        assert!(permission_has(&permit, "net.connect", Some("127.0.0.1")));
+        assert!(permission_has(&permit, "net.connect", Some("::1")));
+        assert!(permission_has(&permit, "net.connect", Some("[::1]")));
+        assert!(permission_has(&permit, "net.connect", Some("[::1]:443")));
+
+        // Omitted port MUST NOT falsely match a rule pinned to port 0!
+        assert!(permission_has(&permit, "net.listen", Some("127.0.0.1:0")));
+        assert!(!permission_has(&permit, "net.listen", Some("127.0.0.1")));
+        assert!(permission_has(&permit, "net.listen", Some("[::1]:8080")));
+        assert!(!permission_has(&permit, "net.listen", Some("[::1]")));
+        assert!(!permission_has(&permit, "net.listen", Some("::1")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn child_spawn_has_searches_path_for_bare_command_names() {
+        let sh_resolved = std::fs::canonicalize("/bin/sh").expect("/bin/sh");
+        let mut policy = Policy::deny_all();
+        policy.grant(
+            Capability::ChildSpawn,
+            Rule::Exec(ExecRule::Path(sh_resolved)),
+            Origin::CommandLine,
+        );
+        let permit = ln_io::Permit::new(policy);
+        assert!(permission_has(&permit, "child.spawn", Some("sh")));
+        assert!(permission_has(&permit, "child.spawn", Some("/bin/sh")));
+        assert!(!permission_has(
+            &permit,
+            "child.spawn",
+            Some("nonexistent_cmd_xyz")
+        ));
+    }
+
+    #[test]
+    fn os_info_helpers_respect_env_read_policy() {
+        let denied = ln_io::Permit::new(Policy::deny_all());
+        assert_eq!(home_dir(&denied), None);
+        assert_eq!(allowed_env(&denied, "SHELL"), None);
+        assert_eq!(username(&denied), "unknown");
+        if cfg!(unix) {
+            assert_eq!(temp_dir(&denied), Some("/tmp".to_owned()));
+        }
+    }
 }

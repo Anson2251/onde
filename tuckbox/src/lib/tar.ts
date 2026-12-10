@@ -390,6 +390,17 @@ function splitUstarName(path: string): { name: string; prefix: string } | null {
   return null;
 }
 
+/** Truncate `input` to at most `maxBytes` UTF-8 bytes without splitting a multi-byte codepoint. */
+function truncateUtf8(input: string, maxBytes: number): string {
+  const buf = Buffer.from(input, "utf8");
+  if (buf.length <= maxBytes) return input;
+  let end = maxBytes;
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString("utf8");
+}
+
 function sanitizePackPath(raw: string): string {
   const normalized = raw.replace(/\\/g, "/").replace(/^\.\//, "");
   if (normalized.length === 0 || normalized.startsWith("/") || normalized.includes("\0")) {
@@ -440,7 +451,7 @@ export function pack(entries: readonly TarPackEntry[]): Buffer {
       chunks.push(paxHeader, paxPayload);
       const paxPad = paddedSize(paxPayload.length) - paxPayload.length;
       if (paxPad > 0) chunks.push(Buffer.alloc(paxPad, 0));
-      headerName = Buffer.from(entry.path, "utf8").subarray(0, 100).toString("utf8");
+      headerName = truncateUtf8(entry.path, 100);
       headerPrefix = "";
     }
 

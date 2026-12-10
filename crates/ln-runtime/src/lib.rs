@@ -34,7 +34,7 @@ use ln_perm::Policy;
 pub use ln_sched::Budget;
 use ln_sched::{
     ChannelReactor, Checkpoint, CompletionSender, Driver, ErrorInfo, Event, HandleOutcome, Origin,
-    PromiseKey, Reactor, Scheduler, SinkMailbox, Sources, Turn,
+    PromiseKey, Reactor, Scheduler, SinkMailbox, Turn,
 };
 
 /// Completion ids in this range belong to loop sources (ADR-0014); the id is the source id, so a
@@ -453,21 +453,23 @@ impl Dispatcher {
 }
 
 /// One engine + one scheduler + one loop. Not `Send`: an isolate is pinned to its thread.
+///
+/// Field drop order is load-bearing: `sched`, `dispatcher`, and `engine` MUST drop BEFORE `ffi`,
+/// so QuickJS runs GC/finalizers for any live deallocator-backed `ExternalBuffer`s while native
+/// libraries owned by `ffi` are still loaded (and only after `Isolate::drop` has cleared all
+/// `Persistent` roots held by `ffi`, `loop_sources`, `sqlite`, and `async_hooks`).
 pub struct Isolate {
-    engine: Rc<Engine>,
     sched: Scheduler,
+    dispatcher: Option<Dispatcher>,
+    engine: Rc<Engine>,
     driver: Rc<RefCell<Driver>>,
     bridge: Rc<RefCell<Bridge>>,
     exit: Rc<ExitState>,
     state: Rc<RuntimeState>,
     stop: Rc<Cell<bool>>,
     reactor: Box<dyn Reactor>,
-    /// Registered loop sources (ADR-0014). Empty unless a native event loop joined the loop. Behind
-    /// a cell because the reactor borrows it for the wait, while a drain runs as a macrotask.
-    sources: Rc<RefCell<Sources>>,
-    /// The module-facing half of the same registry: ids, refs and the drain functions.
+    /// The module-facing half of the loop-source registry: ids, refs and the drain functions.
     loop_sources: Rc<host::loop_sources::LoopState>,
-    dispatcher: Option<Dispatcher>,
     modules: Rc<ModuleRuntime>,
     /// The file-level bytecode cache (`ONDE_COMPILE_CACHE`), shared by every isolate this
     /// process starts. `None` when disabled, unusable, or the variable is unset.
@@ -492,9 +494,6 @@ pub struct Isolate {
     /// Streaming zlib handles (`CompressionStream`, `DecompressionStream`, `fetch`).
     #[cfg(feature = "node-zlib")]
     zlib: Rc<host::zlib::ZlibState>,
-    /// `onde:ffi` libraries, closures and the type registry.
-    #[cfg(feature = "ffi")]
-    ffi: Rc<host::ffi::FfiState>,
     /// async_hooks ids and the execution context (M6).
     async_hooks: Rc<AsyncTracker>,
     /// The forked child's IPC channel, if this process has one.
@@ -517,6 +516,25 @@ pub struct Isolate {
     /// `--trace-events`, `--timing` and `--trace-gc`; `None` unless one was asked for.
     diagnostics: Option<Diagnostics>,
     finished: bool,
+    /// `onde:ffi` libraries, closures and the type registry. Declared AFTER `engine` so loaded shared
+    /// libraries outlive `engine` and unload (`dlclose`) only after QuickJS has finalized every
+    /// deallocator-backed external `ArrayBuffer`.
+    #[cfg(feature = "ffi")]
+    ffi: Rc<host::ffi::FfiState>,
+    /// Final drop guard declared LAST: explicitly calls `FfiState::unload_libraries()` once
+    /// `engine` (and every JS reference to external buffers) has finished dropping.
+    #[cfg(feature = "ffi")]
+    _ffi_unload: FfiUnloadGuard,
+}
+
+#[cfg(feature = "ffi")]
+struct FfiUnloadGuard(Rc<host::ffi::FfiState>);
+
+#[cfg(feature = "ffi")]
+impl Drop for FfiUnloadGuard {
+    fn drop(&mut self) {
+        self.0.unload_libraries();
+    }
 }
 
 impl Isolate {
@@ -671,7 +689,7 @@ impl Isolate {
             sources.clone(),
             driver.clone(),
             sender.clone(),
-            engine.clone(),
+            Rc::downgrade(&engine),
         ));
         // A worker gets no diagnostics of its own: one trace file per process is the contract, and
         // a worker's turns would need a lane in the main isolate's file (m7-plan §3.4).
@@ -700,7 +718,6 @@ impl Isolate {
             // The completion channel is the only wakeup the loop knows about; the op, handle and
             // worker sinks all send through it.
             reactor: Box::new(reactor),
-            sources,
             loop_sources,
             dispatcher: None,
             modules,
@@ -716,6 +733,8 @@ impl Isolate {
             sqlite,
             #[cfg(feature = "node-zlib")]
             zlib,
+            #[cfg(feature = "ffi")]
+            _ffi_unload: FfiUnloadGuard(Rc::clone(&ffi)),
             #[cfg(feature = "ffi")]
             ffi,
             async_hooks,
@@ -1324,13 +1343,12 @@ impl Isolate {
                     break;
                 }
                 Turn::Wait(timeout) => {
-                    // Take the registry out for the duration of the wait: the reactor calls into a
-                    // source, and a source's `wait` that registers or unregisters must not find the
-                    // cell already borrowed. Anything it changes lands in the shared registry and
-                    // is merged back below.
-                    let mut sources = std::mem::take(&mut *self.sources.borrow_mut());
+                    // Check out the registry for the duration of the wait while `loop_sources`
+                    // keeps logical source bookkeeping live so nested `register`/`unregister`
+                    // calls still enforce single-blocking-source and return accurate results.
+                    let mut sources = self.loop_sources.begin_wait();
                     let completions = self.reactor.wait(timeout, &mut sources);
-                    self.sources.borrow_mut().absorb(sources);
+                    self.loop_sources.end_wait(sources);
                     for completion in completions {
                         self.driver.borrow_mut().push_completion(completion);
                     }
@@ -1607,7 +1625,7 @@ impl Isolate {
         self.release_worker_self_ref();
         // Sources hold JS functions and may point into a plugin's dylib: drop them before the ffi
         // state closes, and before the engine that owns their persistents.
-        self.sources.borrow_mut().clear();
+        self.loop_sources.clear();
         self.signals.shutdown();
         self.procs.shutdown();
         self.ipc.shutdown();
@@ -1620,8 +1638,9 @@ impl Isolate {
         self.sqlite.shutdown();
         #[cfg(feature = "node-zlib")]
         self.zlib.shutdown();
-        // Drop closures and close every library while the engine is alive: a closure holds a
-        // persistent reference to a JavaScript function.
+        // Drop FFI closures, declared plans, and pending exceptions while the engine is alive
+        // (they hold persistent JS roots). Loaded libraries stay mapped until `engine` drops in
+        // `Isolate`'s field drop order so live external ArrayBuffer deallocators remain valid.
         #[cfg(feature = "ffi")]
         self.ffi.shutdown();
         // No completion may be delivered after shutdown (O4); release the refs of the parked
@@ -1823,10 +1842,12 @@ impl Drop for Isolate {
         // The isolate is going away: stop the network tasks and release their refs *before* the
         // engine field is dropped, so no event can be dispatched into a freed context (H4).
         // `finish` normally did this already; `shutdown` is idempotent.
+        self.sched.shutdown();
+        self.dispatcher = None;
         self.release_worker_self_ref();
         // Sources hold JS functions and may point into a plugin's dylib: drop them before the ffi
         // state closes, and before the engine that owns their persistents.
-        self.sources.borrow_mut().clear();
+        self.loop_sources.clear();
         self.signals.shutdown();
         self.procs.shutdown();
         self.ipc.shutdown();
@@ -1839,9 +1860,11 @@ impl Drop for Isolate {
         self.sqlite.shutdown();
         #[cfg(feature = "node-zlib")]
         self.zlib.shutdown();
+        // Release FFI closures/pending persistent roots before `self.engine` drops; shared
+        // libraries remain loaded until `self.ffi` drops AFTER `self.engine` in struct field order.
         #[cfg(feature = "ffi")]
         self.ffi.shutdown();
-        // The pinned dispatcher must not outlive the runtime it belongs to.
+        // The pinned dispatcher and frame finalizer must not outlive the runtime they belong to.
         self.async_hooks.forget_dispatch();
     }
 }
@@ -3011,5 +3034,130 @@ pending.then(
 );"#
         .replace("__PATH__", &manifest_literal());
         assert_eq!(run_eval(&source).exit_code, 61);
+    }
+
+    #[test]
+    fn dropping_isolate_drops_engine_without_reference_cycles() {
+        let weak = {
+            let mut isolate = Isolate::new(Config::new(vec!["onde".to_owned()])).expect("isolate");
+            let outcome = isolate.run("1 + 1", "[eval]").expect("run");
+            assert_eq!(outcome.exit_code, 0);
+            Rc::downgrade(&isolate.engine)
+        };
+        assert!(
+            weak.upgrade().is_none(),
+            "Engine leaked after Isolate drop (reference cycle)"
+        );
+    }
+
+    #[test]
+    fn import_meta_resolve_uses_payload_table_in_compiled_mode() {
+        let mut builder =
+            ln_payload::Builder::new(&ln_engine::engine_stamp_parsed()).expect("builder");
+        let entry_src = "\
+            import { ok } from './helper.js';\n\
+            const r1 = import.meta.resolve('./helper.js');\n\
+            const r2 = import.meta.resolve('fs');\n\
+            let missingCode = '';\n\
+            try { import.meta.resolve('./nope.js'); } catch (e) { missingCode = e.code; }\n\
+            process.exit(ok && r1 === 'file:///helper.js' && r2 === 'node:fs' && missingCode === 'ERR_MODULE_NOT_FOUND' ? 0 : 9);\n";
+        // Secondary chunk with UTF-8 BOM + shebang to also test strip_source_prefix on Kind::Source.
+        let helper_src = "\u{feff}#!/usr/bin/env onde\nexport const ok = true;\n";
+        builder
+            .push("entry.js", ln_payload::Kind::Source, entry_src.as_bytes())
+            .expect("push entry");
+        builder
+            .push("helper.js", ln_payload::Kind::Source, helper_src.as_bytes())
+            .expect("push helper");
+        builder.set_entry("entry.js").expect("entry");
+        let leaked: &'static [u8] = Box::leak(builder.build().expect("build").into_boxed_slice());
+
+        let mut config = Config::new(vec!["app".to_owned(), "app".to_owned()]);
+        config.payload = Some(PayloadBytes(leaked));
+        let mut isolate = Isolate::new(config).expect("isolate");
+        let outcome = isolate.run_payload().expect("run_payload");
+        assert_eq!(outcome.exit_code, 0);
+    }
+
+    #[test]
+    fn async_stack_frames_evict_collected_promises() {
+        let mut config = Config::new(vec!["onde".to_owned()]);
+        config.async_stack_traces = true;
+        let mut isolate = Isolate::new(config).expect("isolate");
+        let source = r#"
+async function work() {
+    for (let i = 0; i < 2000; i++) {
+        await Promise.resolve(i);
+    }
+}
+work().then(() => {
+    // Allocate a burst of garbage to encourage GC + FinalizationRegistry draining.
+    for (let i = 0; i < 32; i++) {
+        globalThis.__nudge = new Array(50000).fill(i);
+    }
+    globalThis.__nudge = undefined;
+    setTimeout(() => {}, 20);
+});
+"#;
+        let outcome = isolate.run(source, "[eval]").expect("run");
+        assert_eq!(outcome.exit_code, 0);
+        // Trigger a final GC and let any queued finalizer jobs run.
+        isolate.engine.gc();
+        let _ = isolate.checkpoint_all();
+        assert!(
+            isolate.async_hooks.frames_len() < 200,
+            "expected collected promise frames to be evicted, got {}",
+            isolate.async_hooks.frames_len()
+        );
+    }
+
+    #[test]
+    fn als_with_scope_restores_store_on_throw_and_run_cleans_up_stores() {
+        let source = r#"
+const { AsyncLocalStorage } = require("async_hooks");
+const als = new AsyncLocalStorage();
+
+// 1. withScope restores absent store on synchronous throw.
+let threw1 = false;
+try {
+    als.withScope("leaked-1", () => {
+        if (als.getStore() !== "leaked-1") process.exit(10);
+        throw new Error("boom-1");
+    });
+} catch (err) {
+    threw1 = err.message === "boom-1";
+}
+if (!threw1 || als.getStore() !== undefined) process.exit(11);
+
+// 2. withScope restores prior outer store on synchronous throw.
+const outer = als.withScope("outer", () => {
+    let threw2 = false;
+    try {
+        als.withScope("inner", () => {
+            if (als.getStore() !== "inner") process.exit(12);
+            throw new Error("boom-2");
+        });
+    } catch (err) {
+        threw2 = err.message === "boom-2";
+    }
+    if (!threw2 || als.getStore() !== "outer") process.exit(13);
+});
+outer.dispose();
+if (als.getStore() !== undefined) process.exit(14);
+
+// 3. Repeated als.run() calls clean up their own resource ids in _stores.
+for (let i = 0; i < 1000; i += 1) {
+    als.run(i, () => {
+        if (als.getStore() !== i) process.exit(15);
+    });
+}
+if (als._stores.size !== 0) process.exit(16);
+process.exit(0);
+"#;
+        let mut config = Config::new(vec!["onde".to_owned()]);
+        config.expose_require = true;
+        let mut isolate = Isolate::new(config).expect("isolate");
+        let outcome = isolate.run(source, "[eval]").expect("run");
+        assert_eq!(outcome.exit_code, 0);
     }
 }

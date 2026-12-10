@@ -42,6 +42,26 @@ check("tar.pack and tar.list round-trip regular files, empty files, modes, and P
   assert.equal(entries[3].data.toString("utf8"), "zeta");
 });
 
+check("tar.pack truncates long UTF-8 fallback ustar names on valid codepoint boundaries", () => {
+  // 98 ASCII bytes + a 3-byte CJK character ('中' = E4 B8 AD) puts byte 100 mid-codepoint,
+  // followed by a 4-byte emoji ('🚀' = F0 9F 9A 80) to exceed 100 bytes with no slash split.
+  const utf8LongName = `${"a".repeat(98)}中🚀.txt`;
+  const raw = tar.pack([{ path: utf8LongName, data: Buffer.from("utf8-ok") }]);
+
+  // Layout: [0..512) PAX header, [512..1024) PAX payload, [1024..1536) ustar header.
+  const ustarHeader = raw.subarray(1024, 1536);
+  let nul = 0;
+  while (nul < 100 && ustarHeader[nul] !== 0) nul += 1;
+  const fallbackName = ustarHeader.subarray(0, nul).toString("utf8");
+  assert.ok(!fallbackName.includes("\uFFFD"), `fallback ustar name split UTF-8: ${JSON.stringify(fallbackName)}`);
+  assert.equal(fallbackName, "a".repeat(98));
+
+  const entries = tar.list(raw);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].path, utf8LongName);
+  assert.equal(entries[0].data.toString("utf8"), "utf8-ok");
+});
+
 check("tar.pack rejects unsafe and duplicate paths", () => {
   assert.throws(() => tar.pack([{ path: "../escape", data: Buffer.from("x") }]), {
     code: "ETARUNSAFE",

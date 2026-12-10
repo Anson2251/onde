@@ -9,10 +9,33 @@
 
 use std::collections::VecDeque;
 use std::os::raw::c_int;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::source::{SourceId, Sources, WakerPipe, WakerWriter};
 use crate::timer::{TimerFire, TimerId, TimerQueue, MIN_TIMEOUT};
+
+/// Maximum blocking slice when both a `Mode::Block` source and `Mode::Poll` sources are active,
+/// so poll sources are checked regularly without starving behind a blocking run loop.
+const MIXED_POLL_SLICE: Duration = Duration::from_millis(16);
+
+/// Convert a timeout into poll milliseconds, clamping any non-zero sub-millisecond duration to at
+/// least 1 ms so callers never hot-spin with a truncated 0 ms poll.
+fn duration_to_poll_ms(deadline: Duration) -> c_int {
+    if deadline.is_zero() {
+        0
+    } else {
+        deadline.as_millis().max(1).min(c_int::MAX as u128) as c_int
+    }
+}
+
+/// Internal message carried on the reactor's mpsc channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Signal {
+    Completion(Completion),
+    Wake,
+}
 
 /// An opaque completion delivered by the reactor (owned Rust payload, never a JS value).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +79,10 @@ impl Reactor for Sleeper {
 /// in [`Reactor::wait`]. M3's op bridge uses this from the offload pool; M1 tests it directly.
 #[derive(Debug, Clone)]
 pub struct CompletionSender {
-    sender: std::sync::mpsc::Sender<Completion>,
+    sender: std::sync::mpsc::Sender<Signal>,
+    /// Coalesces repeated `wake()` calls so the channel never accumulates unbounded `Signal::Wake`
+    /// items while the reactor is busy.
+    wake_pending: Arc<AtomicBool>,
     /// Wakes a blocking source, which cannot see the channel. ADR-0014 §2.3.
     waker: Option<WakerWriter>,
 }
@@ -67,8 +93,10 @@ impl CompletionSender {
     /// The channel send wakes a reactor blocked in `recv`; the waker additionally interrupts a
     /// source that owns the block, which is the only way a completion reaches a foreign run loop.
     pub fn send(&self, completion: Completion) -> bool {
-        let sent = self.sender.send(completion).is_ok();
-        self.wake();
+        let sent = self.sender.send(Signal::Completion(completion)).is_ok();
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
         sent
     }
 
@@ -78,13 +106,17 @@ impl CompletionSender {
         if let Some(waker) = &self.waker {
             waker.wake();
         }
+        if !self.wake_pending.swap(true, Ordering::AcqRel) {
+            let _ = self.sender.send(Signal::Wake);
+        }
     }
 }
 
 /// The receiving side of the completion channel.
 #[derive(Debug)]
 pub struct ChannelReactor {
-    receiver: std::sync::mpsc::Receiver<Completion>,
+    receiver: std::sync::mpsc::Receiver<Signal>,
+    wake_pending: Arc<AtomicBool>,
     /// Keeping a sender alive means `recv_timeout` blocks instead of reporting a disconnect when
     /// no external work has registered a sender yet.
     _keepalive: CompletionSender,
@@ -96,18 +128,30 @@ impl ChannelReactor {
     pub fn new() -> (Self, CompletionSender) {
         let waker = WakerPipe::new().expect("loop waker pipe");
         let (sender, receiver) = std::sync::mpsc::channel();
+        let wake_pending = Arc::new(AtomicBool::new(false));
         let keepalive = CompletionSender {
-            sender: sender.clone(),
+            sender,
+            wake_pending: Arc::clone(&wake_pending),
             waker: Some(waker.writer()),
         };
         (
             ChannelReactor {
                 receiver,
+                wake_pending,
                 _keepalive: keepalive.clone(),
                 waker,
             },
             keepalive,
         )
+    }
+
+    fn drain_receiver(&self, completions: &mut Vec<Completion>) {
+        while let Ok(signal) = self.receiver.try_recv() {
+            match signal {
+                Signal::Completion(completion) => completions.push(completion),
+                Signal::Wake => self.wake_pending.store(false, Ordering::Release),
+            }
+        }
     }
 
     /// Poll the waker and every pollable source; return the sources that are ready.
@@ -133,7 +177,7 @@ impl ChannelReactor {
 
         let timeout = match deadline {
             None => -1,
-            Some(deadline) => deadline.as_millis().min(c_int::MAX as u128) as c_int,
+            Some(deadline) => duration_to_poll_ms(deadline),
         };
         let ready = unsafe {
             libc::poll(
@@ -146,12 +190,13 @@ impl ChannelReactor {
             return Vec::new();
         }
 
-        pollable
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| descriptors[index + 1].revents != 0)
-            .map(|(_, (id, _))| *id)
-            .collect()
+        let mut ids = Vec::new();
+        for (index, (id, _)) in pollable.iter().enumerate() {
+            if descriptors[index + 1].revents != 0 && !ids.contains(id) {
+                ids.push(*id);
+            }
+        }
+        ids
     }
 
     /// Other platforms have no descriptor path yet; a poll source simply never reports readiness.
@@ -169,33 +214,57 @@ impl Reactor for ChannelReactor {
     fn wait(&mut self, timeout: Option<Duration>, sources: &mut Sources) -> Vec<Completion> {
         let deadline = min_timeout(timeout, sources.timeout());
         let mut ready: Vec<SourceId> = Vec::new();
+        let pollable = sources.pollable();
 
-        if let Some((id, source)) = sources.blocking_mut() {
-            // The source owns the block. The waker is how a completion cuts it short.
-            if source.wait(deadline, &self.waker.waker()) {
-                ready.push(id);
+        if sources.has_blocking() {
+            if !pollable.is_empty() {
+                ready.extend(self.poll(&pollable, Some(Duration::ZERO)));
             }
+            let block_deadline = if !ready.is_empty() {
+                Some(Duration::ZERO)
+            } else if !pollable.is_empty() {
+                min_timeout(deadline, Some(MIXED_POLL_SLICE))
+            } else {
+                deadline
+            };
+            let waker = self.waker.waker();
+            if let Some((id, source)) = sources.blocking_mut() {
+                if source.wait(block_deadline, &waker) {
+                    ready.push(id);
+                }
+            }
+            if !pollable.is_empty() {
+                for id in self.poll(&pollable, Some(Duration::ZERO)) {
+                    if !ready.contains(&id) {
+                        ready.push(id);
+                    }
+                }
+            }
+        } else if pollable.is_empty() {
+            let received = match deadline {
+                None => self.receiver.recv().ok(),
+                Some(deadline) if deadline.is_zero() => self.receiver.try_recv().ok(),
+                Some(deadline) => self.receiver.recv_timeout(deadline).ok(),
+            };
+            let mut completions = Vec::new();
+            if let Some(signal) = received {
+                match signal {
+                    Signal::Completion(completion) => completions.push(completion),
+                    Signal::Wake => self.wake_pending.store(false, Ordering::Release),
+                }
+            }
+            self.drain_receiver(&mut completions);
+            // Nothing waits on the waker in this path, but senders still write to it. Drain it
+            // so a long-running process cannot fill the pipe.
+            self.waker.drain();
+            return completions;
         } else {
-            let pollable = sources.pollable();
-            if pollable.is_empty() {
-                let received = match deadline {
-                    None => self.receiver.recv().ok(),
-                    Some(deadline) if deadline.is_zero() => self.receiver.try_recv().ok(),
-                    Some(deadline) => self.receiver.recv_timeout(deadline).ok(),
-                };
-                // Nothing waits on the waker in this path, but senders still write to it. Drain it
-                // so a long-running process cannot fill the pipe.
-                self.waker.drain();
-                return received.into_iter().collect();
-            }
             ready.extend(self.poll(&pollable, deadline));
         }
 
         self.waker.drain();
         let mut completions = Vec::new();
-        while let Ok(completion) = self.receiver.try_recv() {
-            completions.push(completion);
-        }
+        self.drain_receiver(&mut completions);
         // A source's id is a completion id: the runtime turns it into a drain turn.
         for id in ready {
             completions.push(Completion(id));
@@ -662,6 +731,108 @@ mod tests {
                 libc::close(fds[1]);
             }
         }
+
+        #[test]
+        fn poll_sources_are_not_starved_when_a_blocking_source_is_active() {
+            let mut fds = [0 as c_int; 2];
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            let byte = [1u8];
+            unsafe {
+                libc::write(fds[1], byte.as_ptr() as *const libc::c_void, 1);
+            }
+
+            let waits = Rc::new(RefCell::new(Vec::new()));
+            let mut sources = Sources::new();
+            sources
+                .add(
+                    10,
+                    Mode::Block,
+                    Box::new(Recording {
+                        waits: waits.clone(),
+                        deadline: None,
+                        event: false,
+                    }),
+                )
+                .expect("block");
+            sources
+                .add(11, Mode::Poll, Box::new(FdSource { fd: fds[0] }))
+                .expect("poll");
+
+            let (mut reactor, _sender) = ChannelReactor::new();
+            let completions = reactor.wait(Some(Duration::from_secs(5)), &mut sources);
+
+            // Poll source 11 was detected and blocking source received a 0 ms non-blocking check
+            // rather than sleeping for 5 s.
+            assert!(completions.contains(&Completion(11)));
+            assert_eq!(waits.borrow().as_slice(), &[Some(Duration::ZERO)]);
+
+            unsafe {
+                libc::close(fds[0]);
+                libc::close(fds[1]);
+            }
+        }
+
+        #[test]
+        fn blocking_source_caps_wait_slice_when_poll_source_is_idle() {
+            let mut fds = [0 as c_int; 2];
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+
+            let waits = Rc::new(RefCell::new(Vec::new()));
+            let mut sources = Sources::new();
+            sources
+                .add(
+                    20,
+                    Mode::Block,
+                    Box::new(Recording {
+                        waits: waits.clone(),
+                        deadline: None,
+                        event: false,
+                    }),
+                )
+                .expect("block");
+            sources
+                .add(21, Mode::Poll, Box::new(FdSource { fd: fds[0] }))
+                .expect("poll");
+
+            let (mut reactor, _sender) = ChannelReactor::new();
+            let _ = reactor.wait(None, &mut sources);
+            assert_eq!(waits.borrow().as_slice(), &[Some(MIXED_POLL_SLICE)]);
+
+            unsafe {
+                libc::close(fds[0]);
+                libc::close(fds[1]);
+            }
+        }
+
+        #[test]
+        fn sub_millisecond_non_zero_duration_clamps_to_one_ms() {
+            assert_eq!(duration_to_poll_ms(Duration::ZERO), 0);
+            assert_eq!(duration_to_poll_ms(Duration::from_nanos(1)), 1);
+            assert_eq!(duration_to_poll_ms(Duration::from_micros(999)), 1);
+            assert_eq!(duration_to_poll_ms(Duration::from_millis(1)), 1);
+            assert_eq!(duration_to_poll_ms(Duration::from_millis(25)), 25);
+        }
+    }
+
+    #[test]
+    fn wake_unblocks_no_source_wait() {
+        let (mut reactor, sender) = ChannelReactor::new();
+
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            sender.wake();
+        });
+
+        let mut sources = Sources::new();
+        let started = Instant::now();
+        let completions = reactor.wait(Some(Duration::from_secs(5)), &mut sources);
+        handle.join().expect("waker thread");
+
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "wake() did not unblock no-source wait"
+        );
+        assert!(completions.is_empty());
     }
 
     #[test]

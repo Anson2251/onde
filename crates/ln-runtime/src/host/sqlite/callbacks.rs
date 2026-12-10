@@ -33,7 +33,7 @@ use ln_sqlite::{
     AggregateFunction, Authorizer, ChangesetHandler, FunctionOptions, ScalarFunction, Value,
 };
 
-use super::{throw_sqlite, value_to_js};
+use super::{extract_bytes, throw_sqlite, value_to_js};
 use crate::host::HostState;
 
 thread_local! {
@@ -73,6 +73,15 @@ fn take_failed() -> bool {
 
 fn mark_failed() {
     CALLBACK_FAILED.with(|cell| cell.set(true));
+}
+
+/// Throw a `NodeError` (e.g. `ERR_ACCESS_DENIED`) into the active callback JS context so
+/// `finish_call` re-raises it instead of a generic SQLite authorizer error.
+pub(super) fn fail_with_node_error(error: &NodeError) {
+    if let Ok(ctx) = callback_context() {
+        let _ = throw_node_error_value(&ctx, error);
+        mark_failed();
+    }
 }
 
 /// Finish a host operation: a callback failure re-raises its pending JavaScript exception, and
@@ -129,7 +138,7 @@ impl CallbackError {
 /// Numbers become `REAL` (even integral ones), BigInts `INTEGER`, strings `TEXT`, byte views
 /// `BLOB`, and `null`/`undefined` `NULL`. Booleans are rejected: Node reports
 /// `ERR_SQLITE_ERROR: Returned JavaScript value cannot be converted to a SQLite value`.
-fn result_to_sql(value: &js::Value<'_>) -> Result<Value, NodeError> {
+fn result_to_sql(ctx: &js::Ctx<'_>, value: &js::Value<'_>) -> Result<Value, NodeError> {
     if value.is_null() || value.is_undefined() {
         return Ok(Value::Null);
     }
@@ -155,24 +164,8 @@ fn result_to_sql(value: &js::Value<'_>) -> Result<Value, NodeError> {
             .map(Value::Text)
             .map_err(|_| NodeError::new("ERR_SQLITE_ERROR", "The string is not valid UTF-8."));
     }
-    if let Some(object) = value.as_object() {
-        if let Some(array) = object.as_typed_array::<u8>() {
-            // SAFETY: the slice aliases engine memory and is copied immediately.
-            let bytes = if array.is_empty() {
-                Vec::new()
-            } else {
-                unsafe { array.as_slice() }.to_vec()
-            };
-            return Ok(Value::Blob(bytes));
-        }
-    }
-    if let Some(buffer) = js::ArrayBuffer::from_value(value.clone()) {
-        // SAFETY: as above; `None` for a detached buffer.
-        return Ok(Value::Blob(
-            unsafe { buffer.as_bytes() }
-                .map(<[u8]>::to_vec)
-                .unwrap_or_default(),
-        ));
+    if let Some(bytes) = extract_bytes(ctx, value) {
+        return Ok(Value::Blob(bytes));
     }
     Err(NodeError::new(
         "ERR_SQLITE_ERROR",
@@ -215,7 +208,7 @@ fn call_function(
         push_sql_value(&mut args, &ctx, value, big_ints)?;
     }
     let result: js::Value = function.call_arg(args).map_err(CallbackError::Js)?;
-    result_to_sql(&result).map_err(CallbackError::Conversion)
+    result_to_sql(&ctx, &result).map_err(CallbackError::Conversion)
 }
 
 struct HostScalar {
@@ -311,7 +304,7 @@ impl AggregateFunction for HostAggregate {
                 }
                 None => state_value,
             };
-            result_to_sql(&value).map_err(CallbackError::Conversion)
+            result_to_sql(&ctx, &value).map_err(CallbackError::Conversion)
         })();
         outcome.map_err(CallbackError::into_sqlite)
     }
@@ -414,7 +407,7 @@ impl ln_sqlite::VirtualTableModule for HostModule {
                 let mut values = Vec::with_capacity(row.len());
                 for column in 0..row.len() {
                     let value: js::Value = row.get(column).map_err(CallbackError::Js)?;
-                    values.push(result_to_sql(&value).map_err(CallbackError::Conversion)?);
+                    values.push(result_to_sql(&ctx, &value).map_err(CallbackError::Conversion)?);
                 }
                 rows.push(values);
             }

@@ -349,8 +349,8 @@ fn real_main() -> i32 {
         permissions,
     };
 
-    if cli.interactive && (cli.eval.is_some() || cli.check || cli.test || cli.file.is_some()) {
-        eprintln!("onde: --interactive cannot be combined with a script, -e, --check, or --test");
+    if let Err(message) = validate_mode_conflicts(&cli) {
+        eprintln!("onde: {message}");
         return 1;
     }
 
@@ -370,7 +370,7 @@ fn real_main() -> i32 {
     }
 
     #[cfg(feature = "repl")]
-    if cli.interactive || (cli.file.is_none() && io::stdin().is_terminal()) {
+    if cli.interactive || (!cli.check && cli.file.is_none() && io::stdin().is_terminal()) {
         return run_repl(&exe, &options);
     }
 
@@ -676,6 +676,16 @@ fn cli_error(error: clap::Error) -> i32 {
     }
 }
 
+fn validate_mode_conflicts(cli: &Cli) -> Result<(), &'static str> {
+    if cli.interactive && (cli.eval.is_some() || cli.check || cli.test || cli.file.is_some()) {
+        return Err("--interactive cannot be combined with a script, -e, --check, or --test");
+    }
+    if cli.check && (cli.test || cli.eval.is_some()) {
+        return Err("--check cannot be combined with --test or -e");
+    }
+    Ok(())
+}
+
 /// Print an engine-level failure (an onde bug, not a user program error). User errors are
 /// rendered by the runtime at the point they happen.
 fn report_failure(failure: Failure) -> i32 {
@@ -685,4 +695,21 @@ fn report_failure(failure: Failure) -> i32 {
     // tell "rebuild the app" apart from "the program is broken". `onde` itself never carries a
     // payload, but the same `Failure` reaches this function through the shared runtime.
     failure.exit_code()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_cannot_be_combined_with_test_or_eval() {
+        let with_test = Cli::try_parse_from(["onde", "--check", "--test"]).expect("parse");
+        assert!(validate_mode_conflicts(&with_test).is_err());
+
+        let with_eval = Cli::try_parse_from(["onde", "--check", "-e", "1+1"]).expect("parse");
+        assert!(validate_mode_conflicts(&with_eval).is_err());
+
+        let with_file = Cli::try_parse_from(["onde", "--check", "app.js"]).expect("parse");
+        assert!(validate_mode_conflicts(&with_file).is_ok());
+    }
 }

@@ -2,8 +2,8 @@
  * `tuckbox plugin <subcommand>` implementations (ADR-0012 amended, local `.tar.zst` workflow).
  */
 
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { PluginLockEntry, SdkTarget } from "./types";
 import {
@@ -26,6 +26,7 @@ import {
   installPluginArchive,
   packPlugin,
   removeManagedPlugin,
+  resolveSafePluginDir,
   verifyPluginEntry,
 } from "./lib/plugin-store";
 
@@ -293,8 +294,22 @@ export function pluginRemove(ctx: PluginCommandContext, ids: readonly string[]):
   const lock = readPluginLock(ctx.dir);
   const set = readPluginSet(ctx.dir) ?? emptyPluginSet();
   const remaining = new Map<string, PluginLockEntry>((lock?.plugins ?? []).map((e) => [e.id, e]));
+  const uniqueIds = [...new Set(ids)];
 
-  for (const id of ids) {
+  // Validate ALL requested plugin IDs and paths before deleting anything on disk so a bad or
+  // unowned ID cannot cause partial deletion.
+  for (const id of uniqueIds) {
+    const owned = remaining.get(id);
+    if (owned === undefined) {
+      throw new PluginError(
+        "ERR_PLUGIN_UNOWNED",
+        `plugin ${id} is not managed by ${PLUGIN_LOCK_FILE}; refusing to delete`,
+      );
+    }
+    resolveSafePluginDir(ctx.dir, owned);
+  }
+
+  for (const id of uniqueIds) {
     removeManagedPlugin(ctx.dir, id, lock);
     delete set.plugins[id];
     remaining.delete(id);
@@ -358,6 +373,32 @@ function scanVendoredPlugins(
   return vendored;
 }
 
+function canonicalPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+}
+
+function isShadowedByEnvPluginPath(id: string, expectedProjectDir: string): boolean {
+  const envPath = process.env["ONDE_PLUGIN_PATH"];
+  if (!envPath) return false;
+  for (const rawRoot of envPath.split(delimiter)) {
+    const rootDir = rawRoot.trim();
+    if (rootDir.length === 0) continue;
+    const candidate = join(rootDir, ...id.split("/"));
+    try {
+      if (statSync(candidate).isDirectory() && canonicalPath(candidate) !== expectedProjectDir) {
+        return true;
+      }
+    } catch {
+      // Ignore missing or unreadable env roots.
+    }
+  }
+  return false;
+}
+
 /** `tuckbox plugin ls` — list locked plugins, hand-vendored plugins, and built-ins on onde. */
 export function pluginLs(ctx: PluginCommandContext): number {
   const lock = readPluginLock(ctx.dir);
@@ -368,6 +409,20 @@ export function pluginLs(ctx: PluginCommandContext): number {
   const builtins = live?.filter((r) => r.builtin) ?? [];
   const builtinIds = new Set(builtins.map((r) => r.id));
 
+  const isShadowed = (id: string): boolean => {
+    if (builtinIds.has(id)) return true;
+    const expectedDir = canonicalPath(join(ctx.dir, "plugins", ...id.split("/")));
+    if (live !== null) {
+      if (live.some((r) => r.id === id && r.active && canonicalPath(r.dir) !== expectedDir)) {
+        return true;
+      }
+      if (live.some((r) => r.id === id && canonicalPath(r.dir) === expectedDir && r.reason === "shadowed")) {
+        return true;
+      }
+    }
+    return isShadowedByEnvPluginPath(id, expectedDir);
+  };
+
   if (locked.length === 0 && vendored.length === 0 && builtins.length === 0) {
     ctx.out("(no plugins installed)");
     return 0;
@@ -376,12 +431,12 @@ export function pluginLs(ctx: PluginCommandContext): number {
   for (const entry of locked) {
     const verified = verifyPluginEntry(ctx.dir, entry);
     const status = verified.ok ? "ok" : "drifted";
-    const shadowNote = builtinIds.has(entry.id) ? " [shadowed]" : "";
+    const shadowNote = isShadowed(entry.id) ? " [shadowed]" : "";
     ctx.out(`${entry.id}@${entry.version} (${entry.target}) [${status}]${shadowNote}`);
   }
 
   for (const item of vendored) {
-    const shadowNote = builtinIds.has(item.id) ? " [shadowed]" : "";
+    const shadowNote = isShadowed(item.id) ? " [shadowed]" : "";
     ctx.out(`${item.id}@${item.version} (${item.target}) [vendored]${shadowNote}`);
   }
 

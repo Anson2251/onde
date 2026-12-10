@@ -72,6 +72,9 @@ pub struct RawModeGuard;
 #[cfg(not(unix))]
 impl RawModeGuard {
     pub fn enter() -> io::Result<Self> {
-        Ok(Self)
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "raw terminal mode is only supported on Unix",
+        ))
     }
 }

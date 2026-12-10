@@ -25,6 +25,7 @@ const lib = ffi.dlopen(path, {
     },
     fixture_call_cb_thread: { args: [ffi.Callback.of([ffi.i32], ffi.i32), ffi.i32], ret: ffi.i32 },
     fixture_add_i32: { args: [ffi.i32, ffi.i32], ret: ffi.i32 },
+    fixture_is_null: { args: [ffi.Ptr], ret: ffi.i32 },
 });
 
 test("a comparator runs inline", () => {
@@ -160,9 +161,14 @@ test("closing a callback from inside itself is refused", () => {
     try {
         equal(lib.symbols.fixture_call_cb_n(holder.callback, 2), 1);
         equal(closeCode, "ERR_FFI_LIVE_REFERENCES");
+        // The failed close did not mark the callback closed, so it is still usable until finally.
+        assert(holder.callback.ptr !== null, "callback must remain open after failed close()");
     } finally {
         holder.callback.close();
     }
+    equal(holder.callback.address, 0n);
+    equal(holder.callback.ptr, null);
+    throwsCode(() => lib.symbols.fixture_call_cb_n(holder.callback, 1), "ERR_FFI_CLOSED");
 });
 
 test("a callback invoked from a foreign thread does not enter the engine", () => {
@@ -188,7 +194,40 @@ test("a callback invoked from a foreign thread does not enter the engine", () =>
 test("a closed callback cannot be passed as an argument", () => {
     const closed = new ffi.Callback(() => 1, { args: [ffi.i32, ffi.i32], ret: ffi.i32 });
     closed.close();
+    equal(closed.address, 0n);
+    equal(closed.ptr, null);
     throwsCode(() => lib.symbols.fixture_call_cb(closed, 1, 2), "ERR_FFI_CLOSED");
+    // Direct `Ptr` argument path must also reject a closed callback instead of passing stale address.
+    throwsCode(() => lib.symbols.fixture_is_null(closed), "ERR_FFI_CLOSED");
+});
+
+test("a callback return conversion failure parks its exception cleanly", () => {
+    // Returning an out-of-range BigInt via raw host callback wrapper exercises Rust js_to_value Err.
+    const raw = globalThis.__ln_host.ffi;
+    const bad = new ffi.Callback(() => "not-an-int", { args: [ffi.i32, ffi.i32], ret: ffi.i32 });
+    try {
+        throwsCode(() => lib.symbols.fixture_call_cb(bad, 1, 2), "ERR_INVALID_ARG_VALUE");
+        // Engine stays healthy after return-conversion error.
+        equal(lib.symbols.fixture_add_i32(2, 3), 5);
+    } finally {
+        bad.close();
+    }
+    // Also exercise Rust-side `js_to_value` failing inside `host.ffi.callback` directly.
+    const i32Id = raw.typeRegister({ k: "int", bits: 32, signed: true });
+    const rawCb = raw.callback([i32Id, i32Id], i32Id, false, () => "bad-host-return");
+    try {
+        let caught = null;
+        try {
+            lib.symbols.fixture_call_cb(rawCb.address, 1, 2);
+        } catch (error) {
+            caught = error;
+        }
+        assert(caught !== null, "host return conversion error must surface");
+        equal(caught.code, "ERR_INVALID_ARG_TYPE");
+        equal(lib.symbols.fixture_add_i32(10, 20), 30);
+    } finally {
+        raw.callbackClose(rawCb.id);
+    }
 });
 
 test("threadsafe callbacks are refused in v1", () => {

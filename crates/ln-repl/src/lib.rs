@@ -80,6 +80,14 @@ pub fn run(config: Config, options: ReplOptions) -> i32 {
 
         match event {
             ReadEvent::Eof => {
+                if !buffer.is_empty() {
+                    let pending = std::mem::take(&mut buffer);
+                    if let Some(exit_code) =
+                        eval_and_print(&mut isolate, &pending, eval_opts, options.interactive_tty)
+                    {
+                        return exit_code;
+                    }
+                }
                 return isolate.shutdown_repl();
             }
             ReadEvent::Interrupt => {
@@ -143,6 +151,9 @@ pub fn run(config: Config, options: ReplOptions) -> i32 {
                                     }
                                 }
                             }
+                            Command::UnexpectedArgs(name) => {
+                                eprintln!("Usage: {name} (takes no arguments)");
+                            }
                             Command::Unknown(name) => {
                                 eprintln!("Invalid REPL keyword: {name}");
                             }
@@ -154,11 +165,26 @@ pub fn run(config: Config, options: ReplOptions) -> i32 {
                         continue;
                     }
                 } else {
-                    // Mid-multiline: only `.break` and `.exit` are recognized so chained method
-                    // calls like `[1, 2]\n  .map(x => x * 2)` remain valid JavaScript.
+                    // Mid-multiline: recognize `.break`, `.clear`, and `.exit` (ADR-0016 §3.2)
+                    // while letting chained method calls like `[1, 2]\n  .map(x => x * 2)` pass
+                    // through as valid JavaScript.
                     match parse_command(&line) {
                         Some(Command::Break) => {
                             buffer.clear();
+                            continue;
+                        }
+                        Some(Command::Clear) => {
+                            buffer.clear();
+                            let _ = isolate.shutdown_repl();
+                            match Isolate::new(config.clone()) {
+                                Ok(fresh) => {
+                                    isolate = fresh;
+                                }
+                                Err(err) => {
+                                    eprintln!("onde: {err}");
+                                    return 1;
+                                }
+                            }
                             continue;
                         }
                         Some(Command::Exit) => {
@@ -332,5 +358,110 @@ mod sigint {
         pub fn install(_token: Arc<AtomicBool>) -> Self {
             Self
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repl_isolate() -> Isolate {
+        let mut config = Config::new(vec!["onde".to_owned()]);
+        config.expose_require = true;
+        Isolate::new(config).expect("repl isolate")
+    }
+
+    #[test]
+    fn underscore_and_error_respect_user_assignment_until_clear() {
+        let mut iso = repl_isolate();
+        assert_eq!(
+            iso.eval_repl("20 + 22", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Value("42".to_owned())
+        );
+        assert_eq!(
+            iso.eval_repl("_ * 2", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("84".to_owned())
+        );
+        // Assign `_` explicitly; subsequent turns must not overwrite it.
+        assert_eq!(
+            iso.eval_repl("_ = 100", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Value("100".to_owned())
+        );
+        assert_eq!(
+            iso.eval_repl("1 + 1", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("2".to_owned())
+        );
+        assert_eq!(
+            iso.eval_repl("_", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("100".to_owned())
+        );
+        // `_error` still auto-updates until explicitly assigned.
+        assert!(matches!(
+            iso.eval_repl("throw new Error('boom')", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Error(_)
+        ));
+        assert_eq!(
+            iso.eval_repl("_error.message", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Value("'boom'".to_owned())
+        );
+        assert_eq!(
+            iso.eval_repl("_error = 'pinned'", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Value("'pinned'".to_owned())
+        );
+        assert!(matches!(
+            iso.eval_repl("throw new Error('later')", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Error(_)
+        ));
+        assert_eq!(
+            iso.eval_repl("_error", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("'pinned'".to_owned())
+        );
+        assert_eq!(iso.shutdown_repl(), 0);
+
+        // Fresh isolate (as created by `.clear`) resumes auto-updating `_`.
+        let mut fresh = repl_isolate();
+        assert_eq!(
+            fresh
+                .eval_repl("7 * 6", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Value("42".to_owned())
+        );
+        assert_eq!(
+            fresh.eval_repl("_", ReplEvalOptions::default()).unwrap(),
+            ReplTurn::Value("42".to_owned())
+        );
+        assert_eq!(fresh.shutdown_repl(), 0);
+    }
+
+    #[test]
+    fn unclosed_single_and_double_quotes_do_not_trap_repl() {
+        let mut iso = repl_isolate();
+        for bad in ["'unclosed", "\"unclosed", "'escaped \\'"] {
+            assert!(!needs_more_input(bad));
+            let turn = iso.eval_repl(bad, ReplEvalOptions::default()).unwrap();
+            assert!(
+                matches!(turn, ReplTurn::Error(ref msg) if msg.contains("SyntaxError")),
+                "expected SyntaxError for {bad:?}, got {turn:?}"
+            );
+        }
+        assert!(needs_more_input("'line1 \\"));
+        assert_eq!(
+            iso.eval_repl("'line1 \\", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Incomplete
+        );
+        assert!(needs_more_input("`template"));
+        assert_eq!(
+            iso.eval_repl("`template", ReplEvalOptions::default())
+                .unwrap(),
+            ReplTurn::Incomplete
+        );
+        assert_eq!(iso.shutdown_repl(), 0);
     }
 }

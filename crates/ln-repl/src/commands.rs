@@ -8,6 +8,7 @@ pub enum Command {
     Clear,
     Break,
     Load(String),
+    UnexpectedArgs(&'static str),
     Unknown(String),
 }
 
@@ -38,10 +39,34 @@ pub fn parse_command(line: &str) -> Option<Command> {
     };
 
     Some(match cmd {
-        ".help" => Command::Help,
-        ".exit" => Command::Exit,
-        ".clear" => Command::Clear,
-        ".break" => Command::Break,
+        ".help" => {
+            if arg.is_empty() {
+                Command::Help
+            } else {
+                Command::UnexpectedArgs(".help")
+            }
+        }
+        ".exit" => {
+            if arg.is_empty() {
+                Command::Exit
+            } else {
+                Command::UnexpectedArgs(".exit")
+            }
+        }
+        ".clear" => {
+            if arg.is_empty() {
+                Command::Clear
+            } else {
+                Command::UnexpectedArgs(".clear")
+            }
+        }
+        ".break" => {
+            if arg.is_empty() {
+                Command::Break
+            } else {
+                Command::UnexpectedArgs(".break")
+            }
+        }
         ".load" => Command::Load(arg.to_owned()),
         other => Command::Unknown(other.to_owned()),
     })
@@ -71,6 +96,22 @@ mod tests {
             Some(Command::Unknown(".wat".to_owned()))
         );
         assert_eq!(parse_command(".."), Some(Command::Unknown("..".to_owned())));
+        assert_eq!(
+            parse_command(".help extra"),
+            Some(Command::UnexpectedArgs(".help"))
+        );
+        assert_eq!(
+            parse_command(".exit 1"),
+            Some(Command::UnexpectedArgs(".exit"))
+        );
+        assert_eq!(
+            parse_command(".clear now"),
+            Some(Command::UnexpectedArgs(".clear"))
+        );
+        assert_eq!(
+            parse_command(".break it"),
+            Some(Command::UnexpectedArgs(".break"))
+        );
     }
 
     #[test]

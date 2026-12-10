@@ -672,11 +672,14 @@ impl Engine {
         F: Fn() -> Option<String> + 'static,
     {
         let cell = Box::into_raw(Box::new(AsyncStackHookCell(Box::new(hook))));
-        self.async_stack_hook.set(cell);
+        let previous = self.async_stack_hook.replace(cell);
         // SAFETY: `raw` is this engine's runtime and `cell` outlives the hook (reclaimed in
-        // `Drop`, after the hook is removed).
+        // `Drop` or on the next replacement call, after the C hook is updated).
         unsafe {
             ffi::JS_SetAsyncStackHook(self.raw, Some(async_stack_trampoline), cell as *mut _);
+            if !previous.is_null() {
+                drop(Box::from_raw(previous));
+            }
         }
     }
 
@@ -691,11 +694,14 @@ impl Engine {
         F: Fn(i64, bool) + 'static,
     {
         let cell = Box::into_raw(Box::new(AsyncFunctionHookCell(Box::new(hook))));
-        self.async_function_hook.set(cell);
+        let previous = self.async_function_hook.replace(cell);
         // SAFETY: `raw` is this engine's runtime, and `cell` outlives the hook (reclaimed in
-        // `Drop`, after the hook is removed).
+        // `Drop` or on the next replacement call, after the C hook is updated).
         unsafe {
             ffi::JS_SetAsyncFunctionHook(self.raw, Some(async_function_trampoline), cell as *mut _);
+            if !previous.is_null() {
+                drop(Box::from_raw(previous));
+            }
         }
     }
 
@@ -789,11 +795,16 @@ impl Engine {
     /// must not be able to observe the exit as a failure. The error is still visible to the host
     /// (`CaughtError`), and `finally` blocks run as the engine unwinds.
     pub fn set_uncatchable(&self, ctx: &Ctx<'_>, value: &js::Value<'_>) {
-        // SAFETY: both values belong to this engine's context, and the mark is a bit on the error
-        // object's header. The object stays owned by JavaScript.
-        unsafe {
-            js::qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), value.as_raw());
-        }
+        set_uncatchable(ctx, value);
+    }
+}
+
+/// Mark `value` as an uncatchable engine error without capturing an [`Engine`] handle.
+pub fn set_uncatchable(ctx: &Ctx<'_>, value: &js::Value<'_>) {
+    // SAFETY: both values belong to this engine's context, and the mark is a bit on the error
+    // object's header. The object stays owned by JavaScript.
+    unsafe {
+        js::qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), value.as_raw());
     }
 }
 
@@ -1291,5 +1302,49 @@ mod repl_tests {
         assert!(engine
             .check_repl_syntax("({ let x = 1; x })", "REPL")
             .is_err());
+    }
+
+    #[test]
+    fn replacing_async_hooks_drops_previous_closures() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct DropCounter(Arc<AtomicUsize>);
+        impl Drop for DropCounter {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let stack_drops = Arc::new(AtomicUsize::new(0));
+        let fn_drops = Arc::new(AtomicUsize::new(0));
+        {
+            let engine = Engine::new().expect("engine");
+            let g1 = DropCounter(Arc::clone(&stack_drops));
+            engine.set_async_stack_hook(move || {
+                let _ = &g1;
+                None
+            });
+            assert_eq!(stack_drops.load(Ordering::SeqCst), 0);
+
+            let g2 = DropCounter(Arc::clone(&stack_drops));
+            engine.set_async_stack_hook(move || {
+                let _ = &g2;
+                None
+            });
+            assert_eq!(stack_drops.load(Ordering::SeqCst), 1);
+
+            let f1 = DropCounter(Arc::clone(&fn_drops));
+            engine.set_async_function_hook(move |_, _| {
+                let _ = &f1;
+            });
+            assert_eq!(fn_drops.load(Ordering::SeqCst), 0);
+
+            let f2 = DropCounter(Arc::clone(&fn_drops));
+            engine.set_async_function_hook(move |_, _| {
+                let _ = &f2;
+            });
+            assert_eq!(fn_drops.load(Ordering::SeqCst), 1);
+        }
+        assert_eq!(stack_drops.load(Ordering::SeqCst), 2);
+        assert_eq!(fn_drops.load(Ordering::SeqCst), 2);
     }
 }

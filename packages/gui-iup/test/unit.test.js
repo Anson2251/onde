@@ -91,9 +91,14 @@ async function main() {
         gui.submenu("File", gui.menu([gui.item("New"), gui.menuSeparator(), gui.item("Exit")])),
     ]);
 
-    const fdlg = gui.fileDialog({ type: gui.DialogType.Save, title: "Save As" });
+    const fdlg = gui.fileDialog({ type: gui.DialogType.Save, title: "Save As", multiple: true });
     assert.strictEqual(fdlg.get("DIALOGTYPE"), gui.DialogType.Save);
     assert.strictEqual(fdlg.title, "Save As");
+    assert.strictEqual(fdlg.multiple, true);
+    assert.strictEqual(fdlg.get("MULTIPLEFILES"), "YES");
+    fdlg.multiple = false;
+    assert.strictEqual(fdlg.multiple, false);
+    assert.strictEqual(fdlg.get("MULTIPLEFILES"), "NO");
     fdlg.destroy();
 
     const mdlg = gui.messageDialog({
@@ -438,6 +443,19 @@ async function main() {
     assert.ok(msgTicks >= 2, `expected >= 2 Msg ticks, got ${msgTicks}`);
     assert.ok(closureTicks >= 2, `expected >= 2 closure ticks, got ${closureTicks}`);
     assert.strictEqual(stoppedTicks, 0, `off() timer should not fire, got ${stoppedTicks}`);
+
+    // 7. state.dispatchHandler must be cleared across close()/open() sessions
+    const eventsState = require("../lib/events").state;
+    assert.strictEqual(
+        eventsState.dispatchHandler,
+        null,
+        "teardown should clear stale state.dispatchHandler",
+    );
+    gui.open();
+    gui.dispatch(() => {});
+    assert.notStrictEqual(eventsState.dispatchHandler, null);
+    gui.close();
+    assert.strictEqual(eventsState.dispatchHandler, null);
 
     console.log("unit.test.js: PASS");
 }

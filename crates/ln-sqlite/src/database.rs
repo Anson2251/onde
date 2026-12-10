@@ -54,9 +54,6 @@ pub struct Database {
     pub(crate) connection: Option<Connection>,
     /// `StmtId.0` indexes this table. Slots are never reused, so a stale id fails loudly.
     statements: Vec<Option<StatementSlot>>,
-    /// Buffers handed to `sqlite3_deserialize`, which requires them to outlive the connection.
-    /// They are freed after the connection closes, in `Database`'s field drop order.
-    deserialized: Vec<DeserializedBuffer>,
     /// Live session handles (`createSession`), deleted before the connection closes.
     pub(crate) sessions: Vec<Option<*mut ffi::sqlite3_session>>,
     /// The authorizer's user data; `set_authorizer` owns the allocation and frees it here.
@@ -73,19 +70,6 @@ pub struct Database {
 struct StatementSlot {
     raw: *mut ffi::sqlite3_stmt,
     generation: u64,
-}
-
-struct DeserializedBuffer {
-    ptr: *mut u8,
-    /// Kept for the allocator's diagnostics; the length is not read after allocation.
-    _len: usize,
-}
-
-impl Drop for DeserializedBuffer {
-    fn drop(&mut self) {
-        // SAFETY: allocated by `sqlite3_malloc64` in `deserialize` and freed exactly once here.
-        unsafe { ffi::sqlite3_free(self.ptr.cast()) };
-    }
 }
 
 impl Database {
@@ -117,14 +101,30 @@ impl Database {
                 .set_db_config(config, value)
                 .map_err(Error::from_rusqlite)?;
         }
+        if options.allow_extension {
+            // SAFETY: `connection` is live; `SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION` takes an int
+            // enable flag and an optional `int *` out-pointer, enabling C-API `sqlite3_load_extension`
+            // without exposing SQL `load_extension()` (matching Node.js).
+            let db = unsafe { connection.handle() };
+            let result = unsafe {
+                ffi::sqlite3_db_config(
+                    db,
+                    ffi::SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION,
+                    1 as std::ffi::c_int,
+                    std::ptr::null_mut::<std::ffi::c_int>(),
+                )
+            };
+            if result != ffi::SQLITE_OK {
+                return Err(Error::from_db(db, result));
+            }
+        }
         let mut database = Database {
             connection: Some(connection),
             statements: Vec::new(),
-            deserialized: Vec::new(),
             sessions: Vec::new(),
             authorizer_data: None,
             allow_extension: options.allow_extension,
-            extension_enabled: false,
+            extension_enabled: options.allow_extension,
             modules: Vec::new(),
         };
         for (limit, value) in &options.limits {
@@ -506,7 +506,10 @@ impl Database {
         }
         let size = u64::try_from(length)
             .map_err(|_| Error::invalid_arg_value("The serialized database is too large."))?;
-        // SAFETY: SQLite-owned allocation; it stays alive in `deserialized` until close.
+        // SAFETY: SQLite-owned allocation; `SQLITE_DESERIALIZE_FREEONCLOSE` transfers ownership
+        // immediately to SQLite (SQLite frees it on close, on replacement, AND on error), and
+        // `SQLITE_DESERIALIZE_RESIZEABLE` allows SQLite to grow it with `sqlite3_realloc64` on
+        // subsequent writes.
         let buffer = unsafe { ffi::sqlite3_malloc64(size) }.cast::<u8>();
         if buffer.is_null() {
             return Err(Error::out_of_range(
@@ -517,9 +520,9 @@ impl Database {
         unsafe {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, length);
         }
-        // SAFETY: the buffer is SQLite-allocated, `length` bytes, and is NOT freed by SQLite
-        // because `SQLITE_DESERIALIZE_FREEONCLOSE` is not requested; this crate frees it after the
-        // connection closes.
+        let flags = ffi::SQLITE_DESERIALIZE_FREEONCLOSE | ffi::SQLITE_DESERIALIZE_RESIZEABLE;
+        // SAFETY: the buffer was allocated with `sqlite3_malloc64` for `length` bytes and
+        // ownership transfers to SQLite (including on error, per `SQLITE_DESERIALIZE_FREEONCLOSE`).
         let result = unsafe {
             ffi::sqlite3_deserialize(
                 db,
@@ -527,20 +530,12 @@ impl Database {
                 buffer,
                 length as ffi::sqlite3_int64,
                 length as ffi::sqlite3_int64,
-                0,
+                flags,
             )
         };
         if result != ffi::SQLITE_OK {
-            // SAFETY: SQLite did not take ownership after a failure.
-            unsafe {
-                ffi::sqlite3_free(buffer.cast());
-            }
             return Err(Error::from_db(db, result));
         }
-        self.deserialized.push(DeserializedBuffer {
-            ptr: buffer,
-            _len: length,
-        });
         Ok(())
     }
 
@@ -553,8 +548,16 @@ impl Database {
             ));
         }
         let db = self.handle()?;
-        // SAFETY: a live connection; the flag only toggles the C API.
-        let result = unsafe { ffi::sqlite3_enable_load_extension(db, i32::from(allow)) };
+        // SAFETY: `db` is live; `SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION` toggles C-API extension
+        // loading only (not SQL `load_extension()`).
+        let result = unsafe {
+            ffi::sqlite3_db_config(
+                db,
+                ffi::SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION,
+                i32::from(allow) as std::ffi::c_int,
+                std::ptr::null_mut::<std::ffi::c_int>(),
+            )
+        };
         if result != ffi::SQLITE_OK {
             return Err(Error::from_db(db, result));
         }
@@ -612,12 +615,12 @@ impl Database {
         };
         self.finalize_all();
         self.drop_sessions();
-        self.drop_authorizer();
         if let Err((connection, error)) = connection.close() {
             self.connection = Some(connection);
             return Err(Error::from_rusqlite(error));
         }
-        // SQLite no longer references the module definitions once the connection is closed.
+        // SQLite no longer references the authorizer or module definitions once closed.
+        self.drop_authorizer();
         self.drop_modules();
         Ok(())
     }

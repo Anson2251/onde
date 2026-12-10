@@ -221,4 +221,56 @@ test("close invalidates symbols and the handle", () => {
     closing.close();
 });
 
+test("64-bit integer and BigInt bounds reject negative and overflow values", () => {
+    throwsCode(() => ffi.u64(-1), "ERR_INVALID_ARG_VALUE");
+    throwsCode(() => ffi.usize(-1), "ERR_INVALID_ARG_VALUE");
+    throwsCode(() => ffi.Ptr.from(2n ** 64n), "ERR_INVALID_ARG_VALUE");
+
+    const bounds = ffi.dlopen(path, {
+        fixture_add_i64: { args: [ffi.i64, ffi.i64], ret: ffi.i64 },
+        fixture_ident_ptr: { args: [ffi.Ptr], ret: ffi.Ptr },
+    });
+    const u64Lib = ffi.dlopen(path, {
+        fixture_add_i64: { args: [ffi.u64, ffi.u64], ret: ffi.u64 },
+    });
+    try {
+        throwsCode(() => u64Lib.symbols.fixture_add_i64(-1n, 0n), "ERR_OUT_OF_RANGE");
+        throwsCode(() => u64Lib.symbols.fixture_add_i64(2n ** 64n, 0n), "ERR_OUT_OF_RANGE");
+        throwsCode(() => bounds.symbols.fixture_add_i64(-(2n ** 63n) - 1n, 0n), "ERR_OUT_OF_RANGE");
+        throwsCode(() => bounds.symbols.fixture_add_i64(2n ** 63n, 0n), "ERR_OUT_OF_RANGE");
+        throwsCode(() => bounds.symbols.fixture_ident_ptr(-1n), "ERR_OUT_OF_RANGE");
+        throwsCode(() => bounds.symbols.fixture_ident_ptr(2n ** 64n), "ERR_OUT_OF_RANGE");
+    } finally {
+        bounds.close();
+        u64Lib.close();
+    }
+});
+
+test("direct callPlan rejects booleans for ints and mismatched boxed scalar ABI classes", () => {
+    const strict = ffi.dlopen(path, {
+        fixture_add_i32: { args: [ffi.i32, ffi.i32], ret: ffi.i32 },
+        fixture_ident_ptr: { args: [ffi.Ptr], ret: ffi.Ptr },
+    });
+    try {
+        throwsCode(() => strict.symbols.fixture_add_i32(true, 1), "ERR_INVALID_ARG_TYPE");
+        throwsCode(() => strict.symbols.fixture_add_i32(false, 1), "ERR_INVALID_ARG_TYPE");
+        throwsCode(
+            () => strict.symbols.fixture_add_i32(ffi.f64(1), 2),
+            "ERR_FFI_SIGNATURE_CONFLICT",
+        );
+        throwsCode(
+            () => strict.symbols.fixture_add_i32(ffi.i64(1n), 2),
+            "ERR_FFI_SIGNATURE_CONFLICT",
+        );
+        throwsCode(
+            () => strict.symbols.fixture_ident_ptr(ffi.i64(1n)),
+            "ERR_FFI_SIGNATURE_CONFLICT",
+        );
+        // Matching ABI class box still works on direct path.
+        equal(strict.symbols.fixture_add_i32(ffi.i32(4), ffi.i32(5)), 9);
+    } finally {
+        strict.close();
+    }
+});
+
 run();

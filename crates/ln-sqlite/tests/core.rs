@@ -356,6 +356,28 @@ fn serialize_and_deserialize_round_trip() {
         .unwrap();
     let error = target.first(select, false).unwrap_err();
     assert_eq!(error.code, "ERR_INVALID_STATE");
+
+    // Deserialized databases are resizeable and can grow on subsequent INSERTs.
+    let payload = "x".repeat(8192);
+    let insert = target.prepare("INSERT INTO t VALUES (?)", false).unwrap();
+    for _ in 0..16 {
+        target
+            .bind(insert, &anonymous(vec![text(&payload)]))
+            .unwrap();
+        target.run(insert).unwrap();
+    }
+    let count = target.prepare("SELECT COUNT(*) FROM t", false).unwrap();
+    assert_eq!(
+        target.first(count, false).unwrap(),
+        Some(vec![Value::Integer(17)])
+    );
+
+    // Error path (unknown db name) does not double-free with SQLITE_DESERIALIZE_FREEONCLOSE.
+    let err = target
+        .deserialize("nonexistent_schema", source.serialize("main").unwrap())
+        .unwrap_err();
+    assert_eq!(err.code, "ERR_SQLITE_ERROR");
+    assert_ne!(err.errcode, Some(0));
 }
 
 #[test]

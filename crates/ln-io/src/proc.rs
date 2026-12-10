@@ -278,13 +278,33 @@ impl ChildService {
             }
         }
         if self.permit.enforced() {
-            // Match the grant against what will be executed, not the spelling: a bare name is
-            // resolved through PATH; a path is canonicalised. A program that cannot be found is
-            // left alone so the OS reports its usual ENOENT (not a denial).
-            if let Ok(program) = resolve_program(&options.program) {
-                self.permit
-                    .check(&Request::Executable { resolved: &program })?;
-                options.program = program;
+            // Match the grant against what will be executed, not the spelling: resolve relative
+            // paths against `options.cwd` and bare names against `options.env`'s `PATH`. Never
+            // skip the policy check when resolution fails: checking the unresolved candidate
+            // ensures deny-all (and non-matching policies) fail closed with `ERR_ACCESS_DENIED`.
+            match resolve_program(
+                &options.program,
+                options.cwd.as_deref(),
+                options.env.as_deref(),
+            ) {
+                Ok(program) => {
+                    self.permit
+                        .check(&Request::Executable { resolved: &program })?;
+                    options.program = program;
+                }
+                Err(_) => {
+                    let candidate = match (options.cwd.as_deref(), options.program.is_absolute()) {
+                        (Some(cwd), false)
+                            if options.program.as_os_str().to_string_lossy().contains('/') =>
+                        {
+                            cwd.join(&options.program)
+                        }
+                        _ => options.program.clone(),
+                    };
+                    self.permit.check(&Request::Executable {
+                        resolved: &candidate,
+                    })?;
+                }
             }
         }
         let (sender, receiver) = mpsc::unbounded_channel();
@@ -346,23 +366,74 @@ impl Drop for ChildService {
     }
 }
 
+/// Determine the `PATH` value `Command::spawn` will search for a bare program name.
+#[cfg(unix)]
+fn effective_path(env: Option<&[(String, Option<String>)]>) -> std::ffi::OsString {
+    if let Some(entries) = env {
+        let mut found: Option<&str> = None;
+        for (key, value) in entries {
+            if key == "PATH" {
+                found = value.as_deref();
+            }
+        }
+        if let Some(path) = found {
+            return std::ffi::OsString::from(path);
+        }
+        return std::ffi::OsString::from(default_posix_path());
+    }
+    std::env::var_os("PATH").unwrap_or_else(|| std::ffi::OsString::from(default_posix_path()))
+}
+
+#[cfg(unix)]
+fn default_posix_path() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "/usr/bin:/bin:/usr/sbin:/sbin"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "/bin:/usr/bin"
+    }
+}
+
 /// Resolve the executable a `child.spawn` grant is matched against.
 ///
-/// A program containing a separator is canonicalised as given; a bare name is searched in `PATH`
-/// and only a regular, executable file counts. `None`/`Err` is "not found": the caller keeps the
-/// original spelling so the task reports `ENOENT`, which is not a policy answer.
+/// A program containing `/` is resolved relative to `cwd` (when relative) and canonicalised.
+/// A bare name is searched in `env`'s `PATH` (or the isolate's `PATH`, with relative/empty
+/// segments resolved against `cwd`), and only a regular executable file counts.
 #[cfg(unix)]
-fn resolve_program(program: &Path) -> std::io::Result<PathBuf> {
+fn resolve_program(
+    program: &Path,
+    cwd: Option<&Path>,
+    env: Option<&[(String, Option<String>)]>,
+) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
     let text = program.as_os_str().to_string_lossy();
-    let has_separator = text.contains('/') || text.contains('\\');
-    if has_separator {
-        return std::fs::canonicalize(program);
+    if text.contains('/') {
+        let target = if program.is_absolute() {
+            program.to_path_buf()
+        } else if let Some(base) = cwd {
+            base.join(program)
+        } else {
+            program.to_path_buf()
+        };
+        return std::fs::canonicalize(target);
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = effective_path(env);
     for directory in std::env::split_paths(&path) {
-        let candidate = directory.join(program);
+        let dir = if directory.as_os_str().is_empty() {
+            cwd.map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."))
+        } else if !directory.is_absolute() {
+            match cwd {
+                Some(base) => base.join(&directory),
+                None => directory,
+            }
+        } else {
+            directory
+        };
+        let candidate = dir.join(program);
         if std::fs::metadata(&candidate)
             .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
             .unwrap_or(false)
@@ -374,8 +445,19 @@ fn resolve_program(program: &Path) -> std::io::Result<PathBuf> {
 }
 
 #[cfg(not(unix))]
-fn resolve_program(program: &Path) -> std::io::Result<PathBuf> {
-    std::fs::canonicalize(program)
+fn resolve_program(
+    program: &Path,
+    cwd: Option<&Path>,
+    _env: Option<&[(String, Option<String>)]>,
+) -> std::io::Result<PathBuf> {
+    let target = if program.is_absolute() {
+        program.to_path_buf()
+    } else if let Some(base) = cwd {
+        base.join(program)
+    } else {
+        program.to_path_buf()
+    };
+    std::fs::canonicalize(target)
 }
 
 // ---------------------------------------------------------------------------
@@ -1357,6 +1439,112 @@ mod tests {
         assert_send_sync::<Event>();
         assert_send_sync::<SpawnOptions>();
         assert_send_sync::<IpcChannel>();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_program_uses_options_cwd_and_custom_env_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tool = dir.path().join("custom-tool");
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").expect("write tool");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let canonical = std::fs::canonicalize(&tool).expect("canonical");
+
+        // Relative path resolved against options.cwd.
+        let via_cwd = resolve_program(Path::new("./custom-tool"), Some(dir.path()), None)
+            .expect("resolve via cwd");
+        assert_eq!(via_cwd, canonical);
+
+        // Bare name resolved against options.env PATH.
+        let env = vec![(
+            "PATH".to_owned(),
+            Some(dir.path().to_string_lossy().into_owned()),
+        )];
+        let via_env = resolve_program(Path::new("custom-tool"), None, Some(&env))
+            .expect("resolve via env PATH");
+        assert_eq!(via_env, canonical);
+
+        // Bare name resolved against relative PATH entry "." with options.cwd.
+        let dot_env = vec![("PATH".to_owned(), Some(".".to_owned()))];
+        let via_dot_path =
+            resolve_program(Path::new("custom-tool"), Some(dir.path()), Some(&dot_env))
+                .expect("resolve via relative PATH + cwd");
+        assert_eq!(via_dot_path, canonical);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_blocks_cwd_bypass_custom_path_and_unresolved_programs_under_deny_all() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let pool = Arc::new(Pool::new_unconfined(1).expect("pool"));
+        let sink: EventSink = Arc::new(|_, _| {});
+        let ids: ChildIdSource = Arc::new(|| 1);
+        let service = ChildService::new(pool, sink, ids, Permit::new(ln_perm::Policy::deny_all()));
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tool = dir.path().join("evil-tool");
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").expect("write tool");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        // 1. Relative path + cwd bypass (`./sh` in `/bin`) must be denied.
+        let err = service
+            .spawn(
+                1,
+                SpawnOptions {
+                    program: PathBuf::from("./sh"),
+                    args: vec!["-c".to_owned(), "true".to_owned()],
+                    cwd: Some(PathBuf::from("/bin")),
+                    env: None,
+                    stdio: [StdioMode::Ignore, StdioMode::Ignore, StdioMode::Ignore],
+                    detached: false,
+                    argv0: None,
+                },
+                None,
+            )
+            .expect_err("cwd bypass must be denied");
+        assert_eq!(err.code, "ERR_ACCESS_DENIED");
+
+        // 2. Custom PATH in options.env must be denied.
+        let err = service
+            .spawn(
+                2,
+                SpawnOptions {
+                    program: PathBuf::from("evil-tool"),
+                    args: vec![],
+                    cwd: None,
+                    env: Some(vec![(
+                        "PATH".to_owned(),
+                        Some(dir.path().to_string_lossy().into_owned()),
+                    )]),
+                    stdio: [StdioMode::Ignore, StdioMode::Ignore, StdioMode::Ignore],
+                    detached: false,
+                    argv0: None,
+                },
+                None,
+            )
+            .expect_err("custom PATH bypass must be denied");
+        assert_eq!(err.code, "ERR_ACCESS_DENIED");
+
+        // 3. Unresolvable binary must still be denied under deny-all.
+        let err = service
+            .spawn(
+                3,
+                SpawnOptions {
+                    program: PathBuf::from("onde-definitely-not-a-program"),
+                    args: vec![],
+                    cwd: None,
+                    env: None,
+                    stdio: [StdioMode::Ignore, StdioMode::Ignore, StdioMode::Ignore],
+                    detached: false,
+                    argv0: None,
+                },
+                None,
+            )
+            .expect_err("missing program must still be denied under deny-all");
+        assert_eq!(err.code, "ERR_ACCESS_DENIED");
     }
 }
 

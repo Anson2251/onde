@@ -100,7 +100,9 @@ fn the_second_process_reads_the_entry_instead_of_rewriting_it() {
     let entry = &entries[0];
     let bytes = std::fs::read(entry).expect("read entry");
     assert_eq!(&bytes[..8], b"ONDEBC01", "the entry carries a header");
-    assert!(bytes.len() > 5000, "the entry holds the bytecode");
+    // Bytecode carries no comments, so it is far smaller than the padded source; it must still
+    // hold more than the 8-byte magic and the fixed header.
+    assert!(bytes.len() > 64, "the entry holds the bytecode");
 
     #[cfg(unix)]
     let before = {
@@ -140,7 +142,10 @@ fn a_corrupt_entry_falls_back_to_the_source_and_is_replaced() {
 
     let repaired = std::fs::read(&entry).expect("entry exists");
     assert_eq!(&repaired[..8], b"ONDEBC01");
-    assert!(repaired.len() > 5000, "the bad entry is replaced");
+    assert!(
+        repaired.len() > b"ONDEBC01 truncated".len() + 64,
+        "the bad entry is replaced"
+    );
 }
 
 #[test]

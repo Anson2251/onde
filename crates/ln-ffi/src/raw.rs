@@ -88,6 +88,10 @@ pub struct ffi_cif {
     pub aarch64_nfixedargs: c_uint,
 }
 
+/// `ffi_arg` and `ffi_sarg`: register-width words libffi uses for narrow integral returns.
+pub type ffi_arg = usize;
+pub type ffi_sarg = isize;
+
 pub type ffi_closure_fn = unsafe extern "C" fn(
     cif: *mut ffi_cif,
     ret: *mut c_void,

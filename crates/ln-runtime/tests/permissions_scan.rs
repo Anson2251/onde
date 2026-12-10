@@ -142,6 +142,33 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "canonicalize",
         "resolution metadata (exempt)",
     ),
+    (
+        "crates/ln-modules/src/resolve.rs",
+        "resolve_plugin_fallback",
+        "plugin-root enumeration is resolution metadata (exempt, ADR-0012)",
+    ),
+    // Compile cache: the directory is named by the operator (`ONDE_COMPILE_CACHE`), never by
+    // script code, so it is runtime plumbing like the trace file.
+    (
+        "crates/ln-runtime/src/compile_cache.rs",
+        "get",
+        "operator-configured bytecode cache read",
+    ),
+    (
+        "crates/ln-runtime/src/compile_cache.rs",
+        "store",
+        "operator-configured bytecode cache write",
+    ),
+    (
+        "crates/ln-runtime/src/compile_cache.rs",
+        "private_options",
+        "0600 open options for cache entries",
+    ),
+    (
+        "crates/ln-runtime/src/compile_cache.rs",
+        "prepare",
+        "cache directory ownership/symlink check",
+    ),
     // ln-runtime: enumerated plumbing and small integer materialisations.
     (
         "crates/ln-runtime/src/host/mod.rs",

@@ -51,11 +51,43 @@ const active = { init: [], before: [], after: [], destroy: [], promiseResolve: [
 let tracking = false;
 
 const alsInstances = new Set();
+let alsFinalizer = null;
 
 // Pruning for the resource table. An entry must not keep a promise alive (that would turn every
 // tracked promise into a leak): the entry is deleted when the promise is collected, which is also
 // when Node emits a promise's `destroy`.
 let promiseFinalizer = null;
+
+function pruneAlsStores(id) {
+    if (alsInstances.size === 0) return;
+    for (const ref of alsInstances) {
+        const als = ref.deref();
+        if (als === undefined) {
+            alsInstances.delete(ref);
+            continue;
+        }
+        als._stores.delete(id);
+    }
+}
+
+function ensureFinalizers() {
+    if (promiseFinalizer === null) {
+        // Prunes the resource table and active AsyncLocalStorage store maps when a promise is
+        // collected, which is also when Node emits a promise's `destroy`.
+        promiseFinalizer = new FinalizationRegistry((id) => {
+            if (!resources.delete(id)) return;
+            pruneAlsStores(id);
+            for (let i = 0, n = active.destroy.length; i < n; i++) {
+                if (active.destroy[i] !== undefined) active.destroy[i](id);
+            }
+        });
+    }
+    if (alsFinalizer === null) {
+        alsFinalizer = new FinalizationRegistry((ref) => {
+            alsInstances.delete(ref);
+        });
+    }
+}
 
 function invalidCallback(name) {
     const error = new TypeError(`hook.${name} must be a function`);
@@ -82,13 +114,16 @@ const enabledHooks = [];
 function ensureTracking() {
     if (tracking) return;
     tracking = true;
+    ensureFinalizers();
     host.asyncStart();
-    host.asyncEnable(WANT_INIT);
+    // Always subscribe to INIT and DESTROY so `resources` and active `AsyncLocalStorage` store
+    // maps stay bounded even when no user `destroy` hook is registered.
+    host.asyncEnable(WANT_INIT | WANT_DESTROY);
 }
 
 function refresh() {
     for (const key of Object.keys(active)) active[key].length = 0;
-    let mask = WANT_INIT;
+    let mask = WANT_INIT | WANT_DESTROY;
     for (const hook of enabledHooks) {
         if (hook._init !== undefined) active.init.push(hook._init);
         if (hook._before !== undefined) {
@@ -108,16 +143,7 @@ function refresh() {
             mask |= WANT_RESOLVE;
         }
     }
-    if (promiseFinalizer === null) {
-        // Prunes the resource table when a promise is collected, which is also when Node emits a
-        // promise's `destroy`. Without it the table would retain one entry per promise forever.
-        promiseFinalizer = new FinalizationRegistry((id) => {
-            if (!resources.delete(id)) return;
-            for (let i = 0, n = active.destroy.length; i < n; i++) {
-                if (active.destroy[i] !== undefined) active.destroy[i](id);
-            }
-        });
-    }
+    ensureFinalizers();
     if (tracking) host.asyncEnable(mask);
     return mask;
 }
@@ -140,7 +166,12 @@ function dispatchAsyncEvent(kind, id, trigger, type, current, resource) {
             });
             if (isPromise && promiseFinalizer !== null) promiseFinalizer.register(resource, id);
             if (alsInstances.size !== 0) {
-                for (const als of alsInstances) {
+                for (const ref of alsInstances) {
+                    const als = ref.deref();
+                    if (als === undefined) {
+                        alsInstances.delete(ref);
+                        continue;
+                    }
                     const store = als._stores.get(current);
                     if (store !== undefined) als._stores.set(id, store);
                 }
@@ -164,6 +195,7 @@ function dispatchAsyncEvent(kind, id, trigger, type, current, resource) {
         }
         case kDestroy: {
             const known = resources.delete(id);
+            pruneAlsStores(id);
             if (!known) return;
             for (let i = 0, n = active.destroy.length; i < n; i++) {
                 if (active.destroy[i] !== undefined) active.destroy[i](id);
@@ -371,6 +403,7 @@ class AsyncLocalStorage {
     constructor(options) {
         this._stores = new Map();
         this._enabled = false;
+        this._ref = null;
         this._name = options !== undefined && options !== null ? options.name : undefined;
     }
 
@@ -378,7 +411,10 @@ class AsyncLocalStorage {
         if (this._enabled) return;
         this._enabled = true;
         ensureTracking();
-        alsInstances.add(this);
+        const ref = new WeakRef(this);
+        this._ref = ref;
+        alsInstances.add(ref);
+        if (alsFinalizer !== null) alsFinalizer.register(this, ref, this);
         refresh();
     }
 
@@ -387,8 +423,14 @@ class AsyncLocalStorage {
         this._enable();
         // One resource per `run`, so nested runs do not overwrite each other's store.
         const resource = new AsyncResource("AsyncLocalStorage");
-        this._stores.set(resource.asyncId(), store);
-        return resource.runInAsyncScope(callback, null, ...args);
+        const id = resource.asyncId();
+        this._stores.set(id, store);
+        try {
+            return resource.runInAsyncScope(callback, null, ...args);
+        } finally {
+            this._stores.delete(id);
+            resource.emitDestroy();
+        }
     }
 
     // Node 24's explicit-resource-management form: bind the store to the current scope, run the
@@ -401,13 +443,20 @@ class AsyncLocalStorage {
         const id = host.asyncCurrent();
         const had = this._stores.has(id);
         const previous = this._stores.get(id);
-        this._stores.set(id, store);
-        callback();
         const stores = this._stores;
-        return new RunScope(() => {
+        const restore = () => {
             if (had) stores.set(id, previous);
             else stores.delete(id);
-        });
+        };
+        this._stores.set(id, store);
+        let ok = false;
+        try {
+            callback();
+            ok = true;
+        } finally {
+            if (!ok) restore();
+        }
+        return new RunScope(restore);
     }
 
     enterWith(store) {
@@ -434,7 +483,11 @@ class AsyncLocalStorage {
 
     disable() {
         this._enabled = false;
-        alsInstances.delete(this);
+        if (this._ref !== null) {
+            alsInstances.delete(this._ref);
+            if (alsFinalizer !== null) alsFinalizer.unregister(this);
+            this._ref = null;
+        }
         this._stores.clear();
     }
 }

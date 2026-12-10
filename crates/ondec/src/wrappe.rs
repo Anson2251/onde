@@ -24,6 +24,7 @@ use std::time::Instant;
 
 use crate::build_cmd::Request;
 use crate::frontend::Chunk;
+use crate::plugins::{self, DiscoveredPlugin};
 use crate::target::Target;
 use crate::toolchain::Toolchain;
 
@@ -77,12 +78,15 @@ impl Unpack {
 }
 
 /// Stage the app and run wrappe.
+#[allow(clippy::too_many_arguments)]
 pub fn pack(
     request: &Request,
     target: &Target,
     output: &Path,
     chunks: &[Chunk],
+    entry: &str,
     maps: &[(String, String)],
+    discovered: &[DiscoveredPlugin],
     started: Instant,
 ) -> Result<(), String> {
     let stage = tempfile::Builder::new()
@@ -90,44 +94,19 @@ pub fn pack(
         .tempdir()
         .map_err(|error| format!("cannot create a staging directory: {error}"))?;
 
-    // Modules keep their keys: their imports are relative paths, and moving a chunk would break
-    // every `../chunks/x.js` that points at it.
-    for chunk in chunks {
-        let path = stage.path().join(&chunk.key);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("create {}: {error}", parent.display()))?;
-        }
-        fs::write(&path, &chunk.code)
-            .map_err(|error| format!("write {}: {error}", path.display()))?;
-    }
-    for (key, map) in maps {
-        let path = stage.path().join(key);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("create {}: {error}", parent.display()))?;
-        }
-        fs::write(&path, map).map_err(|error| format!("write {}: {error}", path.display()))?;
-    }
-
     let runtime = runtime_path(request, target)?;
-    let runtime_name = if target.libc == crate::target::Libc::Msvc {
-        "onde.exe"
-    } else {
-        "onde"
-    };
-    fs::copy(&runtime, stage.path().join(runtime_name))
-        .map_err(|error| format!("copy {}: {error}", runtime.display()))?;
-
-    for asset in &request.wrappe.assets {
-        copy_asset(asset, stage.path())?;
-    }
-
-    let entry_key = chunks
-        .iter()
-        .find(|chunk| chunk.is_entry)
-        .map(|chunk| chunk.key.clone())
-        .ok_or_else(|| "the bundle has no entry chunk".to_owned())?;
+    let (runtime_name, entry_key) = stage_bundle(
+        stage.path(),
+        target,
+        &runtime,
+        chunks,
+        entry,
+        maps,
+        &request.wrappe.assets,
+        discovered,
+        request.bundle_plugins,
+        request.verbose,
+    )?;
 
     let command = vec![
         request.wrappe.program.clone(),
@@ -173,8 +152,13 @@ pub fn pack(
     let size = fs::metadata(output)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
+    let plugin_note = if discovered.is_empty() {
+        String::new()
+    } else {
+        format!(", {} plugin(s)", discovered.len())
+    };
     println!(
-        "ondec: built {} ({}, wrappe) — {} module(s), {} executable, {:.1}s",
+        "ondec: built {} ({}, wrappe) — {} module(s), {} executable{plugin_note}, {:.1}s",
         output.display(),
         target,
         chunks.len(),
@@ -182,6 +166,77 @@ pub fn pack(
         started.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stage_bundle(
+    stage_dir: &Path,
+    target: &Target,
+    runtime: &Path,
+    chunks: &[Chunk],
+    entry: &str,
+    maps: &[(String, String)],
+    assets: &[PathBuf],
+    discovered: &[DiscoveredPlugin],
+    bundle_plugins: bool,
+    verbose: bool,
+) -> Result<(&'static str, String), String> {
+    // Modules keep their keys: their imports are relative paths, and moving a chunk would break
+    // every `../chunks/x.js` that points at it.
+    for chunk in chunks {
+        let path = stage_dir.join(&chunk.key);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("create {}: {error}", parent.display()))?;
+        }
+        fs::write(&path, &chunk.code)
+            .map_err(|error| format!("write {}: {error}", path.display()))?;
+    }
+    for (key, map) in maps {
+        let path = stage_dir.join(key);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("create {}: {error}", parent.display()))?;
+        }
+        fs::write(&path, map).map_err(|error| format!("write {}: {error}", path.display()))?;
+    }
+
+    let runtime_name = if target.libc == crate::target::Libc::Msvc {
+        "onde.exe"
+    } else {
+        "onde"
+    };
+    fs::copy(runtime, stage_dir.join(runtime_name))
+        .map_err(|error| format!("copy {}: {error}", runtime.display()))?;
+
+    for asset in assets {
+        copy_asset(asset, stage_dir)?;
+    }
+
+    if !discovered.is_empty() {
+        let staged = plugins::stage_plugins(discovered, stage_dir, bundle_plugins)?;
+        if verbose {
+            eprintln!(
+                "ondec: staged {} plugin(s) into {} ({} file(s), {})",
+                discovered.len(),
+                staged.root.display(),
+                staged.files_copied,
+                if bundle_plugins {
+                    "binary-only"
+                } else {
+                    "full"
+                }
+            );
+        }
+    }
+
+    let entry_key = chunks
+        .iter()
+        .find(|chunk| chunk.key == entry)
+        .map(|chunk| chunk.key.clone())
+        .ok_or_else(|| format!("the bundle has no entry chunk matching {entry:?}"))?;
+
+    Ok((runtime_name, entry_key))
 }
 
 /// The runtime binary to embed: `--runtime`, else a `onde-<tuple>` next to this tool.
@@ -269,5 +324,73 @@ mod tests {
 
         assert_eq!(fs::read(stage.join("assets/a.txt")).unwrap(), b"a");
         assert_eq!(fs::read(stage.join("assets/nested/b.txt")).unwrap(), b"b");
+    }
+
+    #[test]
+    fn stages_plugins_and_selects_matching_entry_on_multi_entry_builds() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("onde");
+        fs::write(&runtime, b"FAKE_ONDE").unwrap();
+
+        let plugin_dir = dir.path().join("plugins/@acme/demo");
+        fs::create_dir_all(plugin_dir.join("lib")).unwrap();
+        fs::write(
+            plugin_dir.join("onde.plugin.json"),
+            r#"{"format":"onde-plugin/1","name":"@acme/demo","version":"1.0.0","target":"aarch64-apple-darwin","artifacts":{"native":{"dylib":"lib/libdemo.dylib"}}}"#,
+        )
+        .unwrap();
+        fs::write(plugin_dir.join("lib/libdemo.dylib"), b"DYLIB").unwrap();
+        fs::write(plugin_dir.join("index.js"), b"module.exports = 1;").unwrap();
+
+        let plugin = DiscoveredPlugin {
+            id: "@acme/demo".to_owned(),
+            dir: plugin_dir.clone(),
+            entry: plugin_dir.join("index.js"),
+            target: "aarch64-apple-darwin".to_owned(),
+            native_dylib: Some("lib/libdemo.dylib".to_owned()),
+            wasm_module: None,
+        };
+
+        // Sorted lexicographically: `a-worker.js` precedes `z-main.js`, both are entries.
+        let chunks = vec![
+            Chunk {
+                key: "src/a-worker.js".to_owned(),
+                code: "export const w = 1;\n".to_owned(),
+                is_entry: true,
+            },
+            Chunk {
+                key: "src/z-main.js".to_owned(),
+                code: "console.log('main');\n".to_owned(),
+                is_entry: true,
+            },
+        ];
+
+        let target = Target::parse("aarch64-apple-darwin").unwrap();
+        let stage = dir.path().join("stage");
+        fs::create_dir_all(&stage).unwrap();
+
+        let (rt_name, selected_entry) = stage_bundle(
+            &stage,
+            &target,
+            &runtime,
+            &chunks,
+            "src/z-main.js",
+            &[],
+            &[],
+            &[plugin],
+            true,
+            false,
+        )
+        .expect("stage wrappe bundle");
+
+        assert_eq!(rt_name, "onde");
+        assert_eq!(selected_entry, "src/z-main.js");
+        assert!(stage
+            .join("onde-plugins/@acme/demo/onde.plugin.json")
+            .is_file());
+        assert!(stage
+            .join("onde-plugins/@acme/demo/lib/libdemo.dylib")
+            .is_file());
+        assert!(!stage.join("onde-plugins/@acme/demo/index.js").exists());
     }
 }

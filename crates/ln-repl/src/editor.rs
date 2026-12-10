@@ -12,6 +12,7 @@
 
 use std::io::{self, BufRead, Read, Write};
 
+#[cfg(unix)]
 use crate::tty::RawModeGuard;
 
 const DEFAULT_HISTORY_LIMIT: usize = 1000;
@@ -43,12 +44,17 @@ impl LineBuffer {
         self.chars.is_empty()
     }
 
-    pub fn len(&self) -> usize {
-        self.chars.len()
-    }
-
+    #[cfg(test)]
     pub fn cursor(&self) -> usize {
         self.cursor
+    }
+
+    pub fn tail_chars(&self) -> &[char] {
+        &self.chars[self.cursor..]
+    }
+
+    pub fn chars(&self) -> &[char] {
+        &self.chars
     }
 
     pub fn as_string(&self) -> String {
@@ -182,6 +188,7 @@ impl History {
 
     pub fn push(&mut self, entry: String) {
         self.nav = None;
+        let entry = entry.replace("\r\n", "\n").replace('\r', "\n");
         let trimmed = entry.trim();
         if trimmed.is_empty() {
             return;
@@ -264,13 +271,36 @@ impl Editor {
             return read_piped_line(&mut io::stdin().lock());
         }
 
-        let _raw = RawModeGuard::enter()?;
-        let stdin = io::stdin();
-        let stdout = io::stdout();
-        let mut reader = stdin.lock();
-        let mut writer = stdout.lock();
-        read_raw_line(&mut reader, &mut writer, prompt, &mut self.history)
+        #[cfg(unix)]
+        {
+            let _raw = RawModeGuard::enter()?;
+            let stdin = io::stdin();
+            let stdout = io::stdout();
+            let mut reader = stdin.lock();
+            let mut writer = stdout.lock();
+            read_raw_line(&mut reader, &mut writer, prompt, &mut self.history)
+        }
+
+        #[cfg(not(unix))]
+        {
+            let stdin = io::stdin();
+            let stdout = io::stdout();
+            read_cooked_line(&mut stdin.lock(), &mut stdout.lock(), prompt)
+        }
     }
+}
+
+/// Cooked line-buffered fallback used on non-Unix interactive terminals where `termios` raw mode
+/// is unavailable.
+#[allow(dead_code)]
+fn read_cooked_line<R: BufRead, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    prompt: &str,
+) -> io::Result<ReadEvent> {
+    write!(writer, "{prompt}")?;
+    writer.flush()?;
+    read_piped_line(reader)
 }
 
 fn read_piped_line<R: BufRead>(reader: &mut R) -> io::Result<ReadEvent> {
@@ -547,11 +577,72 @@ fn parse_escape<R: Read>(reader: &mut R) -> io::Result<EscKey> {
     }
 }
 
+/// Sanitize a character for single-line ANSI rendering so recalled multiline history entries
+/// (containing `\n`, `\r`, or control bytes) never emit raw newlines inside `\r...\x1b[K` redraws.
+fn render_char(ch: char) -> char {
+    if ch == '\n' || ch == '\r' || ch == '\t' || ch.is_control() {
+        ' '
+    } else {
+        ch
+    }
+}
+
+/// Approximate terminal column width of a character after [`render_char`] sanitization:
+/// `0` for combining/format marks, `2` for East Asian Wide/Fullwidth & emoji, `1` otherwise.
+fn char_display_width(ch: char) -> usize {
+    let ch = render_char(ch);
+    let cp = ch as u32;
+    if cp < 0x80 {
+        return 1;
+    }
+    // Common zero-width combining marks, joiners, directional controls, and variation selectors.
+    if matches!(
+        cp,
+        0x0300..=0x036F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x206F
+            | 0x20D0..=0x20FF
+            | 0xFE00..=0xFE0F
+            | 0xFE20..=0xFE2F
+            | 0xFEFF
+            | 0xE0100..=0xE01EF
+    ) {
+        return 0;
+    }
+    // East Asian Wide / Fullwidth ranges and common wide emoji blocks.
+    if matches!(
+        cp,
+        0x1100..=0x115F
+            | 0x2329..=0x232A
+            | 0x2E80..=0x303E
+            | 0x3040..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+            | 0x20000..=0x3FFFD
+    ) {
+        return 2;
+    }
+    1
+}
+
 fn render_line<W: Write>(writer: &mut W, prompt: &str, buf: &LineBuffer) -> io::Result<()> {
-    write!(writer, "\r{prompt}{}\x1b[K", buf.as_string())?;
-    let tail = buf.len().saturating_sub(buf.cursor());
-    if tail > 0 {
-        write!(writer, "\x1b[{tail}D")?;
+    let rendered: String = buf.chars().iter().map(|&ch| render_char(ch)).collect();
+    write!(writer, "\r{prompt}{rendered}\x1b[K")?;
+    let tail_cols: usize = buf
+        .tail_chars()
+        .iter()
+        .map(|&ch| char_display_width(ch))
+        .sum();
+    if tail_cols > 0 {
+        write!(writer, "\x1b[{tail_cols}D")?;
     }
     writer.flush()
 }
@@ -683,5 +774,60 @@ mod tests {
             ReadEvent::Line("2 + 2".to_owned())
         );
         assert_eq!(read_piped_line(&mut reader).unwrap(), ReadEvent::Eof);
+    }
+
+    #[test]
+    fn cooked_fallback_writes_prompt_and_reads_line() {
+        let mut reader = Cursor::new(b"40 + 2\r\n".to_vec());
+        let mut out = Vec::new();
+        assert_eq!(
+            read_cooked_line(&mut reader, &mut out, "> ").unwrap(),
+            ReadEvent::Line("40 + 2".to_owned())
+        );
+        assert_eq!(String::from_utf8(out).unwrap(), "> ");
+        assert_eq!(
+            read_cooked_line(&mut reader, &mut Vec::new(), "> ").unwrap(),
+            ReadEvent::Eof
+        );
+    }
+
+    #[test]
+    fn multiline_history_recall_sanitizes_display_without_raw_newlines() {
+        let mut history = History::default();
+        history.push("function f() {\n  return 1;\n}".into());
+
+        // Press Up to recall the multiline entry, then Enter to submit it.
+        let mut reader = Cursor::new(b"\x1b[A\r".to_vec());
+        let mut out = Vec::new();
+        let ev = read_raw_line(&mut reader, &mut out, "> ", &mut history).unwrap();
+        // Submitted line preserves the real newlines so JS executes identically.
+        assert_eq!(
+            ev,
+            ReadEvent::Line("function f() {\n  return 1;\n}".to_owned())
+        );
+        // The rendered redraw before the final `\r\n` must not contain raw `\n`.
+        let rendered = String::from_utf8(out).unwrap();
+        let before_submit = rendered.strip_suffix("\r\n").unwrap();
+        assert!(
+            !before_submit.contains('\n'),
+            "redraw contained raw newline: {before_submit:?}"
+        );
+        assert!(before_submit.contains("function f() {   return 1; }"));
+    }
+
+    #[test]
+    fn display_width_handles_wide_and_combining_chars() {
+        let mut buf = LineBuffer::new();
+        buf.set("a中e\u{0301}");
+        // Cursor before '中': tail is ['中' (width 2), 'e' (width 1), '\u{0301}' (width 0)] = 3 cols.
+        buf.move_home();
+        buf.move_right();
+        let mut out = Vec::new();
+        render_line(&mut out, "> ", &buf).unwrap();
+        let rendered = String::from_utf8(out).unwrap();
+        assert!(
+            rendered.ends_with("\x1b[3D"),
+            "expected cursor move back 3 columns, got {rendered:?}"
+        );
     }
 }
