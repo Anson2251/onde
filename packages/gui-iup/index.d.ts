@@ -33,6 +33,9 @@ export interface GuiEvent {
     callback: string;
     arg1: number;
     arg2: number;
+    arg3?: number;
+    arg4?: number;
+    dark?: boolean;
     checked?: boolean;
     index?: number;
     previousIndex?: number;
@@ -60,9 +63,12 @@ export type EventHandler = ((ev: GuiEvent) => unknown) | MessageVariant | null;
 export interface CommonProps {
     key?: string | number;
     ref?: ((el: GuiElement | null) => void) | { current: GuiElement | null };
+    name?: string;
     font?: string;
     size?: string;
     rastersize?: string;
+    minSize?: string;
+    maxSize?: string;
     expand?: ExpandValue;
     align?: AlignValue;
     visible?: boolean;
@@ -105,6 +111,7 @@ export interface DialogProps extends CommonProps {
     onClose?: EventHandler;
     onResize?: EventHandler;
     onShow?: EventHandler;
+    onAppearanceChange?: EventHandler;
 }
 
 export interface ZboxProps extends CommonProps {
@@ -300,6 +307,7 @@ export interface LabelProps extends CommonProps {
 export interface ButtonProps extends CommonProps {
     text?: string;
     title?: string;
+    flat?: boolean;
     onClick?: EventHandler;
 }
 

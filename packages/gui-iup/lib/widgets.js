@@ -656,9 +656,12 @@ function createContainerHandle(ctor, children, constructorName) {
 
 function applyCommonOptions(el, opts) {
     if (!opts) return;
+    if (opts.name !== undefined) setTypedProperty(el, "name", opts.name);
     if (opts.font !== undefined) setTypedProperty(el, "font", opts.font);
     if (opts.size !== undefined) setTypedProperty(el, "size", opts.size);
     if (opts.rastersize !== undefined) setTypedProperty(el, "rastersize", opts.rastersize);
+    if (opts.minSize !== undefined) setTypedProperty(el, "minSize", opts.minSize);
+    if (opts.maxSize !== undefined) setTypedProperty(el, "maxSize", opts.maxSize);
     if (opts.expand !== undefined) setTypedProperty(el, "expand", opts.expand);
     if (opts.align !== undefined) setTypedProperty(el, "align", opts.align);
     if (opts.visible !== undefined) setTypedProperty(el, "visible", opts.visible);
@@ -738,6 +741,7 @@ function dialog(options) {
     registerDefaultAppearance(el);
     if (opts.onClose !== undefined) attachEvent(el, "close", opts.onClose);
     if (opts.onResize !== undefined) attachEvent(el, "resize", opts.onResize);
+    if (opts.onShow !== undefined) attachEvent(el, "show", opts.onShow);
     if (opts.onAppearanceChange !== undefined) {
         attachEvent(el, "appearancechange", opts.onAppearanceChange);
     }
@@ -769,6 +773,7 @@ function tabs(children, options) {
     const opts = options || {};
     const el = wrapElement(createContainerHandle(symbols.IupTabs, children, "tabs"), "tabs");
     applyCommonOptions(el, opts);
+    if (opts.valuePos !== undefined) setTypedProperty(el, "valuePos", opts.valuePos);
     if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
     if (opts.onTabChange !== undefined) attachEvent(el, "tabchange", opts.onTabChange);
     return el;
@@ -932,6 +937,7 @@ function button(text, options) {
         "button",
     );
     applyCommonOptions(el, opts);
+    if (opts.flat !== undefined) setTypedProperty(el, "flat", opts.flat);
     if (opts.expand === undefined) setAttribute(el, "EXPAND", Expand.No);
     if (opts.onClick !== undefined) attachEvent(el, "click", opts.onClick);
     return el;
@@ -988,6 +994,7 @@ function progress(options) {
     const opts = options || {};
     const el = wrapElement(symbols.IupProgressBar(), "progress");
     applyCommonOptions(el, opts);
+    if (opts.orientation !== undefined) setTypedProperty(el, "orientation", opts.orientation);
     if (opts.min !== undefined) setTypedProperty(el, "min", opts.min);
     if (opts.max !== undefined) setTypedProperty(el, "max", opts.max);
     if (opts.value !== undefined) setTypedProperty(el, "value", opts.value);
@@ -1003,6 +1010,7 @@ function slider(options) {
         : encodeAttribute("ORIENTATION", Orientation.Horizontal, "slider");
     const el = wrapElement(symbols.IupVal(orientation), "slider");
     applyCommonOptions(el, opts);
+    if (opts.orientation !== undefined) setTypedProperty(el, "orientation", opts.orientation);
     if (opts.min !== undefined) setTypedProperty(el, "min", opts.min);
     if (opts.max !== undefined) setTypedProperty(el, "max", opts.max);
     if (opts.step !== undefined) setTypedProperty(el, "step", opts.step);
@@ -1183,7 +1191,13 @@ function fileDialog(options) {
     open();
     const opts = options || {};
     const el = wrapElement(symbols.IupFileDlg(), "fileDialog");
-    setAttribute(el, "DIALOGTYPE", opts.type !== undefined ? opts.type : DialogType.Open);
+    const dlgType =
+        opts.type !== undefined
+            ? opts.type
+            : opts.dialogType !== undefined
+              ? opts.dialogType
+              : DialogType.Open;
+    setAttribute(el, "DIALOGTYPE", dlgType);
     if (opts.title !== undefined) setTypedProperty(el, "title", opts.title);
     if (opts.directory !== undefined) setTypedProperty(el, "directory", opts.directory);
     if (opts.filter !== undefined) setTypedProperty(el, "filter", opts.filter);
