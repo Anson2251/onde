@@ -3,7 +3,7 @@
 Status: **decision input, adopted.** M11's plan said "implemented from the WHATWG Streams
 Standard" (hand-rolled, 8 engineering days in WP1). This page asks the other question — can a
 maintained spec implementation be the source instead — and answers it with measurements on this
-machine. The outcome is recorded in [m11-plan.md](../m11-plan.md) §4 and §15 (D92, D93) and
+machine. The outcome is recorded in [m11-plan.md](../plans/m11-plan.md) §4 and §15 (D92, D93) and
 [ADR-0013](../adr/0013-web-platform.md) §2.1/§3.
 
 Short answer: **yes.** `web-streams-polyfill` 4.5.1 is the WHATWG reference implementation,

@@ -4,7 +4,7 @@
 > **plugin pattern (ADR-0012), native widgets, macOS first.** No code committed yet; §10 is the
 > prerequisite list for that direction.
 > Related: [ADR-0012 plugins](../adr/0012-plugins.md), [ADR-0010 FFI](../adr/0010-ffi-dlopen.md),
-> [ffi-plan.md](../ffi-plan.md), [architecture.md](../architecture.md).
+> [ffi-plan.md](../plans/ffi-plan.md), [architecture.md](../internals/architecture.md).
 
 The proposal on the table is "fork IUP and develop a GUI plugin on this model". That sentence
 contains three decisions that can be made separately, and only the third one is about forking:

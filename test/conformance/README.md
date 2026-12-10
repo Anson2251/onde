@@ -34,7 +34,7 @@ SUITES="modules stdlib" ./test/conformance/run.sh
 
 Recording and the Node self-test both mean the **official** Node build. A distributor can differ in
 the edges the corpus pins — Homebrew's `node` devendors V8's simdutf and stops masking code units in
-the legacy base64/hex decoders — see [docs/internals.md](../../docs/internals.md) §3.
+the legacy base64/hex decoders — see [docs/internals.md](../../docs/internals/internals.md) §3.
 
 `divergences/` is excluded from the Node self-test and the differential harness. To record it:
 
@@ -42,7 +42,7 @@ the legacy base64/hex decoders — see [docs/internals.md](../../docs/internals.
 SUITES=divergences RECORD_DIVERGENCES=1 REGEN=1 ./test/conformance/run.sh
 ```
 
-Divergence cases are small and cite their D-number from [docs/compat.md](../../docs/compat.md) in a
+Divergence cases are small and cite their D-number from [docs/compat.md](../../docs/reference/compat.md) in a
 comment. A new deliberate difference should add one.
 
 ## `.nodiff`

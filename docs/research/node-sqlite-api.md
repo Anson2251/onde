@@ -1,7 +1,7 @@
 # `node:sqlite` — API capture
 
 Reference capture of Node's SQLite module, used by
-[`../sqlite-plan.md`](../sqlite-plan.md). It records what the module *is*; the plan records what
+[`../sqlite-plan.md`](../plans/sqlite-plan.md). It records what the module *is*; the plan records what
 onde will build and where it deliberately differs.
 
 - **Documentation:** <https://nodejs.org/api/sqlite.html>, rendered for Node **v26.13.1**

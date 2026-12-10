@@ -7,9 +7,9 @@
   [0012 plugins](0012-plugins.md),
   [0014 loop sources](0014-loop-sources.md),
   [iup-gui-plugin research](../research/iup-gui-plugin.md),
-  [gui-plugin-plan](../gui-plugin-plan.md),
-  [gui-plugin guide](../gui-plugin.md),
-  [plugins-plan](../plugins-plan.md)
+  [gui-plugin-plan](../plans/gui-plugin-plan.md),
+  [gui-plugin guide](../reference/gui/plugin.md),
+  [plugins-plan](../plans/plugins-plan.md)
 
 ## 1. Context
 

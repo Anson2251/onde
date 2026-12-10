@@ -2,7 +2,7 @@
 
 > **Design status (2026-11-20):** this is evidence for the bytecode step of `onde build`; the
 > shipping design links a static library rather than using qjsc's C-driver shape verbatim. See
-> [`../standalone-build.md`](../standalone-build.md).
+> [`../standalone-build.md`](../guides/standalone-build.md).
 
 Status: research for the `ln-engine` / build-time bytecode question. Nothing here is a
 decision; it is evidence plus a few clearly-labelled inferences.

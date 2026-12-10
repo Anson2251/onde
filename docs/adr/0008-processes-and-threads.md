@@ -4,7 +4,7 @@
 - Date: 2026-11-15
 - Supersedes: none
 - Related: [0003 event loop](0003-event-loop.md), [0005 ops protocol](0005-ops-protocol.md),
-  [0006 handles and events](0006-handles-and-events.md), [M5 plan](../m5-plan.md)
+  [0006 handles and events](0006-handles-and-events.md), [M5 plan](../plans/m5-plan.md)
 
 > The permissions model that was pencilled in as ADR-0008 moves to [0011](0011-permissions.md)
 > (M8, in 1.0), as the decision log in [roadmap.md](../roadmap.md#6-decision-log) allows for.
@@ -262,11 +262,11 @@ waiter result: Ok("ok")                       # cross-thread notify wakes a wait
 
 The M5 acceptance harness repeats these as permanent tests (`ln-engine` unit tests for the SAB and
 serialize paths, `test/proc/atomics.js` for the 8-worker counter and the wait/wake matrix) and adds
-the ordering, zombie and termination cases listed in [m5-plan.md](../m5-plan.md) §7.
+the ordering, zombie and termination cases listed in [m5-plan.md](../plans/m5-plan.md) §7.
 
 Final results (2026-11-15): 372 Rust tests, 230/230 conformance cases, 220/220 differential cases,
 75/75 JS stdlib suites, and 12/12 M5 acceptance cases. The worker echo path completed 1,000,000
 sequential round-trips with zero reordering; eight workers reached exactly 400,000 `Atomics.add`
 operations; a cross-thread `Atomics.wait` woke with `"ok"`; `terminate()` on a busy loop reported
 exit 1; and `SIGKILL` left no live pid. The implementation notes that differ from this decision's
-first draft are recorded in [m5-plan.md](../m5-plan.md) §12.
+first draft are recorded in [m5-plan.md](../plans/m5-plan.md) §12.

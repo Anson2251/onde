@@ -1,7 +1,7 @@
 # Upstream Node sweep
 
 The second corpus: Node's own test suite, pinned, selected, classified and scored. The design
-contract is [`docs/compat-sweep-plan.md`](../../docs/compat-sweep-plan.md); this directory is its P1
+contract is [`docs/compat-sweep-plan.md`](../../docs/plans/compat-sweep-plan.md); this directory is its P1
 harness. The recorded corpus in `test/conformance/` stays the semantic authority. This sweep is
 evidence about coverage, and `guard.txt` is its gate. The first run and its clusters are
 recorded in [`docs/research/node-sweep-2026-11-29.md`](../../docs/research/node-sweep-2026-11-29.md).

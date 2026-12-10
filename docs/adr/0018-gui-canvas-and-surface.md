@@ -3,10 +3,10 @@
 - Status: **proposed (2026-12-09)**.
 - Date: 2026-12-09
 - Related: [0017 GUI plugin](0017-gui-plugin.md),
-  [gui-surface-spec](../gui-surface-spec.md),
-  [gui-surface-plan](../gui-surface-plan.md),
-  [gui-widgets](../gui-widgets.md),
-  [gui-plugin](../gui-plugin.md)
+  [gui-surface spec](../spec/gui-surface.md),
+  [gui-surface-plan](../plans/gui-surface-plan.md),
+  [gui-widgets](../reference/gui/README.md),
+  [gui-plugin](../reference/gui/plugin.md)
 
 ## 1. Context
 

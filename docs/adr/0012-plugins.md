@@ -6,8 +6,8 @@
   downloading deferred). M12 (1.2).
 - Date: 2026-11-26, revised 2026-11-27, amended 2026-12-09
 - Related: [0010 FFI](0010-ffi-dlopen.md), [0011 permissions](0011-permissions.md),
-  [plugins-plan.md](../plugins-plan.md), [ffi-plan.md](../ffi-plan.md), [tuckbox.md](../tuckbox.md),
-  [standalone-build.md](../standalone-build.md), [static-lib.md](../research/static-lib.md),
+  [plugins-plan.md](../plans/plugins-plan.md), [ffi-plan.md](../plans/ffi-plan.md), [tuckbox.md](../guides/tuckbox.md),
+  [standalone-build.md](../guides/standalone-build.md), [static-lib.md](../research/static-lib.md),
   [roadmap.md](../roadmap.md)
 
 ## 1. Context
@@ -71,7 +71,7 @@ Per-platform packages exist to work around npm's inability to choose an artifact
 a root package carries the JavaScript and `optionalDependencies` pull the matching platform package,
 so a real plugin ends up as two directories with one manifest between them. The installer here is
 ours, and it can select the cell — and it has to be, because tuckbox does not install
-`optionalDependencies` at all ([tuckbox.md](../tuckbox.md)).
+`optionalDependencies` at all ([tuckbox.md](../guides/tuckbox.md)).
 
 §3 removes the last reason it could have worked. Per-platform packages are an npm *resolution*
 feature: they exist so a resolver can satisfy a specifier. A plugin is not resolved *through
@@ -385,7 +385,7 @@ the vocabulary for forward compatibility.
 | `x86_64-pc-windows-msvc` | x86_64 | MSVC CRT | no — no `LoadLibrary` path |
 | `aarch64-pc-windows-msvc` | arm64 | MSVC CRT | no — no `LoadLibrary` path |
 
-The eight are the matrix in [standalone-build.md](../standalone-build.md#21-naming-and-matrix); the
+The eight are the matrix in [standalone-build.md](../guides/standalone-build.md#21-naming-and-matrix); the
 four that load are the FFI's platform table. Everything else — 32-bit, big-endian, Windows GNU — is
 outside that matrix and therefore outside this field. The two are deliberately different lists: the
 matrix is what the project *builds*, the last column is what v1 *runs* — from 1.2, when FFI first
@@ -404,7 +404,7 @@ One distribution hazard the triple cannot express, and therefore a rule rather t
 newer glibc fails at `dlopen` with a symbol-version error. Plugins are built in the same pinned
 container as the SDK cells for that tuple, so every `*-gnu` plugin shares the floor the matrix
 records for that tuple — still to be fixed in
-[standalone-build.md](../standalone-build.md#21-naming-and-matrix), where glibc 2.31 is the
+[standalone-build.md](../guides/standalone-build.md#21-naming-and-matrix), where glibc 2.31 is the
 candidate; there is no `libcFloor` field, because a number nobody verifies is the same mistake as a
 hash in the manifest (§4).
 
@@ -732,7 +732,7 @@ The test weight moves off the runtime and onto the installer, which is the point
 
 ## 12. Work breakdown (M12 — amended)
 
-Detailed tasks and schemas are in [docs/plugins-plan.md](../plugins-plan.md).
+Detailed tasks and schemas are in [docs/plugins-plan.md](../plans/plugins-plan.md).
 
 | WP | Work |
 |---|---|

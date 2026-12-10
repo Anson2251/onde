@@ -4,7 +4,7 @@
 - Date: 2026-11-13
 - Supersedes: none
 - Related: [0002 scheduler](0002-microtask-scheduler.md), [0003 event loop](0003-event-loop.md),
-  [architecture](../architecture.md) §5, [M3 plan](../m3-plan.md)
+  [architecture](../internals/architecture.md) §5, [M3 plan](../plans/m3-plan.md)
 
 ## 1. Context
 

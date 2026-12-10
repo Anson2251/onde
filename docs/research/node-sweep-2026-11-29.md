@@ -1,6 +1,6 @@
 # First upstream sweep — Node v26.13.1 (2026-11-29)
 
-The first full run of the corpus described in [compat-sweep-plan.md](../compat-sweep-plan.md).
+The first full run of the corpus described in [compat-sweep-plan.md](../plans/compat-sweep-plan.md).
 This is a snapshot, not a release gate: it is advisory, the ledger covers only the module-level
 non-goals, and most of the remaining failures are a work queue, not a verdict.
 

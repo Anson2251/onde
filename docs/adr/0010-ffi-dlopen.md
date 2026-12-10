@@ -2,7 +2,7 @@
 
 Status: **accepted (2026-11-27), implemented in M10 before 1.0.** The work breakdown, the inference
 rules, the `Struct` reference and the recorded deviations are in
-[ffi-plan.md](../ffi-plan.md) (§17 is the implementation account). This decision does not open the
+[ffi-plan.md](../plans/ffi-plan.md) (§17 is the implementation account). This decision does not open the
 door to native addons: [roadmap.md](../roadmap.md#0-definition-of-v10) still excludes N-API from the
 first release, and §2 explains why FFI is not a route to it.
 
@@ -84,7 +84,7 @@ treats it as such (entitlements, `ffi_closure_free` rules).
 `ffi_type` tree once per signature, `ffi_prep_cif` validates it, and `ffi_call` assembles the
 register and stack frame. A scalar call costs tens of nanoseconds before marshalling — well below
 the 103 ns a host call already costs in this runtime
-([native-candidates.md](../native-candidates.md#why-not-port-the-whole-buffer-module)), so it is
+([native-candidates.md](../internals/native-candidates.md#why-not-port-the-whole-buffer-module)), so it is
 not the bottleneck for the calls that matter. It is MIT, it is the same library CPython's `ctypes`,
 PHP's FFI and Ruby's Fiddle use, and it covers every target the roadmap names.
 
@@ -232,7 +232,7 @@ docs before the feature ships, not after.
 
 ### Implementation notes (2026-11-27)
 
-The full list of deviations is [ffi-plan.md §17](../ffi-plan.md#17-implementation-deviations); the
+The full list of deviations is [ffi-plan.md §17](../plans/ffi-plan.md#17-implementation-deviations); the
 three this ADR's design had to adjust:
 
 * No `Config::ffi`. The runtime gate is `ffi.load` from [ADR-0011](0011-permissions.md); a denial is

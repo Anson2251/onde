@@ -4,7 +4,7 @@
 - Date: 2026-11-14
 - Supersedes: none
 - Related: [0005 ops protocol](0005-ops-protocol.md),
-  [0006 handles and events](0006-handles-and-events.md), [M4 plan](../m4-plan.md)
+  [0006 handles and events](0006-handles-and-events.md), [M4 plan](../plans/m4-plan.md)
 
 ## 1. Context
 

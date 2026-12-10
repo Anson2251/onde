@@ -1,7 +1,7 @@
 # Shipping onde as a static library and as a bytecode-linked executable
 
 > **Design status (2026-11-20):** the linking path described here is the one being adopted; the
-> driver around it is a JavaScript tool. See [`../standalone-build.md`](../standalone-build.md) for
+> driver around it is a JavaScript tool. See [`../standalone-build.md`](../guides/standalone-build.md) for
 > the current design (sections 3–6).
 
 Research note for turning this workspace (`tokio` + `rustls`/`ring` + vendored quickjs-ng) into

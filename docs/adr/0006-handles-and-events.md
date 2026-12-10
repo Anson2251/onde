@@ -4,7 +4,7 @@
 - Date: 2026-11-14
 - Supersedes: none
 - Related: [0003 event loop](0003-event-loop.md), [0005 ops protocol](0005-ops-protocol.md),
-  [architecture](../architecture.md) §5, [M4 plan](../m4-plan.md)
+  [architecture](../internals/architecture.md) §5, [M4 plan](../plans/m4-plan.md)
 
 ## 1. Context
 

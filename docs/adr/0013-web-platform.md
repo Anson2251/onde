@@ -5,8 +5,8 @@
 - Date: 2026-11-29, amended 2026-12-01
 - Related: [0006 handles and events](0006-handles-and-events.md),
   [0007 HTTP codec](0007-http-codec.md), [0009 async context](0009-async-context.md),
-  [0011 permissions](0011-permissions.md), [M11 plan](../m11-plan.md),
-  [Web Streams spike](../research/web-streams-polyfill-2026-12-01.md), [compat](../compat.md),
+  [0011 permissions](0011-permissions.md), [M11 plan](../plans/m11-plan.md),
+  [Web Streams spike](../research/web-streams-polyfill-2026-12-01.md), [compat](../reference/compat.md),
   [roadmap](../roadmap.md)
 
 ## 1. Context

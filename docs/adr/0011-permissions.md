@@ -1,13 +1,13 @@
 # ADR-0011: Permissions — an opt-in policy, allow-lists only, enforced below the JS stdlib
 
 - Status: accepted (M8, 2026-11-25; third draft, after two reviews). The delivery outcome is
-  in [permissions-plan.md](../permissions-plan.md#12-outcome-2026-11-25).
+  in [permissions-plan.md](../plans/permissions-plan.md#12-outcome-2026-11-25).
 - Date: 2026-11-25
 - Supersedes: the unnumbered "permissions model" row in [roadmap.md](../roadmap.md#6-decision-log)
 - Related: [0005 ops protocol](0005-ops-protocol.md), [0006 handles and events](0006-handles-and-events.md),
   [0008 processes and threads](0008-processes-and-threads.md), [0010 FFI](0010-ffi-dlopen.md),
   M8 in [roadmap.md](../roadmap.md#m8--permissions-48-w) and the delivery plan in
-  [permissions-plan.md](../permissions-plan.md)
+  [permissions-plan.md](../plans/permissions-plan.md)
 
 ## 1. Context
 
@@ -41,7 +41,7 @@ Three properties of this codebase decide most of the design:
 The roadmap previously deferred this to 1.1 and described it as "deny-by-default `--allow-*`". That
 sentence is the Deno shape and is not compatible with the Node-shaped runtime 1.0 claims to be. This
 ADR replaces it, and schedules the work before 1.0 (M8) rather than after it; the delivery plan is
-[permissions-plan.md](../permissions-plan.md).
+[permissions-plan.md](../plans/permissions-plan.md).
 
 ## 2. Options
 
@@ -472,7 +472,7 @@ macOS and Linux and treats Windows as best-effort, matching R8.
 ## 7. Testing
 
 The concrete harnesses and their owning work packages are in
-[permissions-plan.md](../permissions-plan.md) §6–§7; the bullets below remain the guarantee.
+[permissions-plan.md](../plans/permissions-plan.md) §6–§7; the bullets below remain the guarantee.
 
 * **Source scan for I/O primitives** — the test that finds the class of bug two reviews found: scan
   `crates/ln-runtime/src`, `crates/ln-io/src` and `crates/ln-sqlite/src` for `fs::read`, `fs::write`,
@@ -526,7 +526,7 @@ Five questions were open in the previous draft. They are decisions now, recorded
   test — and the original number was for a sketch that covered none of it.
 * `ffi.load` covers every native-code route, so "one meaning per capability" stays true.
 * New error codes and flags are onde extensions, not Node compat surface: a note in
-  [compat.md](../compat.md) and a D-number when implemented, not before.
+  [compat.md](../reference/compat.md) and a D-number when implemented, not before.
 * The file format is a public contract from 1.0. Trailing-comma support is the likely request and is
   cheap; deny-lists are not, and §4.2 says why.
 
@@ -549,7 +549,7 @@ criticals found in review were in the refactors, not in the gate calls.
 | 10 | Tests: source scan, inventory, matcher, `deny_all` corpus, loader, race, inheritance | 3 d |
 
 Total ≈ 22.5 engineering days of work packages, ≈24 with the schedule and docs delivery in
-[permissions-plan.md](../permissions-plan.md) (~4.8 eng-weeks).
+[permissions-plan.md](../plans/permissions-plan.md) (~4.8 eng-weeks).
 
 ## 11. Deferred: compiled apps
 
@@ -565,4 +565,4 @@ nothing; it earns its keep only when the binary `eval`s plugins, which is a prod
 made. Two known-open details: relative grants have no meaningful base in a build-time blob (they would
 be absolute at build), and `wrappe` stages files and spawns `onde`, so it would pass
 `--permission-file` instead and inherits the signature caveat in
-[standalone-build.md](../standalone-build.md).
+[standalone-build.md](../guides/standalone-build.md).

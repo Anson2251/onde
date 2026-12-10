@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-13
-- Related: [0002 scheduler](0002-microtask-scheduler.md), [engine patch](../engine-patch.md)
+- Related: [0002 scheduler](0002-microtask-scheduler.md), [engine patch](../internals/engine-patch.md)
 
 ## 1. Context
 

@@ -45,4 +45,4 @@ REPS=3 BENCH_MS=3000 ./examples/gui-counter/bench/run.sh
 `bench/run.sh` automatically packs `@onde/gui-iup` into a temporary `ONDE_PLUGIN_PATH` if you have
 not installed it into `examples/gui-counter/plugins/` yet.
 
-See [docs/gui-plugin.md](../../docs/gui-plugin.md) for the full API reference and platform notes.
+See [docs/gui-plugin.md](../../docs/reference/gui/plugin.md) for the full API reference and platform notes.

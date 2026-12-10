@@ -5,7 +5,7 @@
   [iup-gui-plugin.md](../research/iup-gui-plugin.md); the prototype that motivated it is
   [examples/gui-counter](../../examples/gui-counter).
 - Related: [0003 event loop](0003-event-loop.md), [0010 FFI](0010-ffi-dlopen.md),
-  [0012 plugins](0012-plugins.md), [architecture](../architecture.md).
+  [0012 plugins](0012-plugins.md), [architecture](../internals/architecture.md).
 
 ## 1. Context
 

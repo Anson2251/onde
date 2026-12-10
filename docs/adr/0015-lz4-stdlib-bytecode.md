@@ -4,13 +4,13 @@
   integration landed for `ONDE_COMPILE_CACHE`, `ln-payload` (`Codec::Lz4`), and `onde:lz4`.
 - Date: 2026-12-08
 - Related: [0001 engine baseline](0001-engine-baseline.md),
-  [0004 module system](0004-module-system.md), [M7 plan](../m7-plan.md),
-  [qjsc research](../research/qjsc.md), [standalone build](../standalone-build.md),
+  [0004 module system](0004-module-system.md), [M7 plan](../plans/m7-plan.md),
+  [qjsc research](../research/qjsc.md), [standalone build](../guides/standalone-build.md),
   [roadmap](../roadmap.md)
 
 ## 1. Context
 
-In M7 ([m7-plan.md §3.2](../m7-plan.md)), onde compiled `js/bootstrap.js` to QuickJS bytecode at
+In M7 ([m7-plan.md §3.2](../plans/m7-plan.md)), onde compiled `js/bootstrap.js` to QuickJS bytecode at
 build time (`bootstrap.bc`) and deliberately left the rest of `js/lib/` as oxc-minified JavaScript
 source. The decisive reason was size: uncompressed QuickJS bytecode is roughly **2.7× larger** than
 minified JS (measured today in `OUT_DIR/js`: `bootstrap.js` is `17 KiB` minified vs `47 KiB` as

@@ -4,7 +4,7 @@
 - Date: 2026-11-13
 - Supersedes: none
 - Related: [0001 engine baseline](0001-engine-baseline.md), [0003 event loop](0003-event-loop.md),
-  [engine patch](../engine-patch.md)
+  [engine patch](../internals/engine-patch.md)
 
 ## 1. Context
 
@@ -33,7 +33,7 @@ and reports success/exception. Promise reactions, `queueMicrotask`, dynamic `imp
 module-evaluation continuations are all pushed onto that one list by the engine itself.
 (`FinalizationRegistry` cleanup callbacks are a job in ng master, but 0.17.0 appears to define
 `js_finrec_job` without ever enqueueing it; we do not rely on cleanup callbacks — see
-[compat.md](../compat.md).)
+[compat.md](../reference/compat.md).)
 
 That is a correct *specification* microtask queue. It is not a sufficient *host* runtime queue.
 This ADR records the gaps, the redesign, and the contract every later component must honour.
@@ -300,7 +300,7 @@ because the engine creates `promise_reaction_job` entries itself and the host on
 - Async stack traces are impossible for promise jobs.
 - Diagnostics ("which async resource is keeping the loop alive") are approximate.
 
-The patch (detail in [engine-patch.md](../engine-patch.md)) adds:
+The patch (detail in [engine-patch.md](../internals/engine-patch.md)) adds:
 
 1. `JS_SetJobQueueHook(rt, hook, opaque)` — when set, `JS_EnqueueJob` hands the entry to the host
    instead of `rt->job_list`. Backwards compatible: no hook, old behaviour.

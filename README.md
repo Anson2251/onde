@@ -8,10 +8,11 @@ the plugin layer inside another tool. It speaks Node's module system (`require`,
 `dns`, `zlib`, `sqlite`, `child_process`, `worker_threads`) and its globals, and installs as a
 7.6 MB binary (3.7 MB with every optional module compiled out).
 
-Status: M0–M8 and M10 (`onde:ffi`) are done; M9, the 1.0 compatibility sweep, packaging and
-publish, is next. M11 — `fetch`, `WebSocket`, Web Streams and `Blob`/`File`/`FormData` on the 1.1
-track — is planned, not implemented; [docs/m11-plan.md](docs/m11-plan.md) is the contract and
-[ADR-0013](docs/adr/0013-web-platform.md) the decision.
+Status: M0–M8, M10 (`onde:ffi`), REPL, `tuckbox` plugins, `ondec bundle`, and `@onde/gui-iup`
+(50 native widgets including 2D `canvas` & CSS-styled `surface`) are implemented; M9 (1.0
+compatibility sweep, packaging, and publish) and the remaining M11 Web Platform APIs are tracked in
+[docs/roadmap.md](docs/roadmap.md) and [docs/plans/m11-plan.md](docs/plans/m11-plan.md)
+([ADR-0013](docs/adr/0013-web-platform.md)).
 
 Contents: [Quick start](#quick-start) · [Permissions](#permissions-opt-in) · [Building](#building) ·
 [What's in the box](#whats-in-the-box) · [Footprint](#footprint) ·
@@ -124,9 +125,9 @@ Not covered:
   hostile code run it in a container or VM as well.
 - Worker threads inherit the policy and cannot widen it; nothing else inherits it.
 
-The full grammar, every flag and all limits are in
-[docs/permissions-plan.md](docs/permissions-plan.md); the decision record is
-[ADR-0011](docs/adr/0011-permissions.md).
+The user guide is in [docs/guides/permissions.md](docs/guides/permissions.md); the full grammar
+and limits are in [docs/plans/permissions-plan.md](docs/plans/permissions-plan.md), and the
+decision record is [ADR-0011](docs/adr/0011-permissions.md).
 
 ## Building
 
@@ -187,10 +188,10 @@ the release cost of each flag; the numbers are in [Footprint](#footprint).
 | storage (after M7) | `sqlite`/`node:sqlite`: bundled SQLite 3.53.2, `Database`, `Statement`, `Session`/changesets, `SQLTagStore`, user-defined functions/aggregates, authorizer, virtual tables, extensions, `backup`, limits, serialize/deserialize |
 | native interop (M10) | `onde:ffi`: `dlopen` + libffi, declared or inferred calls, structs, callbacks, JSON envelopes; gated by `ffi.load` |
 | next (1.0) | compatibility sweep and packaging (M9) |
-| in progress (1.1, M11) | Web Streams core landed: `node:stream/web` + five lazy globals from the pinned MIT `web-streams-polyfill`; next are text/compression streams, `fetch`, `WebSocket`, `Blob`/`File`/`FormData` — [m11-plan.md](docs/m11-plan.md) |
+| in progress (1.1, M11) | Web Streams core landed: `node:stream/web` + five lazy globals from the pinned MIT `web-streams-polyfill`; next are text/compression streams, `fetch`, `WebSocket`, `Blob`/`File`/`FormData` — [m11-plan.md](docs/plans/m11-plan.md) |
 
-Per-module detail and every deliberate divergence are in [docs/compat.md](docs/compat.md). The
-full inventory, repo layout and every harness are in [docs/internals.md](docs/internals.md).
+Per-module detail and every deliberate divergence are in [docs/reference/compat.md](docs/reference/compat.md). The
+full inventory, repo layout and every harness are in [docs/internals/internals.md](docs/internals/internals.md).
 
 ## Footprint
 
@@ -361,22 +362,22 @@ compiler (`gcc`, `clang`, `zig cc`, `cl`) — a non-host target is never compile
 `cc` by default. `--print-command` prints the link line instead of running it, and `--packager
 wrappe` stages the same bundle for a self-extracting binary when there is no C toolchain at all.
 The payload format, the cell matrix and the parts still open are in
-[docs/standalone-build.md](docs/standalone-build.md).
+[docs/guides/standalone-build.md](docs/guides/standalone-build.md).
 
 ## Milestones
 
 - The engine is vendored quickjs-ng 0.17.0 plus a ~260-line job-queue patch. The host owns the
   microtask queue, so `async_hooks`/`AsyncLocalStorage` propagate across `await`, `then`, ticks,
   microtasks, timers, `fs` callbacks and async function bodies
-  ([docs/m6-plan.md](docs/m6-plan.md), [ADR-0009](docs/adr/0009-async-context.md)).
+  ([docs/plans/m6-plan.md](docs/plans/m6-plan.md), [ADR-0009](docs/adr/0009-async-context.md)).
 - M7 added the build-time bootstrap snapshot, `--trace-events`/`--timing`/`--trace-gc`,
   `--max-old-space-size` and a `node:test` runner, and stopped an idle socket from holding 64 KiB
-  of read buffer. [docs/m7-plan.md](docs/m7-plan.md) is the record.
+  of read buffer. [docs/plans/m7-plan.md](docs/plans/m7-plan.md) is the record.
 - `node:sqlite` landed after M7 as a standalone work package: the synchronous surface plus
   user-defined functions and aggregates, the authorizer, sessions and changesets, JavaScript-backed
   virtual tables and extension loading, over a bundled SQLite 3.53.2. The one Node surface left out
   is `diagnostics_channel`'s `'sqlite.db.query'` events.
-  [docs/sqlite-plan.md](docs/sqlite-plan.md) has the contract and the gap.
+  [docs/plans/sqlite-plan.md](docs/plans/sqlite-plan.md) has the contract and the gap.
 - M8 added an opt-in sandbox for code you do not fully trust, off unless `--permission` is asked
   for. See [Permissions](#permissions-opt-in).
 - M10 added `onde:ffi` before 1.0: a `dlopen`/libffi extension with declared or inferred calls,
@@ -384,11 +385,11 @@ The payload format, the cell matrix and the parts still open are in
   compiled in by the `ffi` feature. The optional-declaration calling model is inspired by aardio's
   `raw` library ([Credits](#credits)). Types are explicit because the ABI is target-specific:
   struct passing, alignment and register assignment differ by target, and `long`/`size_t` change
-  width off LP64. [docs/ffi-plan.md](docs/ffi-plan.md) is the record;
-  [docs/ffi-guide.md](docs/ffi-guide.md) is the usage guide.
+  width off LP64. [docs/plans/ffi-plan.md](docs/plans/ffi-plan.md) is the record;
+  [docs/guides/ffi.md](docs/guides/ffi.md) is the usage guide.
 - One measured gap is recorded rather than closed: HTTP throughput is 0.45x of Node in a single
   isolate. The tail and the single-isolate ceiling are 1.1 work; see [Performance](#performance)
-  and [docs/m4-plan.md](docs/m4-plan.md) §8.
+  and [docs/plans/m4-plan.md](docs/plans/m4-plan.md) §8.
 
 ### Roadmap
 
@@ -411,7 +412,7 @@ Exit criteria and sequencing for every milestone are in [docs/roadmap.md](docs/r
 onde is Node-compatible, not byte-identical. Native addons (N-API), `vm`, `cluster`, `inspector`,
 HTTP/2, `dgram` and full `Intl` are absent, and each isolate runs on one thread with deterministic
 scheduling and an explicit microtask model. The per-module matrix and every deliberate divergence
-are in [docs/compat.md](docs/compat.md).
+are in [docs/reference/compat.md](docs/reference/compat.md).
 
 ## Tuckbox
 
@@ -444,7 +445,7 @@ two packages (`debug`, `ms`), against `npm install --no-audit --no-fund` (npm 11
 `pnpm test` in `tuckbox/` runs every suite under node and under onde and compares the output;
 `TUCKBOX_NET=1 pnpm test` adds the suite that installs real packages from the registry. It skips
 lifecycle scripts, `.bin` links, peer and native dependencies, and the full scope is in
-[docs/tuckbox.md](docs/tuckbox.md).
+[docs/guides/tuckbox.md](docs/guides/tuckbox.md).
 
 The real npm gets further than a demo usually does: `onde "$(command -v npm)" --help` prints npm
 11.20's help with no version warning. A command that walks the tree, `npm ls`, now gets past
@@ -466,18 +467,16 @@ microtask queue has to be re-hosted carefully. Those are what this repository bu
 
 ## Where to read next
 
-1. [docs/internals.md](docs/internals.md) for what runs today, the repo layout and every harness.
-2. [docs/compat.md](docs/compat.md) for the API matrix and the deliberate divergences.
-3. [docs/architecture.md](docs/architecture.md) for the component map and boot sequence.
-4. [docs/roadmap.md](docs/roadmap.md) for milestones, exit criteria and sequencing.
-5. [docs/standalone-build.md](docs/standalone-build.md) for packaging an app as one executable.
-6. [docs/tuckbox.md](docs/tuckbox.md) for the demo: a package installer on onde.
-7. [docs/sqlite-plan.md](docs/sqlite-plan.md) for the `node:sqlite` contract and what is still open.
-8. [docs/onde/README.md](docs/onde/README.md) for the `onde:` extension modules (`onde:ffi`, `onde:loop`, `onde:lz4`, `onde:plugin`, `onde:zstd`).
-9. [docs/gui-plugin.md](docs/gui-plugin.md), [docs/gui-widgets.md](docs/gui-widgets.md), and [docs/gui-guide.md](docs/gui-guide.md) for the first-party native GUI plugin (`@onde/gui-iup`), widget reference, MVU tutorial, and [Todo demo](examples/gui-todo/README.md).
+Start at [docs/README.md](docs/README.md) for the full 1.0 documentation index, or jump straight to:
 
-The decisions behind the structure (scheduler, event loop, module system, handles, HTTP codec) are
-in [docs/adr/](docs/adr/), and [internals.md](docs/internals.md) §5 gives the reading order.
+1. [docs/guides/gui.md](docs/guides/gui.md) and [docs/reference/gui/README.md](docs/reference/gui/README.md) for the native GUI tutorial, per-category reference for all 50 widgets (`@onde/gui-iup`), [Todo demo](examples/gui-todo/README.md), and [7-tab Widget Gallery](examples/gui-gallery/README.md).
+2. [docs/guides/ffi.md](docs/guides/ffi.md) and [docs/reference/onde/README.md](docs/reference/onde/README.md) for `onde:ffi` and the `onde:` extension modules (`onde:ffi`, `onde:loop`, `onde:lz4`, `onde:plugin`, `onde:zstd`).
+3. [docs/guides/permissions.md](docs/guides/permissions.md), [docs/guides/standalone-build.md](docs/guides/standalone-build.md), and [docs/guides/tuckbox.md](docs/guides/tuckbox.md) for `--permission`, `ondec` single-file/app bundles, and `tuckbox`.
+4. [docs/spec/README.md](docs/spec/README.md) for the normative 1.0 technical specifications (runtime core, standalone builds, permissions, FFI, plugins, SQLite, REPL, GUI plugin, canvas & `surface`).
+5. [docs/reference/compat.md](docs/reference/compat.md) for the Node.js API matrix and deliberate divergences.
+6. [docs/internals/architecture.md](docs/internals/architecture.md), [docs/internals/internals.md](docs/internals/internals.md), and [docs/roadmap.md](docs/roadmap.md) for runtime internals, harnesses, and milestones.
+
+The decisions behind the structure (scheduler, event loop, module system, handles, HTTP codec, plugins, GUI) are in [docs/adr/](docs/adr/), and [docs/internals/internals.md](docs/internals/internals.md) §5 gives the reading order.
 
 ## Credits
 

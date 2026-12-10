@@ -47,4 +47,4 @@ After building the SDK (`make sdk`), bundle the Todo app with `@onde/gui-iup` JS
 
 ## Read the Guide
 
-New to MVU or `@onde/gui-iup`? See [docs/gui-guide.md](../../docs/gui-guide.md) for a step-by-step introduction and [docs/gui-widgets.md](../../docs/gui-widgets.md) for the full widget reference.
+New to MVU or `@onde/gui-iup`? See [docs/guides/gui.md](../../docs/guides/gui.md) for a step-by-step introduction and [docs/reference/gui/README.md](../../docs/reference/gui/README.md) for the per-category widget reference.

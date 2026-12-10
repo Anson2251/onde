@@ -32,7 +32,7 @@ Explicit non-goals for 1.0: N-API/native addons, `vm`, `cluster`, `inspector`,
 (`fetch`, `WebSocket`, Web Streams) — that work is M11 on the 1.1 track
 ([ADR-0013](adr/0013-web-platform.md)). A wasm
 *engine* is a different question from the browser-shaped global — an engine needs no `WebAssembly`
-object — and [wasm-plan.md](wasm-plan.md) is where that one is argued. N-API/native addons remain a
+object — and [wasm-plan.md](plans/wasm-plan.md) is where that one is argued. N-API/native addons remain a
 non-goal and FFI is not a stepping stone to them ([ADR-0010](adr/0010-ffi-dlopen.md) §2).
 
 ---
@@ -97,7 +97,7 @@ Deviations from the plan below, all deliberate:
 
 **Build**
 
-- Cargo workspace with the crate graph from [architecture.md](architecture.md).
+- Cargo workspace with the crate graph from [architecture.md](internals/architecture.md).
 - `ln-engine` on `rquickjs` 0.14 (which tracks quickjs-ng) with a **hand-rolled loop**:
   no `AsyncRuntime`, no `Context::async_with` futures, no `spawner`.
 - `onde file.js` executes a classic script; `onde -e` evaluates an expression; prints the result.
@@ -273,7 +273,7 @@ Deviations from the plan, all deliberate:
 
 ## M3 — I/O core (5 w)
 
-**Status: complete on 2026-11-13.** The implementation contract is [m3-plan.md](m3-plan.md); the
+**Status: complete on 2026-11-13.** The implementation contract is [m3-plan.md](plans/m3-plan.md); the
 op decisions are [ADR-0005](adr/0005-ops-protocol.md).
 
 Shipped: `ln-error` (Node errors, errno and message tables), `ln-io` (all fs ops plus the tokio
@@ -356,7 +356,7 @@ never removable).
 ## M4 — Network (6 w)
 
 **Status: complete on 2026-11-15.** The implementation contract is
-[m4-plan.md](m4-plan.md); the protocol decisions are
+[m4-plan.md](plans/m4-plan.md); the protocol decisions are
 [ADR-0006](adr/0006-handles-and-events.md) (handles/events) and
 [ADR-0007](adr/0007-http-codec.md) (the sans-io codec). WP0–WP6 have landed: `ln-io` runs live
 TCP/Unix/TLS connections, the HTTP/1.1 codec is complete, and `net`, `http`, `https`, `tls` and
@@ -364,7 +364,7 @@ TCP/Unix/TLS connections, the HTTP/1.1 codec is complete, and `net`, `http`, `ht
 WP7 has landed the bench, interop, fd-leak and slow-loris harnesses and a 57-case net/http corpus
 that already found seven real defects. The functional criteria are met; two §8 numbers —
 hello-world throughput (14.4k of 20k req/s) and the slow-loris footprint (67 MB at 2k connections)
-— are not, and the shortfall is analysed into M7 in [m4-plan §8.3](m4-plan.md#84-performance-fixes-landed-while-closing-m4).
+— are not, and the shortfall is analysed into M7 in [m4-plan §8.3](plans/m4-plan.md#84-performance-fixes-landed-while-closing-m4).
 
 Two recorded reversals of the sketch below, both deliberate:
 
@@ -400,7 +400,7 @@ Two recorded reversals of the sketch below, both deliberate:
 
 ## M5 — Processes and threads (4 w)
 
-**Status: complete on 2026-11-15.** The implementation contract is [m5-plan.md](m5-plan.md); the
+**Status: complete on 2026-11-15.** The implementation contract is [m5-plan.md](plans/m5-plan.md); the
 structural decisions are [ADR-0008](adr/0008-processes-and-threads.md). The engine primitives the
 plan depends on (shared-memory allocation, cross-isolate serialization, cross-thread
 `Atomics.wait`/`notify`) were verified against the pinned engine before the plan was written.
@@ -417,7 +417,7 @@ plan depends on (shared-memory allocation, cross-isolate serialization, cross-th
 - `readline`: a line-oriented interface over any stream (moved here from M3), plus
   `readline/promises`.
 - `process`: `cpuUsage`, `kill`, and the catchable signals the CLI surface needs (see
-  [m5-plan.md](m5-plan.md) §3.4).
+  [m5-plan.md](plans/m5-plan.md) §3.4).
 
 **Exit criteria**
 
@@ -434,8 +434,8 @@ plan depends on (shared-memory allocation, cross-isolate serialization, cross-th
 | `child_process` interop, zombie-free | `test/proc/run.sh` 12/12 (every case under node and onde); `signals.js` asserts `kill(pid, 0)` throws `ESRCH` after `SIGKILL` |
 | no regression | 230/230 conformance, 220/220 differential, 75/75 JS suites, 372 Rust tests; cold start 12.16 ms / 21.00 ms (limits 14/25) |
 
-**Recorded deviations** (full list in [m5-plan.md](m5-plan.md) §12 and D48–D53 in
-[compat.md](compat.md)):
+**Recorded deviations** (full list in [m5-plan.md](plans/m5-plan.md) §12 and D48–D53 in
+[compat.md](reference/compat.md)):
 
 - The forked child's IPC channel is a singleton with a reserved completion id, not a proc-family
   handle: `fork` hands the child exactly one descriptor on fd 3.
@@ -452,9 +452,9 @@ plan depends on (shared-memory allocation, cross-isolate serialization, cross-th
 
 ## M6 — Engine patch and async context ★ (4 w)
 
-**Status: complete on 2026-11-21.** The implementation contract is [m6-plan.md](m6-plan.md); the
+**Status: complete on 2026-11-21.** The implementation contract is [m6-plan.md](plans/m6-plan.md); the
 runtime decision is [ADR-0009](adr/0009-async-context.md) and the engine delta is specified in
-[engine-patch.md](engine-patch.md). The engine is now *vendored and patched* (`vendor/`, quickjs-ng
+[engine-patch.md](internals/engine-patch.md). The engine is now *vendored and patched* (`vendor/`, quickjs-ng
 0.17.0 + `job-queue-hook.patch`), the host owns the job queue, and `async_hooks`/`AsyncLocalStorage`
 propagate across `await`, `then`, ticks, microtasks, timers, immediates, `fs`/`dns` callbacks and
 async function bodies: the 96-cell ALS matrix in `test/async/` is identical to Node 26. The M1
@@ -470,7 +470,7 @@ rquickjs that binds its dynamic-import API, and is tracked as M7 work.
 **Build**
 
 - Fork quickjs-ng at the pinned tag, apply the job-queue patch from
-  [engine-patch.md](engine-patch.md) (~150 LOC): enqueue hook, opaque `JSJob` with
+  [engine-patch.md](internals/engine-patch.md) (~150 LOC): enqueue hook, opaque `JSJob` with
   run/free/context, async tag propagation from promise to job.
 - Vendor `rquickjs-sys` via `[patch.crates-io]` so bindings stay ergonomic; regenerate with
   `bindgen`; add the thin unsafe layer in `ln-engine`.
@@ -501,7 +501,7 @@ M1 corpus against it. That de-risks M6 without pulling it forward.
 
 ## M7 — Performance and diagnostics (4 w)
 
-Working contract: [m7-plan.md](m7-plan.md) (accepted 2026-11-24). It fixes the shape of the
+Working contract: [m7-plan.md](plans/m7-plan.md) (accepted 2026-11-24). It fixes the shape of the
 snapshot — a compiled *global script*, because a context cannot be serialized (§3.1) — keeps the
 stdlib modules on source (§3.2), re-specifies M4's half-open bound against its own measured
 raw-TCP floor (§6.1), and defers the 0.18 upgrade with dynamic `import()` to M9 (§3.6).
@@ -512,7 +512,7 @@ green. One remains, measured rather than assumed: HTTP keep-alive is 0.45x of No
 ceiling, R9). The half-open delta fell from 6 MB to 3 MB (45 MB against a 41–42 MB raw floor) once lazy
 per-connection sessions landed, and the 64 KiB-per-idle-socket read buffer was the other half of
 that story: together, 156 MB to 45 MB. The 2 MB bound is still missed and §12.3 of the plan says
-what the remaining 1.5 KB per connection is. Full account in [m7-plan §12](m7-plan.md#12-outcome-2026-11-24).
+what the remaining 1.5 KB per connection is. Full account in [m7-plan §12](plans/m7-plan.md#12-outcome-2026-11-24).
 
 **Build**
 
@@ -521,9 +521,9 @@ what the remaining 1.5 KB per connection is. Full account in [m7-plan §12](m7-p
 - Fast paths: allocation reduction on the hot ops, lazy per-connection session state, one copy
   out of `fs.readFile` if the ratio needs it. The op dispatch is already an object of named
   functions rather than a name lookup, so "op dispatch table" is not work — see
-  [m7-plan §3.7](m7-plan.md#37-the-fast-paths-are-chosen-by-measurement-except-one).
+  [m7-plan §3.7](plans/m7-plan.md#37-the-fast-paths-are-chosen-by-measurement-except-one).
 - **Stdlib consolidation and Tier 1 codecs (M7 task).** Run phases A0–A5 and B1–B2 of
-  [stdlib-consolidation-plan.md](stdlib-consolidation-plan.md): remove the duplicated JS error,
+  [stdlib-consolidation-plan.md](plans/stdlib-consolidation-plan.md): remove the duplicated JS error,
   byte, `fs`-option and loader-shim code, then move base64/hex and the `StringDecoder` boundary
   into the host behind one JS seam. Exit: the plan's §11 checklist; no codec regression.
   **Landed 2026-11-24** (`5450b0d`): the §11 checklist is green and the codecs are 3.0x–18.8x of
@@ -542,7 +542,7 @@ what the remaining 1.5 KB per connection is. Full account in [m7-plan §12](m7-p
 
 - Startup: < 15 ms hello-world, < 25 ms with `http` imported (p50 over 100 runs, cold cache).
 - `fs.readFile` 10 MB within 1.2x of Node; TCP echo within 1.5x; HTTP within 1.5x
-  (the HTTP ratio is at risk in one isolate — [m7-plan §9](m7-plan.md#9-risks), R9).
+  (the HTTP ratio is at risk in one isolate — [m7-plan §9](plans/m7-plan.md#9-risks), R9).
 - Stdlib consolidation checklist green: one `invalidArgType`, no loader shims, base64/hex
   encoders ≤2 µs/1 KB and decoders ≤3.5 µs/1 KB; `StringDecoder.write` is one host call per chunk.
 - RSS < 25 MB for the hello server; no growth over 1h soak.
@@ -553,7 +553,7 @@ what the remaining 1.5 KB per connection is. Full account in [m7-plan §12](m7-p
 ## M8 — Permissions (≈4.8 w)
 
 **Complete 2026-11-25.** The opt-in model of [ADR-0011](adr/0011-permissions.md), delivered by
-[permissions-plan.md](permissions-plan.md) (its §12 is the outcome). `--permission` selects a deny-all base;
+[permissions-plan.md](plans/permissions-plan.md) (its §12 is the outcome). `--permission` selects a deny-all base;
 `--permission-file=FILE` supplies a reviewed allow-list policy and the repeatable `--allow-*` flags
 supply ad-hoc grants. The two channels are mutually exclusive. It is off by default: `onde app.js`
 is unchanged, and the only cost is one `enforced` test on gated calls.
@@ -571,7 +571,7 @@ for I/O primitives, a `deny_all` corpus, and the loader, race and inheritance ca
 
 **Exit criteria**
 
-- The acceptance list in [permissions-plan.md](permissions-plan.md) §10 is green on macOS and Linux.
+- The acceptance list in [permissions-plan.md](plans/permissions-plan.md) §10 is green on macOS and Linux.
 - Cold start without a policy stays inside the M7 envelope.
 - The ADR is accepted and the plan's Outcome section records what shipped.
 
@@ -585,8 +585,8 @@ scheduled.
 
 ## M10 — Native interop (FFI), in 1.0 (4 w)
 
-**Complete 2026-11-27.** `onde:ffi` ships in 1.0: [ffi-plan.md](ffi-plan.md) is the contract,
-[ffi-guide.md](ffi-guide.md) is the usage guide and [ADR-0010](adr/0010-ffi-dlopen.md) the
+**Complete 2026-11-27.** `onde:ffi` ships in 1.0: [ffi-plan.md](plans/ffi-plan.md) is the contract,
+[ffi-guide.md](guides/ffi.md) is the usage guide and [ADR-0010](adr/0010-ffi-dlopen.md) the
 decision. A script `dlopen`s a library, declares symbols or lets typed values resolve them, calls
 through libffi, and reads and writes structs, pointers, buffers and callbacks; JSON envelopes keep
 64-bit values, special floats and pointers lossless.
@@ -609,9 +609,9 @@ What the exit criteria ask for and where it is proven:
 | the §2.1 sqlite example works | `test/ffi/sqlite.test.js`, skipped when no system libsqlite3 is present |
 | the build feature is a structural gate | a `--no-default-features` build has no `onde:ffi` (`ERR_UNKNOWN_BUILTIN_MODULE`) and `node:ffi` does not resolve; bare `ffi` is never a builtin in any build |
 | `ffi.load` is the runtime gate | `--permission` without `--allow-ffi` throws `ERR_ACCESS_DENIED` (`capability: "ffi.load"`); `--allow-ffi` grants it |
-| docs | [ffi-plan.md](ffi-plan.md) §17, [compat.md](compat.md) D81, the ADR and this entry; the M9 module reference is the remaining doc task |
+| docs | [ffi-plan.md](plans/ffi-plan.md) §17, [compat.md](reference/compat.md) D81, the ADR and this entry; the M9 module reference is the remaining doc task |
 
-Deviations from the plan are recorded in [ffi-plan.md](ffi-plan.md) §17 and [compat.md](compat.md)
+Deviations from the plan are recorded in [ffi-plan.md](plans/ffi-plan.md) §17 and [compat.md](reference/compat.md)
 D81. The four that matter most: system libffi instead of a vendored `libffi-sys`; no `Config::ffi`
 (the only runtime gate is `ffi.load`); `threadsafe` callbacks refused; and `close()` using `dladdr`
 to block only the handle whose loaded image owns a live deallocator.
@@ -625,10 +625,10 @@ flag is a CLI error, not a silent allow.
 
 **Status: in progress (2026-12-08) — compat sweep at 792 green across `parallel`/`sequential`/`es-module` (`guard.txt`: 792), advisory pending ledger completion and CI.** See [node-sweep-2026-11-29.md](research/node-sweep-2026-11-29.md).
 
-- Full compat sweep against [compat.md](compat.md); every "partial" either finished or
+- Full compat sweep against [compat.md](reference/compat.md); every "partial" either finished or
   documented as a divergence with a test asserting the divergence. The sweep runs Node's own
   suite, pinned and classified, as specified in
-  [compat-sweep-plan.md](compat-sweep-plan.md); criterion 7's 600-test figure is its scoreboard.
+  [compat-sweep-plan.md](plans/compat-sweep-plan.md); criterion 7's 600-test figure is its scoreboard.
 - Install: `curl | sh`, Homebrew tap, npm wrapper package (`onde` with prebuilt binaries).
 - Docs: module reference generated from the JS stdlib, error-code index, migration notes
   ("coming from Node"), and the permission flags/error code from M8. The `onde:ffi` reference is
@@ -647,7 +647,7 @@ flag is a CLI error, not a silent allow.
 ## M11 — Web platform: fetch and WebSocket (1.1, 10 w)
 
 **Status: in progress (2026-12-08): WP1–WP6 landed (`fetch` complete).** Target 1.1, after M9.
-[m11-plan.md](m11-plan.md) is the contract; [ADR-0013](adr/0013-web-platform.md) is the decision.
+[m11-plan.md](plans/m11-plan.md) is the contract; [ADR-0013](adr/0013-web-platform.md) is the decision.
 `node:stream/web` (all 17 classes), `toWeb`/`fromWeb` stream interop, streaming `ln-zlib`,
 `Blob`/`File`/`FormData` (+ `node:buffer` exports), `Headers`/`Request`/`Response`, and `fetch()`
 are in the tree as lazy non-enumerable globals; `WebSocket` (WP7–WP8) remains planned.
@@ -668,7 +668,7 @@ for `Blob`/`File`/`FormData` (D90), unbounded internal buffering (D91), Node's W
 message text (D92) and eager global data properties (D93). Each enters `compat.md` with a test when
 the code lands.
 
-The exit criteria are the eleven in [m11-plan.md](m11-plan.md#132-milestone-exit-criteria):
+The exit criteria are the eleven in [m11-plan.md](plans/m11-plan.md#132-milestone-exit-criteria):
 differential JS suites, a Node-recorded conformance corpus, permission and feature-matrix tests,
 interop in both directions, cold-start and throughput gates, and the docs.
 

@@ -48,14 +48,14 @@ why a stale package cannot survive a run.
 ### Whole-buffer zlib
 
 `node:zlib` on onde has no streaming inflate yet, so peak memory for one package is its compressed
-size plus its unpacked size. That is recorded in [docs/tuckbox.md](../docs/tuckbox.md), and a
+size plus its unpacked size. That is recorded in [docs/tuckbox.md](../docs/guides/tuckbox.md), and a
 streaming `Inflate` is the fix.
 
 ## What it does not do
 
 It skips lifecycle scripts, `.bin` links, peer and optional dependencies, native builds, publishing
 and workspaces. `file:`, `git:` and `http:` specs are rejected with a clear error. The full list,
-with the behaviour for each, is in [docs/tuckbox.md](../docs/tuckbox.md) §5.
+with the behaviour for each, is in [docs/tuckbox.md](../docs/guides/tuckbox.md) §5.
 
 ## Tests
 

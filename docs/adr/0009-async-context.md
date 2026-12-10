@@ -1,8 +1,8 @@
 # ADR-0009: async context — host-owned jobs, engine-side tags
 
 Status: accepted (M6, 2026-11-21). Implements [roadmap.md](../roadmap.md#m6--engine-patch-and-async-context--4-w)
-with the engine delta in [engine-patch.md](../engine-patch.md) and the work breakdown in
-[m6-plan.md](../m6-plan.md).
+with the engine delta in [engine-patch.md](../internals/engine-patch.md) and the work breakdown in
+[m6-plan.md](../plans/m6-plan.md).
 
 `async_hooks` and `AsyncLocalStorage` need identity that quickjs-ng does not expose: an id per
 promise, a job that knows which promise it belongs to, and a notion of "the async function whose

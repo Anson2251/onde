@@ -31,5 +31,5 @@ From the repository root:
 
 ## Reference
 
-- [docs/gui-widgets.md](../../docs/gui-widgets.md) — complete reference for every widget shown here
-- [docs/gui-guide.md](../../docs/gui-guide.md) — beginner MVU tutorial
+- [docs/reference/gui/README.md](../../docs/reference/gui/README.md) — per-category reference for all 50 widgets shown here
+- [docs/guides/gui.md](../../docs/guides/gui.md) — beginner GUI & MVU tutorial

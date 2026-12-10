@@ -47,7 +47,7 @@ So the toolchain has two jobs of wildly different weight. Measured, `crates/onde
 | 60k functions | 13.0 MiB | 84,876,555 B | **7.62 s** | 0.098 s | 14.6 s |
 | the same, `--embed section` | 13.0 MiB | 681 B | ~40 ms | 0.1 s | **6.3 s** |
 
-Two conclusions, both already latent in [standalone-build.md](../standalone-build.md) §6.1:
+Two conclusions, both already latent in [standalone-build.md](../guides/standalone-build.md) §6.1:
 
 1. **The C frontend is a hex encoder.** For a large payload it is 52% of the entire build, and its
    only job is turning `0x4f, 0x4e, …` back into bytes. `--embed section` deletes that cost entirely
@@ -178,7 +178,7 @@ The same holds on the other cells, for different reasons:
 | `*-linux-musl` | `crt1.o`, `libc.a`, static linking | maybe, untested |
 
 There is also the signature consequence, measured here. Appending bytes to a signed arm64 binary and
-re-signing does not work, exactly as [standalone-build.md](../standalone-build.md) Appendix B says:
+re-signing does not work, exactly as [standalone-build.md](../guides/standalone-build.md) Appendix B says:
 
 ```console
 $ cp target/release/onde b && printf PAYLOAD >> b
@@ -290,5 +290,5 @@ linking per app" (§7.3).
 - Zig cannot supply the macOS SDK: <https://github.com/ziglang/zig/issues/16557>
 - Node SEA injection and the macOS signing dance, Bun's `__BUN` segment, Deno's `denort`:
   [prior-art.md](prior-art.md) §1.3–§1.5, §2.3, §3.1
-- The current design and its signing constraint: [standalone-build.md](../standalone-build.md)
+- The current design and its signing constraint: [standalone-build.md](../guides/standalone-build.md)
   §3, §6, Appendix B
