@@ -45,6 +45,21 @@ const CB_KIND = Object.freeze({
     INT2_STR: 7,
     INT3: 8,
     PTR_INT2: 9,
+    BUTTON: 10,
+    MOTION: 11,
+    WHEEL: 12,
+});
+
+// Modifier/button bitmask packed by gui_pack_status() in shim/gui_shim.c.
+const MOD_MASK = Object.freeze({
+    SHIFT: 1 << 0,
+    CTRL: 1 << 1,
+    ALT: 1 << 2,
+    META: 1 << 3,
+    DOUBLE: 1 << 4,
+    BTN1: 1 << 5,
+    BTN2: 1 << 6,
+    BTN3: 1 << 7,
 });
 
 function defaultLibFilename() {
@@ -97,10 +112,25 @@ const SYMBOLS = {
     gui_wait_count: { args: [], ret: ffi.i64 },
     gui_wait_reset: { args: [], ret: ffi.voidType },
     gui_signal_writes: { args: [], ret: ffi.i64 },
+    gui_draw_linear_gradient_stops: {
+        args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32, ffi.f64, ffi.cstring, IH, ffi.i32],
+        ret: ffi.voidType,
+    },
+    gui_draw_radial_gradient_stops: {
+        args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.cstring, IH, ffi.i32],
+        ret: ffi.voidType,
+    },
+    gui_draw_rgba: {
+        args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32, IH, ffi.i32, ffi.i32],
+        ret: ffi.voidType,
+    },
 
     // --- Safe IUP 4.1.0 core ---
     IupVersion: { args: [], ret: ffi.cstring },
-    // Deliberately omitted: IupSetAttribute, IupMainLoop, IupLoopStepWait.
+    // Deliberately omitted: IupSetAttribute, IupSetGlobal, IupMainLoop, IupLoopStepWait.
+    IupStoreGlobal: { args: [ffi.cstring, ffi.cstring], ret: ffi.voidType },
+    IupGetGlobal: { args: [ffi.cstring], ret: ffi.cstring },
+    IupSetHandle: { args: [ffi.cstring, IH], ret: IH },
     IupStoreAttribute: { args: [IH, ffi.cstring, ffi.cstring], ret: ffi.voidType },
     IupGetAttribute: { args: [IH, ffi.cstring], ret: ffi.cstring },
     IupSetStrAttributeId: { args: [IH, ffi.cstring, ffi.i32, ffi.cstring], ret: ffi.voidType },
@@ -131,14 +161,14 @@ const SYMBOLS = {
     IupGetParent: { args: [IH], ret: IH },
     IupGetDialog: { args: [IH], ret: IH },
 
-    // Containers & layout
+    // Containers & layout (created empty via fn(NULL) + IupAppend to avoid varargs FFI shape limits)
     IupDialog: { args: [IH], ret: IH },
-    IupVbox: { args: [IH], varargs: true, ret: IH },
-    IupHbox: { args: [IH], varargs: true, ret: IH },
-    IupGridBox: { args: [IH], varargs: true, ret: IH },
-    IupZbox: { args: [IH], varargs: true, ret: IH },
-    IupMultiBox: { args: [IH], varargs: true, ret: IH },
-    IupCbox: { args: [IH], varargs: true, ret: IH },
+    IupVbox: { args: [IH], ret: IH },
+    IupHbox: { args: [IH], ret: IH },
+    IupGridBox: { args: [IH], ret: IH },
+    IupZbox: { args: [IH], ret: IH },
+    IupMultiBox: { args: [IH], ret: IH },
+    IupCbox: { args: [IH], ret: IH },
     IupRadio: { args: [IH], ret: IH },
     IupFrame: { args: [IH], ret: IH },
     IupScrollBox: { args: [IH], ret: IH },
@@ -147,7 +177,7 @@ const SYMBOLS = {
     IupBackgroundBox: { args: [IH], ret: IH },
     IupDetachBox: { args: [IH], ret: IH },
     IupPopover: { args: [IH], ret: IH },
-    IupTabs: { args: [IH], varargs: true, ret: IH },
+    IupTabs: { args: [IH], ret: IH },
     IupSplit: { args: [IH, IH], ret: IH },
     IupFill: { args: [], ret: IH },
     IupSpace: { args: [], ret: IH },
@@ -169,9 +199,61 @@ const SYMBOLS = {
     IupDial: { args: [ffi.cstring], ret: IH },
     IupColorbar: { args: [], ret: IH },
     IupColorBrowser: { args: [], ret: IH },
+    IupCanvas: { args: [], ret: IH },
+    IupImageRGBA: { args: [ffi.i32, ffi.i32, IH], ret: IH },
+
+    // 2D Draw API (iupdraw.h)
+    IupDrawBegin: { args: [IH], ret: ffi.voidType },
+    IupDrawEnd: { args: [IH], ret: ffi.voidType },
+    IupDrawSave: { args: [IH], ret: ffi.voidType },
+    IupDrawRestore: { args: [IH], ret: ffi.voidType },
+    IupDrawSaveLayer: { args: [IH, ffi.i32], ret: ffi.voidType },
+    IupDrawTranslate: { args: [IH, ffi.f64, ffi.f64], ret: ffi.voidType },
+    IupDrawScale: { args: [IH, ffi.f64, ffi.f64], ret: ffi.voidType },
+    IupDrawRotate: { args: [IH, ffi.f64], ret: ffi.voidType },
+    IupDrawResetTransform: { args: [IH], ret: ffi.voidType },
+    IupDrawSetClipRect: { args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32], ret: ffi.voidType },
+    IupDrawSetClipRoundedRect: {
+        args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32, ffi.i32],
+        ret: ffi.voidType,
+    },
+    IupDrawResetClip: { args: [IH], ret: ffi.voidType },
+    IupDrawParentBackground: { args: [IH], ret: ffi.voidType },
+    IupDrawLine: { args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32], ret: ffi.voidType },
+    IupDrawRectangle: { args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32], ret: ffi.voidType },
+    IupDrawRoundedRectangle: {
+        args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32, ffi.i32],
+        ret: ffi.voidType,
+    },
+    IupDrawArc: {
+        args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32, ffi.f64, ffi.f64],
+        ret: ffi.voidType,
+    },
+    IupDrawEllipse: { args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32], ret: ffi.voidType },
+    IupDrawPixel: { args: [IH, ffi.i32, ffi.i32], ret: ffi.voidType },
+    IupDrawPathCreate: { args: [], ret: IH },
+    IupDrawPathClear: { args: [IH], ret: ffi.voidType },
+    IupDrawSetPath: { args: [IH, IH], ret: ffi.voidType },
+    IupDrawPathGetBounds: { args: [IH, IH, IH, IH, IH], ret: ffi.voidType },
+    IupDrawPathContains: { args: [IH, ffi.i32, ffi.i32, ffi.i32], ret: ffi.i32 },
+    IupDrawPathSetSvg: { args: [IH, ffi.cstring], ret: ffi.i32 },
+    IupDrawPathFill: { args: [IH, ffi.i32], ret: ffi.voidType },
+    IupDrawPathStroke: { args: [IH], ret: ffi.voidType },
+    IupDrawText: {
+        args: [IH, ffi.cstring, ffi.i32, ffi.i32, ffi.i32, ffi.i32, ffi.i32],
+        ret: ffi.voidType,
+    },
+    IupDrawImage: {
+        args: [IH, ffi.cstring, ffi.i32, ffi.i32, ffi.i32, ffi.i32],
+        ret: ffi.voidType,
+    },
+    IupDrawFocusRect: { args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32], ret: ffi.voidType },
+    IupDrawGetSize: { args: [IH, IH, IH], ret: ffi.voidType },
+    IupDrawGetTextSize: { args: [IH, ffi.cstring, ffi.i32, IH, IH], ret: ffi.voidType },
+    IupDrawGetTextMetrics: { args: [IH, IH, IH, IH], ret: ffi.voidType },
 
     // Menus & predefined dialogs
-    IupMenu: { args: [IH], varargs: true, ret: IH },
+    IupMenu: { args: [IH], ret: IH },
     IupSubmenu: { args: [ffi.cstring, IH], ret: IH },
     IupMenuItem: { args: [ffi.cstring], ret: IH },
     IupMenuSeparator: { args: [], ret: IH },
@@ -195,6 +277,7 @@ module.exports = {
     PLUGIN_ID,
     IH,
     CB_KIND,
+    MOD_MASK,
     constants,
     libPath,
     lib,

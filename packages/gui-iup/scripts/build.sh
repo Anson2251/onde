@@ -173,6 +173,47 @@ with open(path, "w", encoding="utf-8") as f:
 PY
 fi
 
+# Patch 4: Enable true per-pixel alpha compositing for transparent canvases/surfaces on macOS.
+# - iupcocoaCanvasDrawBuffer uses NSCompositingOperationSourceOver so alpha=0 rounded corners
+#   blend over NSBox cards, NSTabView panes, and NSWindow backgrounds instead of replacing pixels.
+# - iupdrvDrawCreateCanvas clears the reused HiDPI NSBitmapImageRep to transparent when
+#   _ONDE_TRANSPARENT is set on the canvas.
+cocoa_canvas="$src/iup/external/src/cocoa/iupcocoa_canvas.m"
+if [ -f "$cocoa_canvas" ] && /usr/bin/grep -q 'operation:NSCompositingOperationCopy' "$cocoa_canvas"; then
+    python3 - "$cocoa_canvas" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    text = f.read()
+old = "           operation:NSCompositingOperationCopy"
+new = "           operation:NSCompositingOperationSourceOver"
+assert old in text, "expected NSCompositingOperationCopy in iupcocoa_canvas.m"
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text.replace(old, new, 1))
+PY
+fi
+
+cocoa_draw="$src/iup/external/src/cocoa/iupcocoa_draw.m"
+if [ -f "$cocoa_draw" ] && ! /usr/bin/grep -q '_ONDE_TRANSPARENT' "$cocoa_draw"; then
+    python3 - "$cocoa_draw" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    text = f.read()
+old = """    CGContextScaleCTM(cgContext, (CGFloat)pixels_w / dc->w, (CGFloat)pixels_h / dc->h);
+
+    NSGraphicsContext* graphicsContext = [NSGraphicsContext graphicsContextWithCGContext:cgContext flipped:YES];"""
+new = """    CGContextScaleCTM(cgContext, (CGFloat)pixels_w / dc->w, (CGFloat)pixels_h / dc->h);
+    if (iupAttribGet(ih, "_ONDE_TRANSPARENT"))
+      CGContextClearRect(cgContext, CGRectMake(0, 0, dc->w, dc->h));
+
+    NSGraphicsContext* graphicsContext = [NSGraphicsContext graphicsContextWithCGContext:cgContext flipped:YES];"""
+assert old in text, "expected CGContextScaleCTM anchor in iupcocoa_draw.m"
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text.replace(old, new, 1))
+PY
+fi
+
 # Use RelWithDebInfo (-O2 -g -DNDEBUG) rather than Release to avoid IUP's forced
 # LTO bitcode in static archives, then strip local symbols from the final dylib.
 cmake -S "$src/iup/external" -B "$build_dir" \

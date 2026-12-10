@@ -13,10 +13,11 @@ const dataTab = require("./tabs/data");
 const colorsTab = require("./tabs/colors");
 const layoutsTab = require("./tabs/layouts");
 const systemTab = require("./tabs/system");
+const surfaceTab = require("./tabs/surface");
 
 const { h } = gui;
 
-const TABS = [basicsTab, listsTab, dataTab, colorsTab, layoutsTab, systemTab];
+const TABS = [basicsTab, listsTab, dataTab, colorsTab, layoutsTab, systemTab, surfaceTab];
 const TAB_NAMES = TABS.map((tab) => tab.title);
 
 function buildMenuBar(ctx, actions) {
@@ -101,7 +102,7 @@ function createGalleryApp(options = {}) {
                         h.hbox({ gap: 8, expand: "horizontal" }, [
                             h.label("Widget Gallery", { font: "Helvetica, Bold 18" }),
                             h.fill(),
-                            h.label(`IUP ${gui.version()} · 48 Widgets`, {
+                            h.label(`IUP ${gui.version()} · 50 Widgets`, {
                                 font: "Helvetica, 12",
                                 align: "right",
                             }),
@@ -124,6 +125,7 @@ function createGalleryApp(options = {}) {
                                 }),
                                 layoutsTab.view(model, ctx),
                                 systemTab.view(model, ctx, systemActions),
+                                surfaceTab.view(model, ctx),
                             ],
                         ),
                         h.separator(),

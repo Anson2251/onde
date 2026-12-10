@@ -417,6 +417,22 @@ with each fix tagged by whether it applies universally across all IUP backends o
       `patchChildren()` checks `IupGetParent(childHandle)` and skips re-inserting a `detachBox`
       whose current parent differs from its original container, allowing MVU updates to patch the
       floating subtree in place until it restores (`restoreWhenClosed` / `RESTORE`).
+11. **Universal transparent canvas compositing (`_ONDE_TRANSPARENT` for `canvas` & `surface`, ADR-0018):**
+    - `canvas({ transparent: true })` (always enabled on `surface`) sets `_ONDE_TRANSPARENT="YES"`
+      so rounded corners, pills, and alpha fills composite cleanly over parent cards (`IupFrame`),
+      `IupTabs` panes, `IupBackgroundBox`, and `IupDialog` instead of painting `DLGBGCOLOR`:
+      - **macOS (Cocoa, implemented in `scripts/build.sh`):** `iupdrvDrawCreateCanvas` clears the
+        HiDPI `NSBitmapImageRep` via `CGContextClearRect`, and `iupcocoaCanvasDrawBuffer` uses
+        `NSCompositingOperationSourceOver`.
+      - **Linux (GTK3/GTK4, Phase 2):** clear the Cairo offscreen surface with `CAIRO_OPERATOR_CLEAR`
+        when `_ONDE_TRANSPARENT` is set and composite with `CAIRO_OPERATOR_OVER`.
+      - **Windows (Win32/WDL, Phase 3):** paint the parent's visual background into the backing DC
+        via `DrawThemeParentBackground` / `WM_PRINTCLIENT` when `_ONDE_TRANSPARENT` is set.
+12. **Non-varargs container creation (`lib/binding.js` & `lib/widgets.js`):**
+    - `IupVbox`, `IupHbox`, `IupGridBox`, `IupZbox`, `IupMultiBox`, `IupCbox`, `IupTabs`, and
+      `IupMenu` are created empty via `ctor(null)` followed by `IupAppend(container, child)` instead
+      of variadic FFI calls, preventing `onde:ffi`'s 4-shape varargs cache limit
+      (`ERR_FFI_SHAPE_LIMIT`) in multi-screen apps.
 
 ### Cocoa-specific (macOS)
 

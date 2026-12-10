@@ -25,5 +25,11 @@ echo "==> @onde/gui-iup declarative & factory tests"
 echo "==> @onde/gui-iup loop integration tests"
 "$onde_bin" "$here/loop.test.js"
 
+echo "==> @onde/gui-iup CSS & reactive style tests"
+"$onde_bin" "$here/css.test.js"
+
+echo "==> @onde/gui-iup canvas, theme & surface tests"
+"$onde_bin" "$here/surface.test.js"
+
 echo "==> @onde/gui-iup tuckbox plugin E2E tests"
 ONDE="$onde_bin" "$onde_bin" "$here/e2e-tuckbox.test.js"

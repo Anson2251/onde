@@ -614,6 +614,8 @@ export interface Hyperscript {
     dial(props?: DialProps): VNode;
     colorBar(props?: ColorBarProps): VNode;
     colorBrowser(props?: ColorBrowserProps): VNode;
+    canvas(props?: CanvasProps): VNode;
+    surface(textOrProps?: string | SurfaceProps, props?: SurfaceProps): VNode;
     separator(): VNode;
     menuSeparator(): VNode;
     fill(): VNode;
@@ -762,6 +764,11 @@ export function table(options?: TableProps): GuiElement;
 export function dial(options?: DialProps): GuiElement;
 export function colorBar(options?: ColorBarProps): GuiElement;
 export function colorBrowser(options?: ColorBrowserProps): GuiElement;
+export function canvas(options?: CanvasProps): CanvasElement;
+export function surface(textOrOptions?: string | SurfaceProps, options?: SurfaceProps): SurfaceElement;
+export function styleSheet(cssText: string): StyleSheet;
+export function reactiveStyle<T extends SurfaceStyle = SurfaceStyle>(initial?: T | string): T;
+export const theme: GuiTheme;
 export function menu(children?: GuiElement[]): GuiElement;
 export function submenu(title: string, child?: GuiElement | null): GuiElement;
 export function item(title: string, options?: MenuItemProps): GuiElement;
@@ -782,3 +789,267 @@ export function app<Model, Msg = unknown>(spec: AppSpec<Model, Msg>): AppHandle<
 export function factory<Data, State = Data, ItemMsg = unknown, Output = unknown>(
     spec: FactorySpec<Data, State, ItemMsg, Output>,
 ): FactoryBlueprint<Data, State, Output>;
+
+// --- Canvas, CSS Subset, Theme & Surface (ADR-0018) -------------------------------------------
+
+export type AppearanceMode = "system" | "light" | "dark";
+export type CursorValue = "default" | "pointer" | "text" | "move" | "crosshair" | "not-allowed";
+
+export interface RgbaColor {
+    r: number;
+    g: number;
+    b: number;
+    a: number;
+}
+
+export interface GradientStop {
+    offset: number;
+    color: string | RgbaColor;
+}
+
+export interface SvgDrawOptions {
+    x?: number;
+    y?: number;
+    size?: number;
+    width?: number;
+    height?: number;
+    viewBox?: number;
+    rule?: "nonzero" | "evenodd";
+}
+
+export interface DrawContext {
+    readonly width: number;
+    readonly height: number;
+    fillStyle: string | RgbaColor;
+    strokeStyle: string | RgbaColor;
+    lineWidth: number;
+    lineStyle: "solid" | "dashed" | "dotted";
+    font: string | null;
+    textAlign: "left" | "center" | "right";
+    clearParent(): void;
+    clear(color: string | RgbaColor): void;
+    save(): void;
+    restore(): void;
+    saveLayer(opacity: number): void;
+    translate(tx: number, ty: number): void;
+    scale(sx: number, sy: number): void;
+    rotate(deg: number): void;
+    resetTransform(): void;
+    clipRect(x: number, y: number, w: number, h: number): void;
+    clipRoundRect(x: number, y: number, w: number, h: number, r: number): void;
+    resetClip(): void;
+    line(x1: number, y1: number, x2: number, y2: number): void;
+    fillRect(x: number, y: number, w: number, h: number): void;
+    strokeRect(x: number, y: number, w: number, h: number): void;
+    fillRoundRect(x: number, y: number, w: number, h: number, r: number): void;
+    strokeRoundRect(x: number, y: number, w: number, h: number, r: number): void;
+    fillEllipse(x: number, y: number, w: number, h: number): void;
+    strokeEllipse(x: number, y: number, w: number, h: number): void;
+    arc(x: number, y: number, w: number, h: number, startDeg: number, endDeg: number, fill?: boolean): void;
+    linearGradient(x: number, y: number, w: number, h: number, cssAngleDeg: number, stops: GradientStop[]): void;
+    radialGradient(cx: number, cy: number, radius: number, stops: GradientStop[]): void;
+    fillSvgPath(d: string, opts?: SvgDrawOptions): void;
+    strokeSvgPath(d: string, opts?: SvgDrawOptions): void;
+    fillText(text: string, x: number, y: number, w?: number, h?: number): void;
+    measureText(text: string, font?: string): { width: number; height: number };
+    textMetrics(font?: string): { ascent: number; descent: number; lineHeight: number };
+    focusRect(x: number, y: number, w: number, h: number): void;
+    blitRGBA(pixels: Uint8Array, x: number, y: number, w: number, h: number, imgW?: number, imgH?: number): void;
+}
+
+export interface CanvasDrawEvent {
+    target: CanvasElement;
+    width: number;
+    height: number;
+}
+
+export interface CanvasPointerEvent extends GuiEvent {
+    x: number;
+    y: number;
+    button: number;
+    pressed: boolean;
+    doubleClick: boolean;
+    shift: boolean;
+    ctrl: boolean;
+    alt: boolean;
+    meta: boolean;
+    buttons: number;
+}
+
+export interface CanvasWheelEvent extends GuiEvent {
+    delta: number;
+    x: number;
+    y: number;
+    shift: boolean;
+    ctrl: boolean;
+    alt: boolean;
+    meta: boolean;
+    buttons: number;
+}
+
+export interface CanvasProps extends CommonProps {
+    border?: boolean;
+    transparent?: boolean;
+    canFocus?: boolean;
+    cursor?: CursorValue | string;
+    onDraw?: (g: DrawContext, ev: CanvasDrawEvent) => void;
+    onResize?: (ev: GuiEvent) => void;
+    onPointerDown?: (ev: CanvasPointerEvent) => void;
+    onPointerUp?: (ev: CanvasPointerEvent) => void;
+    onButton?: (ev: CanvasPointerEvent) => void;
+    onPointerMove?: (ev: CanvasPointerEvent) => void;
+    onPointerEnter?: (ev: GuiEvent) => void;
+    onPointerLeave?: (ev: GuiEvent) => void;
+    onWheel?: (ev: CanvasWheelEvent) => void;
+    onFocus?: (ev: GuiEvent) => void;
+    onBlur?: (ev: GuiEvent) => void;
+    onKey?: (ev: GuiEvent) => void;
+}
+
+export interface CanvasElement extends GuiElement {
+    redraw(): void;
+    paintNow(): void;
+    measureText(text: string, font?: string): { width: number; height: number };
+    canFocus: boolean;
+    cursor: string;
+    onDraw: ((g: DrawContext, ev: CanvasDrawEvent) => void) | null;
+    onPointerDown: ((ev: CanvasPointerEvent) => void) | null;
+    onPointerUp: ((ev: CanvasPointerEvent) => void) | null;
+    onButton: ((ev: CanvasPointerEvent) => void) | null;
+}
+
+export interface StyleSheet {
+    readonly __isStyleSheet: true;
+    readonly rootVars: Readonly<Record<string, string>>;
+    readonly darkRootVars: Readonly<Record<string, string>>;
+    readonly lightRootVars: Readonly<Record<string, string>>;
+}
+
+export interface SurfaceStyleDeclarations {
+    background?: string;
+    backgroundColor?: string;
+    color?: string;
+    opacity?: number | string;
+    border?: string;
+    borderWidth?: number | string;
+    borderStyle?: "none" | "solid" | "dashed" | "dotted";
+    borderColor?: string;
+    borderRadius?: number | string;
+    outline?: string;
+    outlineWidth?: number | string;
+    outlineStyle?: "none" | "solid" | "dashed" | "dotted";
+    outlineColor?: string;
+    outlineOffset?: number | string;
+    padding?: number | string | number[];
+    paddingTop?: number | string;
+    paddingRight?: number | string;
+    paddingBottom?: number | string;
+    paddingLeft?: number | string;
+    width?: number | string;
+    height?: number | string;
+    minWidth?: number | string;
+    minHeight?: number | string;
+    fontFamily?: string;
+    fontSize?: number | string;
+    fontWeight?: "normal" | "bold" | number | string;
+    fontStyle?: "normal" | "italic";
+    textAlign?: "left" | "center" | "right";
+    flexDirection?: "row" | "row-reverse" | "column" | "column-reverse";
+    justifyContent?: "flex-start" | "center" | "flex-end" | "space-between";
+    alignItems?: "flex-start" | "center" | "flex-end";
+    gap?: number | string;
+    cursor?: CursorValue | string;
+    [customProp: `--${string}`]: string | number | undefined;
+}
+
+export interface SurfaceStyle extends SurfaceStyleDeclarations {
+    ":hover"?: SurfaceStyleDeclarations;
+    ":active"?: SurfaceStyleDeclarations;
+    ":checked"?: SurfaceStyleDeclarations;
+    ":checked:hover"?: SurfaceStyleDeclarations;
+    ":checked:active"?: SurfaceStyleDeclarations;
+    ":focus"?: SurfaceStyleDeclarations;
+    ":disabled"?: SurfaceStyleDeclarations;
+    [pseudo: `:${string}`]: SurfaceStyleDeclarations | undefined;
+}
+
+export type SurfaceStyleInput =
+    | SurfaceStyle
+    | string
+    | Array<SurfaceStyle | string | false | null | undefined>
+    | null;
+
+export type SurfaceIcon =
+    | string
+    | { svg: string; viewBox?: number; size?: number; color?: string }
+    | { rgba: Uint8Array; width: number; height: number; size?: number }
+    | null;
+
+export interface SurfaceStateSnapshot {
+    hover: boolean;
+    active: boolean;
+    checked: boolean;
+    focused: boolean;
+    disabled: boolean;
+}
+
+export interface SurfacePaintInfo {
+    target: SurfaceElement;
+    width: number;
+    height: number;
+    contentRect: { x: number; y: number; width: number; height: number };
+    state: SurfaceStateSnapshot;
+    style: Record<string, unknown>;
+    theme: GuiTheme;
+}
+
+export interface SurfaceProps extends CommonProps {
+    name?: string;
+    text?: string;
+    icon?: SurfaceIcon;
+    style?: SurfaceStyleInput;
+    className?: string;
+    styleSheet?: StyleSheet | null;
+    checkable?: boolean;
+    checked?: boolean;
+    disabled?: boolean;
+    canFocus?: boolean;
+    onClick?: (ev: { target: SurfaceElement; x: number; y: number; button: number; shift: boolean; ctrl: boolean; alt: boolean; meta: boolean }) => void;
+    onChange?: (ev: { target: SurfaceElement; checked: boolean }) => void;
+    onPaint?: (g: DrawContext, info: SurfacePaintInfo) => void;
+    onPointerDown?: (ev: CanvasPointerEvent) => void;
+    onPointerUp?: (ev: CanvasPointerEvent) => void;
+    onPointerMove?: (ev: CanvasPointerEvent) => void;
+    onWheel?: (ev: CanvasWheelEvent) => void;
+    onKey?: (ev: GuiEvent) => void;
+}
+
+export interface SurfaceElement extends CanvasElement {
+    name: string;
+    text: string;
+    icon: SurfaceIcon;
+    style: SurfaceStyle | SurfaceStyle[];
+    className: string;
+    styleSheet: StyleSheet | null;
+    checkable: boolean;
+    checked: boolean;
+    disabled: boolean;
+    readonly state: SurfaceStateSnapshot;
+    onClick: SurfaceProps["onClick"] | null;
+    onChange: SurfaceProps["onChange"] | null;
+    onPaint: SurfaceProps["onPaint"] | null;
+}
+
+export interface GuiTheme {
+    readonly isDark: boolean;
+    appearance: AppearanceMode;
+    getVar(name: string): string | undefined;
+    setVars(vars: Record<string, string | number | null | undefined>): void;
+    clearVars(): void;
+    use(sheet: StyleSheet): () => void;
+    unuse(sheet: StyleSheet): void;
+    addCss(cssText: string): () => void;
+    addCssFile(filePath: string): () => void;
+    onChange(listener: (theme: GuiTheme) => void): () => void;
+    refresh(): void;
+}

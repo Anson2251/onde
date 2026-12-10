@@ -7,6 +7,9 @@ const { symbols } = require("./binding");
 const { Expand } = require("./enums");
 const { state, handleKey, open, run, quit, setDispatch } = require("./events");
 const widgets = require("./widgets");
+const { canvas } = require("./canvas");
+const { surface } = require("./surface");
+const { isReactiveStyle } = require("./css");
 
 const {
     Element,
@@ -214,6 +217,8 @@ h.table = leafShorthand("table");
 h.dial = leafShorthand("dial");
 h.colorBar = leafShorthand("colorBar");
 h.colorBrowser = leafShorthand("colorBrowser");
+h.canvas = leafShorthand("canvas");
+h.surface = textFirst("surface");
 h.separator = () => h("separator", null);
 h.menuSeparator = () => h("menuSeparator", null);
 h.fill = () => h("fill", null);
@@ -281,6 +286,60 @@ function applyRef(ref, value) {
         ref.current = value;
     }
 }
+
+function styleValueEqual(a, b) {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== typeof b) return false;
+    if (isReactiveStyle(a) || isReactiveStyle(b)) return a === b;
+    if (Array.isArray(a) || Array.isArray(b)) {
+        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) {
+            if (!styleValueEqual(a[i], b[i])) return false;
+        }
+        return true;
+    }
+    if (typeof a === "object") {
+        const ka = Object.keys(a);
+        const kb = Object.keys(b);
+        if (ka.length !== kb.length) return false;
+        for (const k of ka) {
+            if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+            if (!styleValueEqual(a[k], b[k])) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+const SURFACE_CUSTOM_DEFAULTS = Object.freeze({
+    name: "",
+    text: "",
+    icon: null,
+    style: null,
+    className: "",
+    styleSheet: null,
+    checkable: false,
+    checked: false,
+    disabled: false,
+    canFocus: true,
+    onClick: null,
+    onChange: null,
+    onPaint: null,
+    onPointerDown: null,
+    onPointerUp: null,
+    onPointerMove: null,
+    onWheel: null,
+    onKey: null,
+});
+
+const CANVAS_CUSTOM_PROPS = new Set([
+    "onDraw",
+    "onPointerDown",
+    "onPointerUp",
+    "onButton",
+    "canFocus",
+    "cursor",
+]);
 
 function shallowArrayEqual(a, b) {
     if (a === b) return true;
@@ -372,6 +431,10 @@ function createWidgetFromVNode(node, childEls, menuEl) {
             return widgets.colorBar(opts);
         case "colorBrowser":
             return widgets.colorBrowser(opts);
+        case "canvas":
+            return canvas(opts);
+        case "surface":
+            return surface({ ...opts, _mvu: true });
         case "separator":
             return widgets.separator();
         case "item":
@@ -485,6 +548,14 @@ function patchProps(inst, prevProps, nextProps) {
             }
             continue;
         }
+        if (el.kind === "surface" && Object.prototype.hasOwnProperty.call(SURFACE_CUSTOM_DEFAULTS, key)) {
+            el[key] = SURFACE_CUSTOM_DEFAULTS[key];
+            continue;
+        }
+        if (el.kind === "canvas" && CANVAS_CUSTOM_PROPS.has(key)) {
+            el[key] = key === "canFocus" ? false : key === "cursor" ? "default" : null;
+            continue;
+        }
         if (/^on[A-Z]/.test(key)) {
             el.off(key);
             continue;
@@ -554,6 +625,23 @@ function patchProps(inst, prevProps, nextProps) {
         if (key === "rows" && el.kind === "table") {
             if (!Object.is(prevVal, nextVal)) {
                 setTableRows(el, nextVal);
+            }
+            continue;
+        }
+
+        if (el.kind === "surface" && Object.prototype.hasOwnProperty.call(SURFACE_CUSTOM_DEFAULTS, key)) {
+            if (key === "style" || key === "icon") {
+                if (!styleValueEqual(prevVal, nextVal)) {
+                    el[key] = nextVal;
+                }
+            } else if (!Object.is(prevVal, nextVal)) {
+                el[key] = nextVal;
+            }
+            continue;
+        }
+        if (el.kind === "canvas" && CANVAS_CUSTOM_PROPS.has(key)) {
+            if (!Object.is(prevVal, nextVal)) {
+                el[key] = nextVal;
             }
             continue;
         }

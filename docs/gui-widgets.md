@@ -1,8 +1,9 @@
 # `@onde/gui-iup` Widget Reference
 
-Complete reference for all 48 widgets currently exposed by **`@onde/gui-iup`** (IUP 4.1.0).
+Complete reference for all 50 widgets exposed by **`@onde/gui-iup`** (48 standard IUP 4.1.0 widgets + 2D `canvas` & CSS-styled reactive `surface`).
 
 - **Overview & lifecycle API:** [docs/gui-plugin.md](gui-plugin.md)
+- **Canvas, CSS subset & `surface` spec:** [docs/gui-surface-spec.md](gui-surface-spec.md) ([ADR-0018](adr/0018-gui-canvas-and-surface.md))
 - **Beginner MVU & `factory` tutorial:** [docs/gui-guide.md](gui-guide.md)
 - **Interactive widget gallery:** [examples/gui-gallery/](../examples/gui-gallery/README.md)
 - **Complete Todo demo:** [examples/gui-todo/](../examples/gui-todo/README.md)
@@ -49,6 +50,8 @@ Complete reference for all 48 widgets currently exposed by **`@onde/gui-iup`** (
 | | [Dial](#dial) | `gui.dial(opts)` | `h.dial(opts)` | `IupDial` |
 | | [ColorBar](#colorbar) | `gui.colorBar(opts)` | `h.colorBar(opts)` | `IupColorbar` |
 | | [ColorBrowser](#colorbrowser) | `gui.colorBrowser(opts)` | `h.colorBrowser(opts)` | `IupColorBrowser` |
+| **Canvas & Custom** | [Canvas](#canvas) | `gui.canvas(opts)` | `h.canvas(opts)` | `IupCanvas` + `IupDraw*` |
+| | [Surface](#surface) | `gui.surface(text, opts)` | `h.surface(text, opts)` | `IupCanvas` (CSS-styled) |
 | **Menus & Dialogs** | [Menu](#menu) | `gui.menu(children)` | `h.menu(children)` | `IupMenu` |
 | | [Submenu](#submenu) | `gui.submenu(title, child)` | `h.submenu(title, child)` | `IupSubmenu` |
 | | [Item](#item) | `gui.item(title, opts)` | `h.item(title, opts)` | `IupMenuItem` |
@@ -1078,8 +1081,92 @@ Native OS desktop notification.
 
 ---
 
+## Canvas, Theme & CSS-Styled `surface`
+
+Full normative specification: [docs/gui-surface-spec.md](gui-surface-spec.md) ([ADR-0018](adr/0018-gui-canvas-and-surface.md)).
+
+### `canvas`
+
+Low-level HiDPI 2D vector & RGBA pixel drawing surface backed by `IupCanvas` and IUP 4.1.0's `IupDraw*` offscreen buffer.
+
+- **Imperative:** `gui.canvas(options?)`
+- **Declarative:** `h.canvas(props?)`
+
+**Props:** `border` (`boolean`, default `false`), `transparent` (`boolean`, default `false`; clears to transparent on `IupDrawBegin` and alpha-composites over parent cards/frames/tabs), `canFocus` (`boolean`), `cursor` (`"default" | "pointer" | "text" | "move" | "crosshair" | "not-allowed"`), plus `CommonProps`.
+
+**Events:**
+- `onDraw(g, ev)` — Paints onto `DrawContext` `g` (`clearParent`, `clear`, `save`/`restore`/`saveLayer`, `translate`/`scale`/`rotate`, `clipRect`/`clipRoundRect`/`resetClip`, `line`, `fillRect`/`strokeRect`, `fillRoundRect`/`strokeRoundRect`, `fillEllipse`/`strokeEllipse`, `arc`, `linearGradient`, `radialGradient`, `fillSvgPath`/`strokeSvgPath`, `fillText`, `measureText`, `textMetrics`, `focusRect`, `blitRGBA`). `ev` carries `{ target, width, height }`.
+- `onPointerDown`, `onPointerUp`, `onButton`, `onPointerMove`, `onPointerEnter`, `onPointerLeave`, `onWheel`, `onResize`, `onFocus`, `onBlur`, `onKey`.
+- Call `el.redraw()` to schedule a microtask-coalesced repaint.
+
+```js
+h.canvas({
+    size: "240x120",
+    cursor: "crosshair",
+    onDraw(g, ev) {
+        g.linearGradient(0, 0, ev.width, ev.height, 135, [
+            { offset: 0, color: "#0f172a" },
+            { offset: 1, color: "#1e293b" },
+        ]);
+        g.fillStyle = "#38bdf8";
+        g.fillSvgPath("M12 2L4 20l8-4 8 4z", { x: 16, y: 16, size: 24, viewBox: 24 });
+    },
+});
+```
+
+---
+
+### `surface`
+
+Reactive CSS-styled self-drawn leaf widget layered over `canvas`, supporting GTK-style `#name` / `.class` CSS stylesheets, live `--sys-*` OS theme variables, reactive CSS-in-JS `Proxy` style mutation, auto-sizing, SVG/RGBA icons, built-in `:hover`/`:active`/`:checked`/`:focus`/`:disabled` states, and custom `onPaint(g, info)`.
+
+- **Imperative:** `gui.surface(text?, options?)` or `gui.surface(options?)`
+- **Declarative:** `h.surface(text?, props?)` or `h.surface(props?)`
+
+**Props:**
+- `name` (`string`): Widget name matched by `#name` CSS selectors (also stored as IUP `NAME`).
+- `className` (`string`): Space-separated class names matched by `.class` CSS selectors.
+- `styleSheet` (`StyleSheet`): Optional local stylesheet from `gui.styleSheet(cssText)`.
+- `style` (`SurfaceStyle | string | Array`): Reactive CSS-in-JS object, shared `gui.reactiveStyle()`, inline CSS string, or array. Mutating `el.style.background = "..."` or `el.style[":hover"].background = "..."` triggers a coalesced repaint automatically.
+- `text` (`string`), `icon` (`string | { svg, viewBox?, size?, color? } | { rgba, width, height, size? }`).
+- `checkable` (`boolean`), `checked` (`boolean`), `disabled` (`boolean`), `canFocus` (`boolean`, default `true`).
+
+**Events:** `onClick`, `onChange` (receives `{ target, checked }`), `onPaint(g, info)`, plus canvas pointer/wheel/key handlers.
+
+```js
+gui.theme.addCss(`
+    #deploy-btn {
+        background: linear-gradient(180deg, var(--sys-accent), var(--sys-accent-hover));
+        color: var(--sys-accent-fg);
+        border-radius: 8px;
+        padding: 8px 16px;
+        font-weight: bold;
+        cursor: pointer;
+    }
+    #deploy-btn:hover { background: var(--sys-accent-hover); }
+`);
+
+h.surface("Deploy", {
+    name: "deploy-btn",
+    onClick: () => ctx.send({ type: "deploy" }),
+});
+```
+
+---
+
+### `theme`, `styleSheet` & `reactiveStyle`
+
+- **`gui.theme`** — Live OS palette & global stylesheet registry:
+  - `gui.theme.isDark` (`boolean`), `gui.theme.appearance = "system" | "light" | "dark"`
+  - `gui.theme.getVar(name)`, `gui.theme.setVars(record)`, `gui.theme.clearVars()`
+  - `gui.theme.use(sheet)` / `gui.theme.unuse(sheet)` / `gui.theme.addCss(cssText)` / `gui.theme.addCssFile(filePath)`
+  - `gui.theme.onChange(fn)` — notified on OS Light/Dark switches (`APPEARANCECHANGED_CB`) and token updates
+  - Built-in `--sys-*` variables: `--sys-bg`, `--sys-fg`, `--sys-surface`, `--sys-surface-fg`, `--sys-accent`, `--sys-accent-fg`, `--sys-accent-hover`, `--sys-accent-active`, `--sys-selection`, `--sys-link`, `--sys-danger`, `--sys-muted-fg`, `--sys-border`, `--sys-border-strong`, `--sys-hover-bg`, `--sys-active-bg`, `--sys-focus-ring`, `--sys-font-family`, `--sys-font-size`, `--sys-radius`.
+- **`gui.styleSheet(cssText)`** — Parses `Onde-CSS-1` (`:root`, `@media (prefers-color-scheme: dark|light)`, `surface`, `#name`, `.class`, `:hover`, `:active`, `:checked`, `:focus`, `:disabled`) strictly for `surface` widgets.
+- **`gui.reactiveStyle(obj)`** — Creates a shared reactive CSS-in-JS `Proxy` that repaints every `surface` referencing it when mutated.
+
+---
+
 ## Raw IUP Escape Hatch
 
 Every `GuiElement` supports `el.set(attr, value)` and `el.get(attr)` for any native IUP attribute not covered by the typed property whitelist (for example `BGCOLOR`, `FGCOLOR`, `PADDING`, `CANFOCUS`, `DROPFILESTARGET`). See the [IUP 4.1.0 reference](https://github.com/gen2brain/iup-go) for raw attribute names.
-
-*(Planned next: `gui.canvas` / `h.canvas` over `IupCanvas` + `IupDraw*` for 2D vector drawing & RGBA pixel blitting, plus a high-level state-driven self-drawn widget layer.)*

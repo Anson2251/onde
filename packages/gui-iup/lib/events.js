@@ -7,13 +7,42 @@
 // onde:loop macrotask turns.
 
 const ffi = require("onde:ffi");
-const { IH, CB_KIND, constants, symbols } = require("./binding");
+const { IH, CB_KIND, MOD_MASK, constants, symbols } = require("./binding");
 const { isMessage } = require("./enums");
 
 // Canonical callback table per widget kind: JS event alias -> [IUP callback name, GuiCallbackKind].
 const COMMON_CALLBACKS = {
     key: ["K_ANY", CB_KIND.INT],
     k_any: ["K_ANY", CB_KIND.INT],
+    map: ["MAP_CB", CB_KIND.VOID],
+    map_cb: ["MAP_CB", CB_KIND.VOID],
+};
+
+const CANVAS_CALLBACKS = {
+    ...COMMON_CALLBACKS,
+    draw: ["ACTION", CB_KIND.VOID],
+    action: ["ACTION", CB_KIND.VOID],
+    resize: ["RESIZE_CB", CB_KIND.INT2],
+    resize_cb: ["RESIZE_CB", CB_KIND.INT2],
+    button: ["BUTTON_CB", CB_KIND.BUTTON],
+    button_cb: ["BUTTON_CB", CB_KIND.BUTTON],
+    pointermove: ["MOTION_CB", CB_KIND.MOTION],
+    motion: ["MOTION_CB", CB_KIND.MOTION],
+    motion_cb: ["MOTION_CB", CB_KIND.MOTION],
+    pointerenter: ["ENTERWINDOW_CB", CB_KIND.VOID],
+    enterwindow: ["ENTERWINDOW_CB", CB_KIND.VOID],
+    enterwindow_cb: ["ENTERWINDOW_CB", CB_KIND.VOID],
+    pointerleave: ["LEAVEWINDOW_CB", CB_KIND.VOID],
+    leavewindow: ["LEAVEWINDOW_CB", CB_KIND.VOID],
+    leavewindow_cb: ["LEAVEWINDOW_CB", CB_KIND.VOID],
+    wheel: ["WHEEL_CB", CB_KIND.WHEEL],
+    wheel_cb: ["WHEEL_CB", CB_KIND.WHEEL],
+    focus: ["GETFOCUS_CB", CB_KIND.VOID],
+    getfocus: ["GETFOCUS_CB", CB_KIND.VOID],
+    getfocus_cb: ["GETFOCUS_CB", CB_KIND.VOID],
+    blur: ["KILLFOCUS_CB", CB_KIND.VOID],
+    killfocus: ["KILLFOCUS_CB", CB_KIND.VOID],
+    killfocus_cb: ["KILLFOCUS_CB", CB_KIND.VOID],
 };
 
 const WIDGET_CALLBACKS = {
@@ -34,6 +63,9 @@ const WIDGET_CALLBACKS = {
         resize_cb: ["RESIZE_CB", CB_KIND.INT2],
         show: ["SHOW_CB", CB_KIND.INT],
         show_cb: ["SHOW_CB", CB_KIND.INT],
+        appearancechange: ["APPEARANCECHANGED_CB", CB_KIND.INT],
+        appearancechanged: ["APPEARANCECHANGED_CB", CB_KIND.INT],
+        appearancechanged_cb: ["APPEARANCECHANGED_CB", CB_KIND.INT],
     },
     timer: {
         tick: ["ACTION_CB", CB_KIND.VOID],
@@ -98,6 +130,9 @@ const WIDGET_CALLBACKS = {
         ...COMMON_CALLBACKS,
         show: ["SHOW_CB", CB_KIND.INT],
         show_cb: ["SHOW_CB", CB_KIND.INT],
+        appearancechange: ["APPEARANCECHANGED_CB", CB_KIND.INT],
+        appearancechanged: ["APPEARANCECHANGED_CB", CB_KIND.INT],
+        appearancechanged_cb: ["APPEARANCECHANGED_CB", CB_KIND.INT],
     },
     link: {
         ...COMMON_CALLBACKS,
@@ -193,6 +228,8 @@ const WIDGET_CALLBACKS = {
         dismiss: ["DISMISS_CB", CB_KIND.INT],
         dismiss_cb: ["DISMISS_CB", CB_KIND.INT],
     },
+    canvas: CANVAS_CALLBACKS,
+    surface: CANVAS_CALLBACKS,
 };
 
 const state = {
@@ -210,6 +247,8 @@ const state = {
     source: null,
     resolve: null,
     signalHandlers: null,
+    teardownHooks: new Set(),
+    appearanceHooks: new Set(),
 };
 
 function handleKey(handle) {
@@ -229,8 +268,29 @@ function resolveCallback(kind, prop) {
     return entry;
 }
 
-function buildEvent(target, callbackName, arg1, arg2) {
-    const ev = { target, callback: callbackName, arg1, arg2 };
+function unpackModifiers(mask, ev) {
+    ev.shift = (mask & MOD_MASK.SHIFT) !== 0;
+    ev.ctrl = (mask & MOD_MASK.CTRL) !== 0;
+    ev.alt = (mask & MOD_MASK.ALT) !== 0;
+    ev.meta = (mask & MOD_MASK.META) !== 0;
+    ev.doubleClick = (mask & MOD_MASK.DOUBLE) !== 0;
+    ev.buttons =
+        ((mask & MOD_MASK.BTN1) ? 1 : 0) |
+        ((mask & MOD_MASK.BTN2) ? 2 : 0) |
+        ((mask & MOD_MASK.BTN3) ? 4 : 0);
+}
+
+function decodeButtonCode(raw) {
+    if (raw === 49) return 1; // '1'
+    if (raw === 50) return 2; // '2'
+    if (raw === 51) return 3; // '3'
+    if (raw === 52) return 4; // '4'
+    if (raw === 53) return 5; // '5'
+    return raw;
+}
+
+function buildEvent(target, callbackName, arg1, arg2, arg3, arg4) {
+    const ev = { target, callback: callbackName, arg1, arg2, arg3, arg4 };
     if (callbackName === "ACTION" && target && target.kind === "toggle") {
         ev.checked = arg1 !== 0;
     } else if (callbackName === "ACTION" && target && target.kind === "list") {
@@ -289,13 +349,30 @@ function buildEvent(target, callbackName, arg1, arg2) {
         ev.doubleClick = ((arg2 >> 16) & 0xffff) !== 0;
     } else if (callbackName === "NOTIFY_CB" || callbackName === "DISMISS_CB") {
         ev.actionIndex = arg1;
+    } else if (callbackName === "APPEARANCECHANGED_CB") {
+        ev.dark = arg1 !== 0;
+    } else if (callbackName === "BUTTON_CB") {
+        ev.x = arg1;
+        ev.y = arg2;
+        ev.button = decodeButtonCode(arg3 & 0xff);
+        ev.pressed = ((arg3 >> 8) & 1) !== 0;
+        unpackModifiers(arg4, ev);
+    } else if (callbackName === "MOTION_CB") {
+        ev.x = arg1;
+        ev.y = arg2;
+        unpackModifiers(arg3, ev);
+    } else if (callbackName === "WHEEL_CB") {
+        ev.x = arg1;
+        ev.y = arg2;
+        ev.delta = arg3 / 1000;
+        unpackModifiers(arg4, ev);
     }
     return ev;
 }
 
-function handleDispatchedEvent(targetPtr, callbackName, msgId, arg1, arg2) {
+function handleDispatchedEvent(targetPtr, callbackName, msgId, arg1, arg2, arg3, arg4) {
     const target = targetPtr ? state.byHandle.get(handleKey(targetPtr)) || null : null;
-    const ev = buildEvent(target, callbackName, arg1, arg2);
+    const ev = buildEvent(target, callbackName, arg1, arg2, arg3, arg4);
     let result;
 
     // Keep inDispatch true for the entire ffi.Callback frame so any quit() call (including
@@ -318,6 +395,16 @@ function handleDispatchedEvent(targetPtr, callbackName, msgId, arg1, arg2) {
             });
         }
 
+        if (callbackName === "APPEARANCECHANGED_CB") {
+            for (const hook of Array.from(state.appearanceHooks)) {
+                try {
+                    hook(ev.dark);
+                } catch {
+                    // Isolate theme hook errors.
+                }
+            }
+        }
+
         if (callbackName === "CLOSE_CB") {
             const vetoed = result === false || result === constants.IUP_IGNORE;
             if (!vetoed) {
@@ -337,10 +424,13 @@ function handleDispatchedEvent(targetPtr, callbackName, msgId, arg1, arg2) {
 function ensureDispatcher() {
     if (state.dispatchCallback) return;
     const callback = new ffi.Callback(
-        (targetPtr, callbackName, msgId, arg1, arg2) => {
-            handleDispatchedEvent(targetPtr, callbackName, msgId, arg1, arg2);
+        (targetPtr, callbackName, msgId, arg1, arg2, arg3, arg4) => {
+            handleDispatchedEvent(targetPtr, callbackName, msgId, arg1, arg2, arg3, arg4);
         },
-        { args: [IH, ffi.cstring, ffi.i32, ffi.i32, ffi.i32], ret: ffi.voidType },
+        {
+            args: [IH, ffi.cstring, ffi.i32, ffi.i32, ffi.i32, ffi.i32, ffi.i32],
+            ret: ffi.voidType,
+        },
     );
     state.dispatchCallback = callback;
     symbols.gui_dispatch(callback.ptr);
@@ -362,6 +452,22 @@ function registerDefaultClose(el) {
     symbols.gui_on(el.handle, "CLOSE_CB", CB_KIND.CLOSE, 0);
 }
 
+function registerDefaultAppearance(el) {
+    ensureDispatcher();
+    // Sentinel msgId 0 refreshes gui.theme on OS Light/Dark transitions.
+    symbols.gui_on(el.handle, "APPEARANCECHANGED_CB", CB_KIND.INT, 0);
+}
+
+function addTeardownHook(fn) {
+    state.teardownHooks.add(fn);
+    return () => state.teardownHooks.delete(fn);
+}
+
+function addAppearanceHook(fn) {
+    state.appearanceHooks.add(fn);
+    return () => state.appearanceHooks.delete(fn);
+}
+
 function attachEvent(el, prop, handler) {
     const [iupName, cbKind] = resolveCallback(el.kind, prop);
 
@@ -375,6 +481,8 @@ function attachEvent(el, prop, handler) {
     if (handler === null || handler === undefined) {
         if (el.kind === "dialog" && iupName === "CLOSE_CB") {
             registerDefaultClose(el);
+        } else if (el.kind === "dialog" && iupName === "APPEARANCECHANGED_CB") {
+            registerDefaultAppearance(el);
         } else {
             symbols.gui_off(el.handle, iupName);
         }
@@ -457,6 +565,13 @@ function teardown() {
     state.messages.clear();
     state.nextClosureId = -1;
 
+    for (const hook of Array.from(state.teardownHooks)) {
+        try {
+            hook();
+        } catch {
+            // Isolate cleanup errors.
+        }
+    }
     if (state.dispatchCallback) {
         symbols.gui_dispatch(null);
         state.dispatchCallback.close();
@@ -534,6 +649,9 @@ module.exports = {
     quit,
     setDispatch,
     registerDefaultClose,
+    registerDefaultAppearance,
+    addTeardownHook,
+    addAppearanceHook,
     attachEvent,
     detachEvent,
     forgetElement,

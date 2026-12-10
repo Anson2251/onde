@@ -21,6 +21,10 @@ const {
 } = require("./lib/enums");
 const { open, close, run, quit, setDispatch } = require("./lib/events");
 const widgets = require("./lib/widgets");
+const { canvas } = require("./lib/canvas");
+const { surface } = require("./lib/surface");
+const { styleSheet, reactiveStyle } = require("./lib/css");
+const { theme } = require("./lib/theme");
 const { h, mount, app } = require("./lib/declarative");
 const { factory } = require("./lib/factory");
 
@@ -118,6 +122,13 @@ module.exports = {
     dial: widgets.dial,
     colorBar: widgets.colorBar,
     colorBrowser: widgets.colorBrowser,
+    canvas,
+    surface,
+
+    // Theme & CSS subset styling (ADR-0018)
+    theme,
+    styleSheet,
+    reactiveStyle,
 
     // Menus & predefined dialogs
     menu: widgets.menu,

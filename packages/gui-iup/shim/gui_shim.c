@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "iup.h"
+#include "iupdraw.h"
 #include "gui_shim.h"
 
 #define GUI_INITIAL_ENTRIES 128
@@ -31,6 +32,8 @@ typedef struct {
     int32_t msg;
     int32_t arg1;
     int32_t arg2;
+    int32_t arg3;
+    int32_t arg4;
     double queued_at;
     int32_t dropped;
 } GuiPending;
@@ -119,14 +122,49 @@ static int gui_entries_grow(void)
     return 1;
 }
 
+static int32_t gui_pack_status(const char* s)
+{
+    if (!s || strlen(s) < 8)
+        return 0;
+    int32_t mask = 0;
+    if (iup_isshift(s)) mask |= GUI_MOD_SHIFT;
+    if (iup_iscontrol(s)) mask |= GUI_MOD_CTRL;
+    if (iup_isalt(s)) mask |= GUI_MOD_ALT;
+    if (iup_issys(s)) mask |= GUI_MOD_META;
+    if (iup_isdouble(s)) mask |= GUI_MOD_DOUBLE;
+    if (iup_isbutton1(s)) mask |= GUI_MOD_BTN1;
+    if (iup_isbutton2(s)) mask |= GUI_MOD_BTN2;
+    if (iup_isbutton3(s)) mask |= GUI_MOD_BTN3;
+    return mask;
+}
+
 static void gui_enqueue(
     Ihandle* target,
     const char* callback,
     int32_t msg,
     int32_t arg1,
-    int32_t arg2
+    int32_t arg2,
+    int32_t arg3,
+    int32_t arg4
 )
 {
+    /* Coalesce consecutive MOTION_CB events for the same target at the ring tail. */
+    if (g_pending_count > 0 && strcmp(callback, "MOTION_CB") == 0)
+    {
+        size_t last_idx = (g_tail + GUI_QUEUE_CAP - 1) % GUI_QUEUE_CAP;
+        GuiPending* last = &g_pending[last_idx];
+        if (!last->dropped && last->target == (void*)target &&
+            strcmp(last->callback, "MOTION_CB") == 0)
+        {
+            last->arg1 = arg1;
+            last->arg2 = arg2;
+            last->arg3 = arg3;
+            last->arg4 = arg4;
+            last->queued_at = gui_os_now_ms();
+            return;
+        }
+    }
+
     if (g_pending_count >= GUI_QUEUE_CAP)
     {
         /* Ring full: drop oldest item to preserve recent user events. */
@@ -142,12 +180,35 @@ static void gui_enqueue(
     slot->msg = msg;
     slot->arg1 = arg1;
     slot->arg2 = arg2;
+    slot->arg3 = arg3;
+    slot->arg4 = arg4;
     slot->queued_at = gui_os_now_ms();
     slot->dropped = 0;
     strncpy(slot->callback, callback, GUI_NAME_MAX - 1);
     slot->callback[GUI_NAME_MAX - 1] = '\0';
 
     gui_signal_now();
+}
+
+static int gui_offer4(
+    Ihandle* element,
+    const char* callback,
+    int32_t arg1,
+    int32_t arg2,
+    int32_t arg3,
+    int32_t arg4,
+    int fallback
+)
+{
+    GuiEntry* entry = gui_find(element, callback);
+    if (entry)
+        gui_enqueue(element, entry->callback, entry->msg, arg1, arg2, arg3, arg4);
+    if (gui_debug_enabled())
+    {
+        fprintf(stderr, "[trampoline] t=%.1f %s queued=%d\n",
+                gui_os_now_ms(), callback, (int)g_pending_count);
+    }
+    return fallback;
 }
 
 static int gui_offer(
@@ -158,15 +219,7 @@ static int gui_offer(
     int fallback
 )
 {
-    GuiEntry* entry = gui_find(element, callback);
-    if (entry)
-        gui_enqueue(element, entry->callback, entry->msg, arg1, arg2);
-    if (gui_debug_enabled())
-    {
-        fprintf(stderr, "[trampoline] t=%.1f %s queued=%d\n",
-                gui_os_now_ms(), callback, (int)g_pending_count);
-    }
-    return fallback;
+    return gui_offer4(element, callback, arg1, arg2, 0, 0, fallback);
 }
 
 /* --- Typed trampolines per (callback name, C arity) --- */
@@ -247,6 +300,36 @@ GUI_TRAMPOLINE_VOID(gui_trampoline_cancel_cb, "CANCEL_CB")
 GUI_TRAMPOLINE_INT3(gui_trampoline_trayclick_cb, "TRAYCLICK_CB")
 GUI_TRAMPOLINE_INT(gui_trampoline_notify_cb, "NOTIFY_CB")
 GUI_TRAMPOLINE_INT(gui_trampoline_dismiss_cb, "DISMISS_CB")
+GUI_TRAMPOLINE_INT(gui_trampoline_appearancechanged_cb, "APPEARANCECHANGED_CB")
+GUI_TRAMPOLINE_VOID(gui_trampoline_enterwindow_cb, "ENTERWINDOW_CB")
+GUI_TRAMPOLINE_VOID(gui_trampoline_leavewindow_cb, "LEAVEWINDOW_CB")
+GUI_TRAMPOLINE_VOID(gui_trampoline_getfocus_cb, "GETFOCUS_CB")
+GUI_TRAMPOLINE_VOID(gui_trampoline_killfocus_cb, "KILLFOCUS_CB")
+GUI_TRAMPOLINE_VOID(gui_trampoline_map_cb, "MAP_CB")
+
+static int gui_trampoline_button_cb(
+    Ihandle* ih,
+    int button,
+    int pressed,
+    int x,
+    int y,
+    char* status
+)
+{
+    int32_t packed = (int32_t)((button & 0xFF) | ((pressed ? 1 : 0) << 8));
+    return gui_offer4(ih, "BUTTON_CB", (int32_t)x, (int32_t)y, packed, gui_pack_status(status), IUP_DEFAULT);
+}
+
+static int gui_trampoline_motion_cb(Ihandle* ih, int x, int y, char* status)
+{
+    return gui_offer4(ih, "MOTION_CB", (int32_t)x, (int32_t)y, gui_pack_status(status), 0, IUP_DEFAULT);
+}
+
+static int gui_trampoline_wheel_cb(Ihandle* ih, float delta, int x, int y, char* status)
+{
+    int32_t milli = (int32_t)(delta * 1000.0f);
+    return gui_offer4(ih, "WHEEL_CB", (int32_t)x, (int32_t)y, milli, gui_pack_status(status), IUP_DEFAULT);
+}
 
 #define GUI_ICALLBACK(fn) ((Icallback)(void (*)(void))(fn))
 
@@ -328,6 +411,24 @@ static Icallback gui_select_trampoline(const char* callback, int32_t kind)
         return GUI_ICALLBACK(gui_trampoline_notify_cb);
     if (strcmp(callback, "DISMISS_CB") == 0 && kind == GUI_CB_INT)
         return GUI_ICALLBACK(gui_trampoline_dismiss_cb);
+    if (strcmp(callback, "APPEARANCECHANGED_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_appearancechanged_cb);
+    if (strcmp(callback, "ENTERWINDOW_CB") == 0 && kind == GUI_CB_VOID)
+        return GUI_ICALLBACK(gui_trampoline_enterwindow_cb);
+    if (strcmp(callback, "LEAVEWINDOW_CB") == 0 && kind == GUI_CB_VOID)
+        return GUI_ICALLBACK(gui_trampoline_leavewindow_cb);
+    if (strcmp(callback, "GETFOCUS_CB") == 0 && kind == GUI_CB_VOID)
+        return GUI_ICALLBACK(gui_trampoline_getfocus_cb);
+    if (strcmp(callback, "KILLFOCUS_CB") == 0 && kind == GUI_CB_VOID)
+        return GUI_ICALLBACK(gui_trampoline_killfocus_cb);
+    if (strcmp(callback, "MAP_CB") == 0 && kind == GUI_CB_VOID)
+        return GUI_ICALLBACK(gui_trampoline_map_cb);
+    if (strcmp(callback, "BUTTON_CB") == 0 && kind == GUI_CB_BUTTON)
+        return GUI_ICALLBACK(gui_trampoline_button_cb);
+    if (strcmp(callback, "MOTION_CB") == 0 && kind == GUI_CB_MOTION)
+        return GUI_ICALLBACK(gui_trampoline_motion_cb);
+    if (strcmp(callback, "WHEEL_CB") == 0 && kind == GUI_CB_WHEEL)
+        return GUI_ICALLBACK(gui_trampoline_wheel_cb);
     return NULL;
 }
 
@@ -491,7 +592,15 @@ int32_t gui_drain(int32_t budget)
         delivered += 1;
         GuiDispatch dispatch = g_dispatch;
         if (dispatch)
-            dispatch(pending.target, pending.callback, pending.msg, pending.arg1, pending.arg2);
+            dispatch(
+                pending.target,
+                pending.callback,
+                pending.msg,
+                pending.arg1,
+                pending.arg2,
+                pending.arg3,
+                pending.arg4
+            );
     }
 
     if (g_pending_count > 0)
@@ -517,4 +626,107 @@ void gui_latency_reset(void)
     g_latency_sum = 0.0;
     g_latency_min = 1.0e9;
     g_latency_max = 0.0;
+}
+
+/* --- 2D Canvas draw helpers (ADR-0018) --- */
+
+#define GUI_MAX_GRADIENT_STOPS 32
+#define GUI_COLOR_BUF_SIZE 1024
+
+static int32_t gui_split_packed_colors(
+    const char* packed,
+    int32_t max_count,
+    char* scratch,
+    size_t scratch_size,
+    const char** out_ptrs
+)
+{
+    if (!packed || max_count <= 0)
+        return 0;
+    if (max_count > GUI_MAX_GRADIENT_STOPS)
+        max_count = GUI_MAX_GRADIENT_STOPS;
+
+    size_t len = strlen(packed);
+    if (len >= scratch_size)
+        len = scratch_size - 1;
+    memcpy(scratch, packed, len);
+    scratch[len] = '\0';
+
+    int32_t n = 0;
+    char* p = scratch;
+    while (n < max_count && *p != '\0')
+    {
+        out_ptrs[n++] = p;
+        char* nl = strchr(p, '\n');
+        if (!nl)
+            break;
+        *nl = '\0';
+        p = nl + 1;
+    }
+    return n;
+}
+
+void gui_draw_linear_gradient_stops(
+    void* ih,
+    int32_t x1,
+    int32_t y1,
+    int32_t x2,
+    int32_t y2,
+    double angle,
+    const char* packed_colors,
+    const float* offsets,
+    int32_t count
+)
+{
+    if (!ih || !packed_colors || !offsets || count < 2)
+        return;
+    char scratch[GUI_COLOR_BUF_SIZE];
+    const char* ptrs[GUI_MAX_GRADIENT_STOPS];
+    int32_t n = gui_split_packed_colors(packed_colors, count, scratch, sizeof(scratch), ptrs);
+    if (n < 2)
+        return;
+    IupDrawLinearGradientStops((Ihandle*)ih, (int)x1, (int)y1, (int)x2, (int)y2, angle, ptrs, offsets, (int)n);
+}
+
+void gui_draw_radial_gradient_stops(
+    void* ih,
+    int32_t cx,
+    int32_t cy,
+    int32_t radius,
+    const char* packed_colors,
+    const float* offsets,
+    int32_t count
+)
+{
+    if (!ih || !packed_colors || !offsets || count < 2 || radius <= 0)
+        return;
+    char scratch[GUI_COLOR_BUF_SIZE];
+    const char* ptrs[GUI_MAX_GRADIENT_STOPS];
+    int32_t n = gui_split_packed_colors(packed_colors, count, scratch, sizeof(scratch), ptrs);
+    if (n < 2)
+        return;
+    IupDrawRadialGradientStops((Ihandle*)ih, (int)cx, (int)cy, (int)radius, ptrs, offsets, (int)n);
+}
+
+void gui_draw_rgba(
+    void* ih,
+    int32_t x,
+    int32_t y,
+    int32_t w,
+    int32_t h,
+    const uint8_t* pixels,
+    int32_t img_w,
+    int32_t img_h
+)
+{
+    if (!ih || !pixels || img_w <= 0 || img_h <= 0 || w <= 0 || h <= 0)
+        return;
+    Ihandle* img = IupImageRGBA((int)img_w, (int)img_h, (const unsigned char*)pixels);
+    if (!img)
+        return;
+    static const char* kScratchName = "__ONDE_GUI_RGBA_SCRATCH__";
+    IupSetHandle(kScratchName, img);
+    IupDrawImage((Ihandle*)ih, kScratchName, (int)x, (int)y, (int)w, (int)h);
+    IupSetHandle(kScratchName, NULL);
+    IupDestroy(img);
 }

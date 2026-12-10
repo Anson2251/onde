@@ -7,8 +7,8 @@
 - **Specifier:** `require("gui-iup")`, `require("@onde/gui-iup")`, or `require("onde:plugin/@onde/gui-iup")` (and ESM `import`)
 - **Package format:** `onde-plugin/1` (`.tar.zst` archive installed via `tuckbox plugin`)
 - **Permission gate:** `--allow-ffi` + `--allow-fs-read=<project>` when running with `--permission`
-- **Design record:** [ADR-0017](adr/0017-gui-plugin.md) · [gui-plugin-plan.md](gui-plugin-plan.md)
-- **Widget reference:** [docs/gui-widgets.md](gui-widgets.md) (all 48 widgets, props, enums, events, and examples)
+- **Design records:** [ADR-0017](adr/0017-gui-plugin.md) · [gui-plugin-plan.md](gui-plugin-plan.md) · [ADR-0018](adr/0018-gui-canvas-and-surface.md) · [gui-surface-spec.md](gui-surface-spec.md)
+- **Widget reference:** [docs/gui-widgets.md](gui-widgets.md) (all 50 widgets, props, enums, events, CSS-styled `surface`, and examples)
 - **Beginner tutorial:** [docs/gui-guide.md](gui-guide.md) (step-by-step introduction to MVU and `gui.factory`) · [examples/gui-todo/](../examples/gui-todo/README.md)
 
 ## Platform Status

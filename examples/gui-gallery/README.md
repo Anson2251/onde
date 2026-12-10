@@ -1,6 +1,6 @@
 # gui-gallery
 
-Interactive **Widget Gallery** showcasing all 48 native widgets in **`@onde/gui-iup`**, organized by category inside `h.tabs`:
+Interactive **Widget Gallery** showcasing all 50 native widgets in **`@onde/gui-iup`** (48 standard IUP widgets + `canvas` & CSS-styled `surface`), organized by category inside `h.tabs`:
 
 1. **Basics & Inputs** ([tabs/basics.js](./tabs/basics.js)) — `label`, `button`, `text` (single, password, readonly, multiline), `toggle`, `radio`, `link`, `separator`
 2. **Lists & Ranges** ([tabs/lists.js](./tabs/lists.js)) — `list` (dropdown & listbox), `progress` (determinate & marquee), `slider`, `dial`, `datePick`, `calendar`
@@ -8,6 +8,7 @@ Interactive **Widget Gallery** showcasing all 48 native widgets in **`@onde/gui-
 4. **Colors** ([tabs/colors.js](./tabs/colors.js)) — `colorBar`, `colorBrowser`, and live `backgroundBox` color swatch
 5. **Layouts** ([tabs/layouts.js](./tabs/layouts.js)) — `grid`, `zbox` (card deck), `expander`, `multiBox`, `split`, `frame`, `scroll`, `sbox`, `cbox`, `detachBox`, `fill`, `space`
 6. **Dialogs & System** ([tabs/system.js](./tabs/system.js)) — `fileDialog`, `messageDialog`, `colorDialog`, `fontDialog`, `progressDialog`, `popover`, `clipboard`, `notify`, `timer`, plus a top-level `menu` / `submenu` / `item` / `menuSeparator` bar in [app.js](./app.js)
+7. **Canvas & Surface** ([tabs/surface.js](./tabs/surface.js)) — `canvas`, `surface`, GTK-style `#name`/`.class` CSS via `gui.theme.addCss`, live `--sys-*` Light/Dark theme switching, `gui.reactiveStyle` Proxy, SVG icons, and custom `onPaint` controls (switch & sparkline)
 
 ## Setup & Run (macOS)
 

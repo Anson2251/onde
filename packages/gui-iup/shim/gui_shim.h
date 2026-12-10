@@ -34,8 +34,21 @@ typedef enum {
     GUI_CB_STR = 6,         /* int (Ihandle*, char*) */
     GUI_CB_INT2_STR = 7,    /* int (Ihandle*, int, int, char*) */
     GUI_CB_INT3 = 8,        /* int (Ihandle*, int, int, int) */
-    GUI_CB_PTR_INT2 = 9     /* int (Ihandle*, Ihandle*, int, int) */
+    GUI_CB_PTR_INT2 = 9,    /* int (Ihandle*, Ihandle*, int, int) */
+    GUI_CB_BUTTON = 10,     /* int (Ihandle*, int btn, int pressed, int x, int y, char* status) */
+    GUI_CB_MOTION = 11,     /* int (Ihandle*, int x, int y, char* status) */
+    GUI_CB_WHEEL = 12       /* int (Ihandle*, float delta, int x, int y, char* status) */
 } GuiCallbackKind;
+
+/* Modifier/button bitmask packed from IUP's status string (ADR-0018). */
+#define GUI_MOD_SHIFT  (1 << 0)
+#define GUI_MOD_CTRL   (1 << 1)
+#define GUI_MOD_ALT    (1 << 2)
+#define GUI_MOD_META   (1 << 3)
+#define GUI_MOD_DOUBLE (1 << 4)
+#define GUI_MOD_BTN1   (1 << 5)
+#define GUI_MOD_BTN2   (1 << 6)
+#define GUI_MOD_BTN3   (1 << 7)
 
 /* Single JS dispatcher callback invoked exclusively during gui_drain(). */
 typedef void (*GuiDispatch)(
@@ -43,7 +56,9 @@ typedef void (*GuiDispatch)(
     const char* callback,
     int32_t msg,
     int32_t arg1,
-    int32_t arg2
+    int32_t arg2,
+    int32_t arg3,
+    int32_t arg4
 );
 
 /* Lifecycle */
@@ -60,6 +75,38 @@ ONDE_GUI_EXPORT void gui_forget(void* element);
 ONDE_GUI_EXPORT int32_t gui_wait_until(int32_t ms, intptr_t waker, intptr_t signal);
 ONDE_GUI_EXPORT int32_t gui_drain(int32_t budget);
 ONDE_GUI_EXPORT int32_t gui_queue_count(void);
+
+/* 2D Canvas draw helpers (ADR-0018) */
+ONDE_GUI_EXPORT void gui_draw_linear_gradient_stops(
+    void* ih,
+    int32_t x1,
+    int32_t y1,
+    int32_t x2,
+    int32_t y2,
+    double angle,
+    const char* packed_colors,
+    const float* offsets,
+    int32_t count
+);
+ONDE_GUI_EXPORT void gui_draw_radial_gradient_stops(
+    void* ih,
+    int32_t cx,
+    int32_t cy,
+    int32_t radius,
+    const char* packed_colors,
+    const float* offsets,
+    int32_t count
+);
+ONDE_GUI_EXPORT void gui_draw_rgba(
+    void* ih,
+    int32_t x,
+    int32_t y,
+    int32_t w,
+    int32_t h,
+    const uint8_t* pixels,
+    int32_t img_w,
+    int32_t img_h
+);
 
 /* Diagnostics */
 ONDE_GUI_EXPORT const char* gui_latency(void);

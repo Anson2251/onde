@@ -26,6 +26,7 @@ const {
     handleKey,
     open,
     registerDefaultClose,
+    registerDefaultAppearance,
     attachEvent,
     detachEvent,
     forgetElement,
@@ -37,6 +38,7 @@ const IS_DARWIN = process.platform === "darwin";
 // Unknown property writes throw TypeError; use el.set(attr, value) for raw IUP attributes.
 const TYPED_PROPS = {
     // String / numeric attributes
+    name: { attr: "NAME" },
     title: { attr: "TITLE" },
     text: { attr: "TITLE" },
     value: { attr: "VALUE" },
@@ -453,6 +455,8 @@ class Element {
         this.destroyed = false;
         this.closureIds = new Map(); // IUP callback name -> minted negative id
         this.styles = new Map();
+        this._raw = this;
+        this._destroyHooks = [];
         this.explicitMinSize = null;
         this.explicitMaxSize = null;
         this.allowShrink = false;
@@ -568,6 +572,14 @@ class Element {
     destroy() {
         if (this.destroyed) return;
         this.destroyed = true;
+        for (let i = this._destroyHooks.length - 1; i >= 0; i--) {
+            try {
+                this._destroyHooks[i]();
+            } catch {
+                // Isolate hook cleanup errors.
+            }
+        }
+        this._destroyHooks.length = 0;
         forgetElement(this);
         const key = handleKey(this.handle);
         const mapped = state.byHandle.get(key);
@@ -621,20 +633,21 @@ function ensureElement(value, label) {
     return unwrapElement(value, label);
 }
 
-function varargsChildren(children, constructorName, allowEmpty = false) {
-    if (!Array.isArray(children)) {
+function createContainerHandle(ctor, children, constructorName) {
+    const list = children || [];
+    if (!Array.isArray(list)) {
         throw new TypeError(`${constructorName} requires an array of child elements`);
     }
-    if (children.length === 0) {
-        if (allowEmpty) return [null];
-        throw new Error(`${constructorName} needs at least one child`);
-    }
     const handles = [];
-    for (const child of children) {
+    for (const child of list) {
         handles.push(unwrapElement(child, `${constructorName} children`).handle);
     }
-    handles.push(null);
-    return handles;
+    const container = ctor(null);
+    if (container === null) return null;
+    for (const ch of handles) {
+        symbols.IupAppend(container, ch);
+    }
+    return container;
 }
 
 function applyCommonOptions(el, opts) {
@@ -667,20 +680,14 @@ function applyBoxOptions(el, opts) {
 
 function vbox(children, options) {
     open();
-    const el = wrapElement(
-        symbols.IupVbox(...varargsChildren(children || [], "vbox", true)),
-        "vbox",
-    );
+    const el = wrapElement(createContainerHandle(symbols.IupVbox, children, "vbox"), "vbox");
     applyBoxOptions(el, options);
     return el;
 }
 
 function hbox(children, options) {
     open();
-    const el = wrapElement(
-        symbols.IupHbox(...varargsChildren(children || [], "hbox", true)),
-        "hbox",
-    );
+    const el = wrapElement(createContainerHandle(symbols.IupHbox, children, "hbox"), "hbox");
     applyBoxOptions(el, options);
     return el;
 }
@@ -688,10 +695,7 @@ function hbox(children, options) {
 function grid(children, options) {
     open();
     const opts = options || {};
-    const el = wrapElement(
-        symbols.IupGridBox(...varargsChildren(children || [], "grid", true)),
-        "grid",
-    );
+    const el = wrapElement(createContainerHandle(symbols.IupGridBox, children, "grid"), "grid");
     applyBoxOptions(el, opts);
     if (opts.numdiv !== undefined) setTypedProperty(el, "numdiv", opts.numdiv);
     if (opts.columns !== undefined) setTypedProperty(el, "columns", opts.columns);
@@ -727,8 +731,12 @@ function dialog(options) {
     if (opts.topmost !== undefined) setTypedProperty(el, "topmost", opts.topmost);
     if (opts.menu !== undefined) setTypedProperty(el, "menu", opts.menu);
     registerDefaultClose(el);
+    registerDefaultAppearance(el);
     if (opts.onClose !== undefined) attachEvent(el, "close", opts.onClose);
     if (opts.onResize !== undefined) attachEvent(el, "resize", opts.onResize);
+    if (opts.onAppearanceChange !== undefined) {
+        attachEvent(el, "appearancechange", opts.onAppearanceChange);
+    }
     state.dialogs.add(el);
     return el;
 }
@@ -755,10 +763,7 @@ function scroll(child, options) {
 function tabs(children, options) {
     open();
     const opts = options || {};
-    const el = wrapElement(
-        symbols.IupTabs(...varargsChildren(children || [], "tabs", true)),
-        "tabs",
-    );
+    const el = wrapElement(createContainerHandle(symbols.IupTabs, children, "tabs"), "tabs");
     applyCommonOptions(el, opts);
     if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
     if (opts.onTabChange !== undefined) attachEvent(el, "tabchange", opts.onTabChange);
@@ -792,10 +797,7 @@ function space(options) {
 function zbox(children, options) {
     open();
     const opts = options || {};
-    const el = wrapElement(
-        symbols.IupZbox(...varargsChildren(children || [], "zbox", true)),
-        "zbox",
-    );
+    const el = wrapElement(createContainerHandle(symbols.IupZbox, children, "zbox"), "zbox");
     applyCommonOptions(el, opts);
     if (opts.valuePos !== undefined) setTypedProperty(el, "valuePos", opts.valuePos);
     if (opts.value !== undefined) setTypedProperty(el, "value", opts.value);
@@ -830,7 +832,7 @@ function multiBox(children, options) {
     open();
     const opts = options || {};
     const el = wrapElement(
-        symbols.IupMultiBox(...varargsChildren(children || [], "multiBox", true)),
+        createContainerHandle(symbols.IupMultiBox, children, "multiBox"),
         "multiBox",
     );
     applyCommonOptions(el, opts);
@@ -843,10 +845,7 @@ function multiBox(children, options) {
 
 function cbox(children, options) {
     open();
-    const el = wrapElement(
-        symbols.IupCbox(...varargsChildren(children || [], "cbox", true)),
-        "cbox",
-    );
+    const el = wrapElement(createContainerHandle(symbols.IupCbox, children, "cbox"), "cbox");
     applyCommonOptions(el, options);
     return el;
 }
@@ -1152,7 +1151,7 @@ function colorBrowser(options) {
 
 function menu(children) {
     open();
-    return wrapElement(symbols.IupMenu(...varargsChildren(children || [], "menu", true)), "menu");
+    return wrapElement(createContainerHandle(symbols.IupMenu, children, "menu"), "menu");
 }
 
 function submenu(title, child) {
@@ -1285,7 +1284,9 @@ function notify(options) {
 module.exports = {
     Element,
     TYPED_PROPS,
+    wrapElement,
     unwrapElement,
+    applyCommonOptions,
     applyAutoMinSize,
     setAttribute,
     getAttribute,
