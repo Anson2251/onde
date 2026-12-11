@@ -139,6 +139,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "26"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - name: build tuckbox for the plugin E2E suite
+        # `test/plugins` drives `tuckbox plugin ...` on the runtime, so the suite needs the
+        # compiled CLI. The tuckbox job builds it for its own tests; this job needs its own copy.
+        working-directory: tuckbox
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
       - name: download the SDK bundle
         uses: actions/download-artifact@v4
         with:
