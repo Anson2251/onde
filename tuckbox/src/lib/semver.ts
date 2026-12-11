@@ -1,7 +1,7 @@
 /**
  * A semver implementation for the ranges npm packages actually publish.
  *
- * Filled in by the semver workstream; see `docs/tuckbox.md` §3. Pure: no `fs`, no `process`.
+ * Filled in by the semver workstream; see `docs/plans/tuckbox-plan.md` §3. Pure: no `fs`, no `process`.
  *
  * Deliberate differences from npm's own `semver`:
  *

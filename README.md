@@ -363,7 +363,7 @@ compiler (`gcc`, `clang`, `zig cc`, `cl`) — a non-host target is never compile
 `cc` by default. `--print-command` prints the link line instead of running it, and `--packager
 wrappe` stages the same bundle for a self-extracting binary when there is no C toolchain at all.
 The payload format, the cell matrix and the parts still open are in
-[docs/guides/standalone-build.md](docs/guides/standalone-build.md).
+[docs/plans/standalone-build-plan.md](docs/plans/standalone-build-plan.md).
 
 ## Milestones
 

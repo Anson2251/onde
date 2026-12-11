@@ -5,7 +5,7 @@ says *what* ships; this page says where it lives, what the engine owns versus th
 number each exit criterion is measured by, and what is deliberately left out. Three documents are
 inputs rather than restatements: [m4-plan.md §8](m4-plan.md#84-performance-fixes-landed-while-closing-m4)
 for the network ceiling M4 handed forward, [stdlib-consolidation-plan.md](stdlib-consolidation-plan.md),
-whose A0–B2 phases already landed, and [standalone-build.md](../guides/standalone-build.md), which owns the
+whose A0–B2 phases already landed, and [standalone-build-plan.md](standalone-build-plan.md), which owns the
 payload that shares M7's emitter and stamp.
 
 Status: **accepted 2026-11-24. WP0 has not started.** §12 stays empty until the milestone closes,

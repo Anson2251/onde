@@ -1,183 +1,333 @@
-# Tuckbox — a package installer that runs on onde
+# Tuckbox: install packages and plugins
 
-Tuckbox is a small npm. It reads a `package.json`, resolves the dependency graph against the public
-npm registry, and writes a `node_modules` tree that Node and onde both resolve correctly.
+Tuckbox is the package and plugin manager for `onde` projects. It reads a `package.json`, resolves
+ranges against the npm registry, and writes a `node_modules` tree that Node and `onde` both resolve.
+It also installs and verifies local `.tar.zst` plugin archives.
 
-It exists for two reasons. First, it is the honest test of where onde stands: every byte it runs
-is `require`, `fs`, `https`, `zlib`, `path` and `process`. Second, it is the tool that proves a
-CLI shaped like this does not need a 40 MB resident floor to install a package.
+The CLI is JavaScript. It runs on `onde` and on Node, and both produce the same output.
 
-It is deliberately not npm: no lifecycle scripts, no `bin` links, no peer-dependency
-auto-installation, no native builds, no `optionalDependencies` install, no publishing, no
-workspaces. A package that needs any of those is out of scope and fails loudly rather than
-half-working.
+The two halves are independent:
 
-## 1. What it writes
+- `tuckbox install` and its companions manage npm packages.
+- `tuckbox plugin` manages `onde` plugins.
 
-```
-<project>/
-  package.json
-  tuckbox.lock.json          # v1, committed
-  node_modules/
-    ms/                      # a real directory of hardlinks, not a symlink
-    debug/
-      node_modules/ms/       # nested only when the root copy cannot be reused
-  .tuckbox/
-    store/<sha512-hex>/      # unpacked package contents, one directory per tarball
-    cache/                   # downloaded tarballs, so a retry costs nothing
-```
+## Run tuckbox
 
-Three decisions worth stating:
-
-**`node_modules` is kept, not replaced by a store.** Onde's resolver (like Node's) walks
-`node_modules` upward and canonicalizes real paths, so the installed tree has to *be* a
-`node_modules` tree. A pnpm-style isolated layout would need a resolver change and a symlink farm;
-neither buys a demo anything.
-
-**The store is content-addressed and hardlinked.** `.tuckbox/store/<sha512>` holds one unpacked
-copy of each tarball, and installing hardlinks every file into place. Hardlinks (not symlinks)
-keep `realpath` canonical, so nothing downstream — resolution, `__dirname`, a bundler — can tell
-the difference from a normal install. Across filesystems the link fails with `EXDEV` and we copy.
-
-**The lockfile is path-keyed.** Each entry is keyed by its install path
-(`node_modules/a/node_modules/b`), so `tuckbox ci` replays the tree without resolving anything and
-without trusting today's registry metadata.
-
-## 2. Commands
-
-| Command | Behaviour |
-|---|---|
-| `tuckbox install` | resolve `package.json`, write `tuckbox.lock.json`, materialize the tree |
-| `tuckbox ci` | install strictly from the lockfile; fails if `package.json` and the lock disagree, or if an entry is missing. No resolution, no range lookup |
-| `tuckbox add <name>[@range]…` | add to `dependencies`, then install |
-| `tuckbox remove <name>…` | drop from `dependencies`/`devDependencies`, then install |
-| `tuckbox ls` | print the resolved tree from the lockfile |
-| `tuckbox plugin pack [dir]` | validate `onde.plugin.json` + `package.json` and pack a deterministic `.tar.zst` archive |
-| `tuckbox plugin add <archive.tar.zst>…` | verify and unpack local `.tar.zst` plugin archives into `plugins/<id>/`, writing `onde.plugins.json` and `onde.plugins.lock` |
-| `tuckbox plugin install` | materialize all plugins declared in `onde.plugins.json` and update `onde.plugins.lock` |
-| `tuckbox plugin ci` | strictly replay `onde.plugins.lock`, checking declaration agreement and archive/file SHA-256 |
-| `tuckbox plugin verify` | verify every installed file in `plugins/<id>/` against `onde.plugins.lock` and report drifted paths |
-| `tuckbox plugin remove <id>…` | remove managed plugins (refuses `ERR_PLUGIN_UNOWNED` on hand-vendored directories) |
-| `tuckbox plugin ls` | list locked, hand-vendored, and (under `onde`) built-in/shadowed plugins |
-
-Flags: `--registry <url>` (default `https://registry.npmjs.org`), `--prod` (skip
-`devDependencies`), `--verbose`. Exit codes: `0` success, `1` a failure the user can act on
-(unresolvable range, integrity mismatch), `2` usage error.
-
-## 3. Resolution
-
-The range syntax is the practical subset of npm's: exact, `^`, `~`, `>=`, `<=`, `>`, `<`, `=`,
-`||`, space-separated intersections, `x`/`X`/`*` wildcards, hyphen ranges (`1.2.3 - 2.3.4`) and
-prerelease rules (a prerelease version only satisfies a range that itself mentions a prerelease on
-the same `major.minor.patch`). `latest` as a spec resolves through `dist-tags`.
-
-Selection is deterministic: for a range, the highest published version that satisfies it wins, and
-`versions` are read from the registry's abbreviated packument (the same document npm requests).
-
-Placement is the classic hoist-or-nest rule, applied breadth-first from the root:
-
-1. Walking each dependency edge, if `node_modules/<name>` at the root is free, place it there.
-2. If the root occupant already satisfies the range, reuse it — no second copy, no nested tree.
-3. Otherwise place it under the requiring package: `.../node_modules/<pkg>/node_modules/<name>`.
-
-That yields a tree Node resolves exactly as Node's own resolver would, with deduplication where it
-is free and nesting only where two versions genuinely conflict.
-
-Cycles are handled by resolving on `(name, version)` and placing each resolved package once per
-install path, so `a → b → a` terminates.
-
-## 4. The tarball path
-
-```
-packument → dist.tarball → https GET → Buffer
-  → verify dist.integrity (sha512-…)      → mismatch is a hard failure
-  → zlib.gunzipSync                        → tar bytes
-  → tar.list()                             → entries, stripped of the leading `package/`
-  → .tuckbox/store/<sha512>/               → written once per content hash
-  → hardlink farm into node_modules
-```
-
-Integrity is checked against the tarball bytes before anything is unpacked, so a corrupted or
-tampered download never reaches the store.
-
-**Memory.** `ln-zlib` is whole-buffer: there is no streaming inflate yet, so peak memory for one
-package is roughly its compressed size plus its unpacked size. That is fine for the packages this
-is meant to install and is the reason `tuckbox` reports the largest package it unpacked under
-`--verbose` rather than pretending it streams. A streaming `Inflate` in `node:zlib` is the fix,
-and it is the same missing piece that keeps `createGunzip` unavailable.
-
-## 5. What is not implemented
-
-| Not implemented | Behaviour |
-|---|---|
-| lifecycle scripts (`preinstall`, `postinstall`, `prepare`) | skipped; `--verbose` names each one |
-| `bin` links (`.bin/`) | not created; a package that needs one is documented, not silently broken |
-| `peerDependencies` | not installed, not validated |
-| `optionalDependencies` | skipped, and the skip is reported |
-| native builds (`node-gyp`, `install` scripts) | never run |
-| `publish`, `outdated`, `audit`, `workspaces` | absent |
-| tarballs that are not gzip | rejected with `ETARBALL` before anything is unpacked |
-| an explicit `package/` root directory entry | skipped: `npm pack` does not emit one, other packers do, and it describes the directory tuckbox is already writing into |
-| executable bits in an archive | cleared on unpack (`0o666` file mask, no setuid/setgid). tuckbox creates no `.bin` links and onde cannot spawn a process, so nothing depends on the bit |
-| `file:`, `git:`, `http:` specs | rejected: only registry ranges and exact versions |
-
-The lockfile is written by tuckbox only. A `package-lock.json` from npm is ignored rather than
-half-read.
-
-## 6. Testing
+From a checkout, build the CLI once:
 
 ```sh
-pnpm test                  # every suite under node AND onde, outputs compared
-TUCKBOX_NET=1 pnpm test    # adds the real-registry suite
+cd tuckbox
+pnpm install
+pnpm build
 ```
 
-`test/run.js` runs each `test/*.test.js` under both runtimes and requires identical output, so
-node is the oracle: a module leaning on an onde-only behaviour fails against node, and one leaning
-on a node-only behaviour fails against onde.
+Run it with `onde` or Node:
 
-| Suite | Assertions | What it proves |
-|---|---|---|
-| `semver` | 244 | ranges, prerelease rules, ordering; 7,373 differential checks against npm's own semver during development |
-| `tar` | 68 | ustar prefix, pax `x`/`g`, GNU `L`/`K`, base-256 sizes, and every unsafe-path rejection |
-| `store` | 54 | integrity, atomic unpack, idempotency, hardlinks, `ETARBALL` for links and non-gzip |
-| `registry` | 57 | a fixture registry: accept header, redirects, scoped names, cache hits, 404 mapping |
-| `lockfile` | 46 | round trip, byte-identical serialization, atomic write, validation errors |
-| `install` | 35 | end to end over a conflict graph: hoist, nest, hardlinks, `ci` refusal, `--prod`, `ETARGET` |
-| `real-registry` | 19 | opt-in: `left-pad`, `debug`+`ms`, `chalk`+5 installed from npm and `require`d |
-
-The `install` suite is the important one. Its fixture registry serves real ustar+gzip tarballs for a
-graph with a genuine conflict (`root -> a -> b@^1`, `root -> c -> b@^2`), and the assertions are
-made by `require`ing the installed packages: `a` must see `b@1.5.0` and `c` must see `b@2.0.0`, so
-the layout is proven by two module resolvers rather than by comparing path strings.
-
-## 7. Module layout
-
-TypeScript in `src/`, compiled to CommonJS in `dist/` by `pnpm build`. onde runs the compiled
-output, so the demo depends on no loader feature onde lacks, and the source gets real types on the
-`fs`/`https`/`zlib` calls that onde provides.
-
-```
-tuckbox/
-  bin/tuckbox.js     launcher: requires dist/cli.js (and says so when dist/ is missing)
-  src/cli.ts         argv parsing, dispatch, exit codes
-  src/commands.ts    install, ci, add, remove, ls
-  src/types.ts       packument, lockfile and tar-entry shapes
-  src/lib/semver.ts  parse, compare, satisfies, maxSatisfying        (pure)
-  src/lib/tar.ts     ustar/pax/GNU-long reader                       (pure)
-  src/lib/store.ts   sha512, integrity, unpack, hardlink farm        (fs)
-  src/lib/registry.ts packument and tarball fetch over http/https    (net)
-  src/lib/lockfile.ts read/write/serialize the v1 lockfile           (fs)
-  src/lib/manifest.ts read/rewrite package.json                      (fs)
-  src/lib/resolve.ts graph resolution + hoist/nest placement
-  src/lib/install.ts lockfile -> node_modules
-  test/              one *.test.js per module; the harness runs each under node and onde
+```sh
+../target/release/onde bin/tuckbox.js install
+node bin/tuckbox.js install
 ```
 
-The dependency direction is strictly downward: `resolve` knows about `semver` and `registry`;
-`install` knows about `store` and `lockfile`; `tar` and `semver` know nothing at all. That is what
-makes the pure half testable under two runtimes.
+An alias keeps the rest of this guide short:
 
-`test/run.js` executes every `test/*.test.js` under **both** node and onde and requires identical
-output. node is the oracle: a module that leaned on an onde-only behaviour fails against node, and
-one that leaned on a node-only behaviour fails against onde.
+```sh
+alias tuckbox='/path/to/onde /path/to/tuckbox/bin/tuckbox.js'
+```
 
+The commands below assume that alias. If `dist/` is missing, the launcher says so and exits; run
+`pnpm build` first.
+
+## Install packages
+
+A project starts with a `package.json`. Dependencies can be ranges or exact versions:
+
+```json
+{
+    "name": "my-app",
+    "version": "1.0.0",
+    "private": true,
+    "dependencies": {
+        "is-number": "^7.0.0"
+    }
+}
+```
+
+```sh
+tuckbox install
+```
+
+```console
+installed 1 package
+```
+
+`install` resolves each range to the highest published version, writes `tuckbox.lock.json`, and
+rebuilds `node_modules/` from scratch. A package that left the graph does not survive the rebuild.
+
+Keep `node_modules/` and `.tuckbox/` out of version control:
+
+```text
+node_modules/
+.tuckbox/
+```
+
+Commit `package.json` and `tuckbox.lock.json`.
+
+## Add, remove, and list packages
+
+```sh
+tuckbox add is-number
+tuckbox add "is-number@^7.0.0"
+tuckbox remove is-number
+tuckbox ls
+```
+
+A bare name pins `^latest`, as npm does:
+
+```console
+$ tuckbox add is-number
+added is-number@"^7.0.0"
+installed 1 package
+```
+
+`add` writes the range to `dependencies` and reinstalls. `remove` drops the package from
+`dependencies` or `devDependencies` and reinstalls.
+
+`ls` reads the lockfile, not the registry, and indents nested copies:
+
+```console
+$ tuckbox ls
+is-number@7.0.0
+
+1 package
+```
+
+The CLI shows dev dependencies with `(dev)`.
+
+## Recreate a tree from the lockfile
+
+```sh
+tuckbox ci
+```
+
+```console
+installed 1 package
+```
+
+`ci` never resolves ranges and never asks the registry what to install. It checks that every
+dependency in `package.json` has a lock entry whose version satisfies the range, then materializes
+the tree from the lockfile. It still downloads tarballs that are not already in `.tuckbox/cache`,
+but it does not choose a different version.
+
+It fails when the lockfile is missing, when a dependency has no lock entry, or when the locked
+version no longer satisfies the range. The message names `tuckbox install` as the fix.
+
+Use `tuckbox ci` in CI and release scripts. Use `tuckbox install` when `package.json` changes on
+purpose, then commit the updated lockfile.
+
+`--prod` skips `devDependencies` for both commands.
+
+## What it writes
+
+```
+my-app/
+  package.json
+  tuckbox.lock.json
+  node_modules/
+  .tuckbox/
+    store/
+      <sha512>/
+    cache/
+```
+
+`tuckbox.lock.json` is keyed by install path and pins every resolved version. It belongs in version
+control.
+
+`node_modules/` is a complete tree, rebuilt on every `install` or `ci`. Its files are hardlinks into
+`.tuckbox/store/`, so `realpath` stays canonical and `__dirname`, module resolution, and bundlers
+see a normal install.
+
+`.tuckbox/store/` holds one unpacked copy of each tarball, keyed by its SHA-512. `.tuckbox/cache/`
+holds downloaded tarballs so a retry does not download again. Neither belongs in version control.
+
+Tuckbox writes its own lockfile. An npm `package-lock.json` is ignored.
+
+## Registry and ranges
+
+The default registry is `https://registry.npmjs.org`. A mirror or private registry goes through the
+global flag:
+
+```sh
+tuckbox install --registry https://registry.example.com
+```
+
+Ranges support exact versions, `^`, `~`, comparisons, `||`, wildcards, hyphen ranges, and npm's
+prerelease rules. `latest` resolves through the registry's `dist-tags`. `--verbose` reports each
+step.
+
+## Plugins
+
+A tuckbox plugin is a directory with a `package.json` and an `onde.plugin.json`, packed as a
+`.tar.zst` archive. `tuckbox plugin add` installs one into `plugins/<id>/` and records it in two
+files:
+
+- `onde.plugins.json` declares each plugin and the archive path it came from.
+- `onde.plugins.lock` records the archive hash and the hash of every installed file.
+
+Commit both files. They are what `tuckbox plugin install` and `tuckbox plugin ci` replay. The
+archive itself must stay where the `source` path points; tuckbox does not download plugin archives.
+
+### Add a plugin
+
+The GUI plugin is a concrete example:
+
+```sh
+tuckbox plugin add /path/to/onde-gui-iup-0.1.0-aarch64-apple-darwin.tar.zst
+```
+
+```console
+added @onde/gui-iup@0.1.0 (aarch64-apple-darwin) -> plugins/@onde/gui-iup
+```
+
+The plugin is now at `plugins/@onde/gui-iup/`. `onde` finds it from the project root, and
+`ondec bundle` stages it into a standalone app. See the
+[standalone build guide](standalone-build.md).
+
+`tuckbox plugin add` accepts several archives at once. Each archive is checked for format, target,
+and `engines.onde` before it is unpacked.
+
+### Pack a plugin
+
+```sh
+tuckbox plugin pack packages/gui-iup
+```
+
+```console
+packed @onde/gui-iup@0.1.0 (aarch64-apple-darwin) -> onde-gui-iup-0.1.0-aarch64-apple-darwin.tar.zst (661856 bytes, 12 files, sha256=3ac78b...)
+```
+
+The default output is in the current directory and is named
+`<safe-name>-<version>-<target>.tar.zst`. Use `-o <file>` to choose another path. `--level <1-22>`
+sets the zstd compression level; the default is 3.
+
+The source directory must contain `package.json` and `onde.plugin.json`. Symlinks, absolute paths,
+`..` segments, and duplicate entries are refused. The archive is deterministic, so the same source
+tree produces the same bytes.
+
+### Restore, verify, and remove plugins
+
+```sh
+tuckbox plugin install
+tuckbox plugin ci
+tuckbox plugin verify
+tuckbox plugin remove @onde/gui-iup
+tuckbox plugin ls
+```
+
+```console
+$ tuckbox plugin install
+installed 1 plugin
+
+$ tuckbox plugin verify
+ok       @onde/gui-iup@0.1.0 (12 files)
+verified 1 plugin
+
+$ tuckbox plugin ls
+@onde/gui-iup@0.1.0 (aarch64-apple-darwin) [ok]
+```
+
+`plugin install` materializes every plugin in `onde.plugins.json` and rewrites `onde.plugins.lock`.
+Run it after cloning a project, or after changing the declared set.
+
+`plugin ci` replays the lockfile and fails if `onde.plugins.json` and `onde.plugins.lock` disagree,
+or if a declared file hash has changed. Use it in CI.
+
+`plugin verify` re-hashes the files already on disk and reports drift. `plugin remove` deletes a
+managed plugin and updates both JSON files.
+
+On `onde`, `plugin ls` also reports built-in and shadowed plugins.
+
+### Target and engine checks
+
+`plugin add` and `plugin install` compare the archive's `target` with the host tuple. A plugin built
+for another platform fails with `ERR_PLUGIN_TARGET`. Pass `--target <triple>` when preparing a tree
+for another target.
+
+`engines.onde` is checked against the running `onde` version. `--ignore-engines` skips that check
+when you know the plugin works.
+
+`plugin remove` only removes plugins recorded in `onde.plugins.lock`. A hand-vendored directory
+under `plugins/` is refused with `ERR_PLUGIN_UNOWNED`; delete it yourself if that is intended.
+
+## What it does not do
+
+Tuckbox covers the common registry dependency case. These gaps are known and deliberate:
+
+- Lifecycle scripts (`preinstall`, `postinstall`, `prepare`) are not run.
+- `.bin/` links are not created.
+- `peerDependencies` are not installed or validated.
+- `optionalDependencies` are skipped.
+- Native builds (`node-gyp`, install scripts) never run.
+- `publish`, `outdated`, `audit`, and workspaces are absent.
+- Only registry ranges and exact versions are accepted. `file:`, `git:`, `http:`, `link:`,
+  `workspace:`, and `npm:` aliases are rejected.
+- `package-lock.json` is ignored.
+- zlib is whole-buffer, so peak memory for one package is roughly its compressed size plus its
+  unpacked size.
+
+A package that relies on scripts, bin links, a native build, or a git dependency will not work as
+it does under npm. Check the list above before choosing it.
+
+## Troubleshooting
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `no package.json in ...` | The command ran outside the project root | Run it from the directory that holds `package.json` |
+| `no tuckbox.lock.json - run tuckbox install first` | `ci` or `ls` ran before the first install | Run `tuckbox install` |
+| `package.json requires X but the lockfile has no ...` | `package.json` changed and the lock is stale | Run `tuckbox install` |
+| `the lockfile pins X, which does not satisfy ...` | A range changed after the lock was written | Run `tuckbox install` |
+| `ETARGET: no version of X satisfies "..."` | A typo or an impossible range | Check the name and range, or use `latest` |
+| `EINTEGRITY: tarball integrity mismatch` | A corrupted download or cache entry | Remove `.tuckbox/` and run `tuckbox install` again |
+| `ETARBALL: tarball not found` | The registry has no tarball for that version | Retry, check the version, or use another registry |
+| `ETARUNSAFE` | An archive contains a symlink, an absolute path, or a `..` path | Rebuild the archive; do not install it |
+| `ERR_PLUGIN_TARGET` | The plugin targets another platform | Use the archive for this host, or pass `--target` for a cross tree |
+| `ERR_PLUGIN_ENGINE` | The plugin needs a newer `onde` | Upgrade `onde`, or pass `--ignore-engines` |
+| `ERR_PLUGIN_LOCK_MISMATCH` | `onde.plugins.json` and `onde.plugins.lock` disagree | Run `tuckbox plugin install` if the set is correct |
+| `ERR_PLUGIN_UNOWNED` | The directory is not recorded in the plugin lock | Delete it manually only if you mean to |
+| `ERR_PLUGIN_INTEGRITY` | An installed plugin file changed or is missing | Delete `plugins/<id>/` and run `tuckbox plugin install` |
+
+## Command reference
+
+Packages:
+
+| Command | Use |
+| --- | --- |
+| `tuckbox install` | Resolve `package.json`, write the lockfile, rebuild `node_modules` |
+| `tuckbox ci` | Rebuild from the lockfile and fail if `package.json` disagrees |
+| `tuckbox add <name>[@range]` | Add a dependency and install |
+| `tuckbox remove <name>` | Remove a dependency and install |
+| `tuckbox ls` | Print the resolved tree from the lockfile |
+
+Plugins:
+
+| Command | Use |
+| --- | --- |
+| `tuckbox plugin pack [dir]` | Pack a plugin directory into a `.tar.zst` archive |
+| `tuckbox plugin add <archive>` | Install one or more local plugin archives |
+| `tuckbox plugin install` | Materialize the set in `onde.plugins.json` |
+| `tuckbox plugin ci` | Replay `onde.plugins.lock` and check the declarations and hashes |
+| `tuckbox plugin verify` | Re-hash the installed plugin files |
+| `tuckbox plugin remove <id>` | Remove a managed plugin |
+| `tuckbox plugin ls` | List installed plugins and their status |
+
+Global flags: `--registry <url>`, `--prod`, `--verbose`. Plugin flags: `--target <triple>`,
+`--ignore-engines`. Pack flags: `-o <file>`, `--level <1-22>`.
+
+Exit codes: `0` success, `1` a failure the user can act on, `2` a usage error.
+
+## Where to read next
+
+- [Tuckbox design and implementation plan](../plans/tuckbox-plan.md) covers resolution, the store,
+  the lockfile, and the test harness.
+- [Plugin specification](../spec/plugins.md) defines the archive, manifest, and lockfile schemas.
+- [Standalone build guide](standalone-build.md) covers bundling a plugin app with `ondec`.
+- [GUI guide](gui.md) covers the `@onde/gui-iup` app and widget API.

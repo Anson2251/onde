@@ -169,7 +169,7 @@ common denominator — one memory, functions as imports, no threads, no referenc
 * **`ln-embed`** gains the feature behind the same name, so a compiled app that uses a module links
   an archive that has it; the SDK's default archive includes it when the feature is default-on.
 * **No new cell.** A wasm module is one artifact for every target in
-  [standalone-build.md](../guides/standalone-build.md) §2.1 — that is the point — so the feature is a build
+  [standalone-build-plan.md](standalone-build-plan.md) §2.1 — that is the point — so the feature is a build
   choice per cell, not a matrix dimension.
 
 ## 8. Testing

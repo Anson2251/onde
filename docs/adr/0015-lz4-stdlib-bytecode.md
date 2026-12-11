@@ -5,7 +5,7 @@
 - Date: 2026-12-08
 - Related: [0001 engine baseline](0001-engine-baseline.md),
   [0004 module system](0004-module-system.md), [M7 plan](../plans/m7-plan.md),
-  [qjsc research](../research/qjsc.md), [standalone build](../guides/standalone-build.md),
+  [qjsc research](../research/qjsc.md), [standalone build](../plans/standalone-build-plan.md),
   [roadmap](../roadmap.md)
 
 ## 1. Context

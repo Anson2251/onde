@@ -2,7 +2,7 @@
 
 - **Version:** 1.0 (Draft)
 - **Status:** Normative (reflects current implementation)
-- **Related:** [Standalone Build Guide](../guides/standalone-build.md), [ADR-0012 Plugins](../adr/0012-plugins.md), [ADR-0015 LZ4 Stdlib Bytecode](../adr/0015-lz4-stdlib-bytecode.md), [Runtime Core Specification](runtime-core.md)
+- **Related:** [Standalone Build Guide](../guides/standalone-build.md), [Design Record](../plans/standalone-build-plan.md), [ADR-0012 Plugins](../adr/0012-plugins.md), [ADR-0015 LZ4 Stdlib Bytecode](../adr/0015-lz4-stdlib-bytecode.md), [Runtime Core Specification](runtime-core.md)
 
 ## 1. Scope & Terminology
 

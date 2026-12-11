@@ -1,7 +1,7 @@
 /**
  * `tuckbox` entry point: argument parsing, dispatch, exit codes.
  *
- * Exit codes (docs/tuckbox.md §2): 0 ok, 1 a failure the user can act on, 2 usage.
+ * Exit codes (docs/plans/tuckbox-plan.md §2): 0 ok, 1 a failure the user can act on, 2 usage.
  */
 
 import { add, ci, install, ls, remove, type CommandContext } from "./commands";

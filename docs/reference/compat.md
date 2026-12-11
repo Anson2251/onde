@@ -1,39 +1,51 @@
 # Compatibility matrix and divergences
 
+onde targets the Node 26 surface. The core runtime is usable for real tools: module loading, timers,
+streams, networking, processes, workers, SQLite, and the web platform's fetch and stream surface are
+implemented. Some modules are partial, and a few are deliberately absent.
+
 Two things are tracked separately:
 
-- **Coverage** — which Node API exists, and at what fidelity.
-- **Divergence** — where we deliberately behave differently, with a test that asserts it.
+- **Coverage**: which Node API exists, and how closely it behaves.
+- **Divergence**: where onde deliberately differs, with a test that asserts the difference.
 
-A module is only "✅" when its tests are green; "🟡" means the common path works and the gaps are
-listed. Status: 🟢 engine provides · 🔵 we build (small) · 🟠 we build (substantial) · ⚪ absent.
+Status in the tables: ✅ tested · 🟡 common path works, gaps listed · 🟢 engine provides · 🔵 we
+build (small) · 🟠 we build (substantial) · ⚪ absent. A module is ✅ only when its tests are green.
 
-**Last verified: M7 plus `node:sqlite` and `onde:ffi`, 2026-11-27** (`node v26.12.1` as the
-oracle). The M3–M5 rows and D35–D53 are green: `fs`, `fs/promises`, `stream`, `crypto`,
-`perf_hooks`, `tty`, `net`, `http`/`https`, `tls`, `dns`, `zlib`, `child_process`,
-`worker_threads` and `readline` are exercised by the corpus, the JS suites,
-`test/programs/run.sh`, `test/net/run.sh` and `test/proc/run.sh`. The `sqlite` row is exercised by
-`test/conformance/sqlite/` (thirteen Node-recorded cases, including user-defined functions, the
-authorizer, sessions/changesets, virtual tables and extension gating) and
-`test/js/lib/sqlite.test.js`. `onde:ffi` is exercised by `test/ffi/run.sh`: a C fixture, a layout
-oracle and an 87-case JavaScript matrix, plus the feature-off build and the `ffi.load` gate. The M6
-rows (`async_hooks`, `AsyncLocalStorage`) are exercised by `test/async/run.sh` (a 96-cell
-propagation matrix, hook semantics and a 1M-promise retention check) and
-`test/conformance/async_hooks/`.
+## At a glance
 
-**Web Platform increments (2026-12-01 / 2026-12-08):** `node:stream/web` exports all 17 WHATWG
-classes (13 core from the pinned MIT `web-streams-polyfill` 4.5.1 plus `TextEncoderStream`,
-`TextDecoderStream`, `CompressionStream`, `DecompressionStream`), `Readable`/`Writable`/`Duplex`
-expose lazy `toWeb`/`fromWeb`, `Blob`/`File`/`FormData` (with `node:buffer` `Blob`/`File`), and
-`Headers`/`Request`/`Response`/`fetch` are installed as lazy non-enumerable globals (D92, D93) over
-onde's `http`/`https` transport and incremental streaming `ln-zlib` (WP1–WP6). `stream-web.test.js`,
-`stream-web-extras.test.js`, `blob-formdata.test.js`, `fetch-types.test.js`, and `fetch.test.js`
-are green under Node and onde; `surface.test.js` pins the lazy descriptors and recorded messages.
-`WebSocket` (WP7–WP8) remains planned in M11.
+| Area | Status | What to expect |
+| --- | --- | --- |
+| [Core runtime and stdlib](#2-node-api-coverage-by-milestone) | 🟡 | CJS and ESM, `fs`, streams, `crypto`, `net`, `http`/`https`, `tls`, `dns`, `zlib`, `child_process`, workers, `readline`, `async_hooks` |
+| [Web platform](#2-node-api-coverage-by-milestone) | 🟡 | `fetch`, `Headers`/`Request`/`Response`, `Blob`/`File`/`FormData`, Web Streams and compression streams; `WebSocket` is planned for M11 |
+| [Storage](#storage--after-m7) and [extensions](#extensions--after-m10) | 🟡 | `node:sqlite`; `onde:ffi`, `onde:plugin`, and `onde:zstd` |
+| [Compiled apps](#31-compiled-apps-ondec-build) | 🟡 | Payload-key modules and Node SEA's argv shape; worker entries still resolve from disk |
+| Deliberate absences | ⚪ | `Intl`, `vm`, `cluster`, `http2`, `dgram`, `inspector`, native addons, and `WebAssembly` |
 
-**`diagnostics_channel` (2026-12-01):** the channel and tracing API loads from the vendored
-dc-browser 1.0.4 build; `test/js/lib/diagnostics_channel.test.js` runs 17 cases under Node and onde,
-and `test/js/lib/surface.test.js` records D94's absent Node 26 names.
+Base verification 2026-11-27 against `node v26.12.1`; later web-platform and
+`diagnostics_channel` increments are in [verification notes](#verification-notes).
+
+## Most visible differences
+
+- `require()` of an ES module throws `ERR_REQUIRE_ESM`; use dynamic `import()` (D16).
+- `fs/promises` is not a promise-wrapped `fs`; it has its own shape (D35).
+- `zlib` works on whole buffers, and its callback forms finish on the calling thread (D47).
+- `worker_threads` has no `resourceLimits`, port transfer between threads, or worker stdio capture
+  (D48–D53).
+- A compiled app resolves modules from payload keys, repeats the executable path at `argv[1]`, and
+  cannot start worker entries yet (D59–D63).
+- `Intl` and `vm` are absent (D5, D6).
+- Native addons and N-API are absent.
+
+## Contents
+
+- [Engine features](#1-what-quickjs-ng-0170-gives-us)
+- [Node API coverage](#2-node-api-coverage-by-milestone)
+- [Divergences](#3-divergences-deliberate-tested)
+  - [Compiled apps](#31-compiled-apps-ondec-build)
+- [Buffer strategy](#4-buffer-strategy)
+- [How we decide supported](#5-how-we-decide-supported)
+- [Verification notes](#verification-notes)
 
 ## 1. What quickjs-ng 0.17.0 gives us
 
@@ -60,6 +72,10 @@ Measured on the pinned engine (2026-11-13):
 | `process` | 🟡 M1/M2 | see §2; signals and CPU accounting are later |
 
 ## 2. Node API coverage by milestone
+
+The tables are grouped by milestone. Jump to [module system](#module-system--m2),
+[Tier 0](#tier-0-stdlib--m2), [globals](#globals--m2), [Tier 1](#tier-1--m3),
+[Tier 2](#tier-2--m4-m5), [storage](#storage--after-m7), or [extensions](#extensions--after-m10).
 
 ### Module system — M2
 
@@ -165,6 +181,20 @@ Measured on the pinned engine (2026-11-13):
 and are not rows below yet; each enters with its test when the code lands. D92 and D93 (Web Streams)
 and D94 (diagnostics_channel) landed and are rows below. (D82–D86 are the sweep's rows, not M11's.)
 
+The rows are ordered by when the divergence landed, not by topic. These ranges are the usual
+starting points:
+
+- Loop, timers, and process: D1–D14
+- Modules and resolution: D16–D23, D32–D34
+- Stdlib and `Buffer`: D24–D36, D47
+- Networking and processes: D40–D46, D48–D53
+- Async context: D54–D58
+- Compiled apps: D59–D66, plus [§3.1](#31-compiled-apps-ondec-build)
+- Diagnostics, storage, extensions, and the web platform: D67–D86, D92–D95
+
+In each row, read the Divergence column first. Rationale explains the trade, and Test names the
+file that pins it.
+
 | ID | Divergence | Rationale | Test |
 |---|---|---|---|
 | D1 | No libuv poll phase: onde orders timers by due time, so a clamped 0 ms timer that is already due runs before `setImmediate`. Whether it is due at loop start is wall-clock dependent (as in Node), so races are `.nodiff`; the ordering rule itself is deterministic | determinism within a turn is a feature for embedders; the one unavoidable race is not papered over | `test/conformance/divergences/d04-zero-timer-vs-immediate.js` (asserts the byte set, since the order is the race); `loop/l09-immediate-before-timer.js` and `microtasks/c10-*` use a 20 ms timer and assert the order deterministically |
@@ -238,10 +268,10 @@ this document applies unchanged; these are the differences a compiled app can ob
 | D60 | `process.argv` is `[exec, exec, ...args]` and `process.execPath` is the executable. There is no script path, so `argv[1]` repeats `argv[0]` | Node's single-executable apps do exactly this; programs that `slice(2)` keep working and programs that expect `argv[1]` to be a file see the binary | `crates/ondec/tests/e2e.rs` (`builds_a_runnable_esm_app`) |
 | D61 | A module's names are its payload key: `import.meta.url` is `file:///<key>`, `filename` is `<key>`, `dirname` is its POSIX directory (`"."` at the root). A relative `import './x.js'` in a module at `src/main.js` resolves to the key `src/x.js` | keys are the bundler's output names, which is what stack traces and `__filename` should show; there is no synthetic `app:///` scheme to learn | `crates/ln-runtime/tests/payload.rs` (`import_meta_names_come_from_the_key_table`, `a_nested_key_gets_a_directory_name`), `crates/ondec/tests/e2e.rs` |
 | D62 | `fs` still reads the real filesystem, and `process.cwd()` is the real working directory; only *module resolution* is virtual. `import.meta.url` is a name, so turning it into a path and calling `fs` reads whatever is at that name on disk | embedding data files in the payload is out of scope; pretending the payload is a filesystem would hide a real error behind a virtual one | `crates/ln-runtime/tests/payload.rs` |
-| D63 | `worker_threads` entries are still resolved from the filesystem: `new Worker('./worker.js')` does not resolve against payload keys yet, even though `--entry` already puts worker modules in the payload | worker entry resolution has its own path (URLs, `argv`, the parent's `import.meta`), and it is the remaining P3 item in `docs/standalone-build.md` §11 | open; `crates/ln-runtime/tests/payload.rs` covers the module table it will use |
-| D64 | `require()` of a computed expression (`require(name)`) cannot be bundled: rolldown resolves static specifiers only, so a compiled app throws `ERR_MODULE_NOT_FOUND` where the source version might have found a file | hoisting requires knowing the graph; the alternative is shipping the sources | `docs/standalone-build.md` §8.3 |
-| D65 | A CommonJS entry that runs itself through `require.main === module` is made to run: `ondec` replaces the comparison with `true` in the entry chunk, because converting CJS to ESM drops the `module` object the guard compares against. Without the rewrite the app exits 0 having done nothing — which is also what Node does when it runs the same bundle, so this is the conversion, not onde. The rewrite is reported as a build warning. It covers every occurrence in the entry chunk, spaced or minified, including the expression form `require.main===module&&main()` that bundlers emit (`vibe-cpc` and Diogenes' CLI are both this shape), and leaves `require.main === void 0` alone | a compiled entry is the main module, so `true` is the honest value; the principled alternative is a CJS payload kind and the runtime's own CJS loader (a recorded follow-up in `docs/standalone-build.md` §8.3) | `crates/ondec/src/frontend.rs` (`a_commonjs_entry_keeps_its_main_guard_working`, `a_minified_commonjs_entry_guard_is_rewritten_as_an_expression`), `crates/ondec/tests/e2e.rs` (`builds_a_runnable_commonjs_app`) |
-| D66 | A payload compressed with zstd needs a runtime built with the zstd decoder. A runtime without it refuses the payload at startup with "this runtime was built without the zstd decoder" (exit 1), rather than misreading it | the decoder is the one compressed-payload cost not already in the image. The shipped archive carries it (+249 KB); the split into `libonde-zstd-<tuple>.a` is deferred with its design recorded in `docs/standalone-build.md` §7 | `crates/ln-runtime/src/modules.rs` (`decompress_zstd`), `crates/ln-payload` codec tests |
+| D63 | `worker_threads` entries are still resolved from the filesystem: `new Worker('./worker.js')` does not resolve against payload keys yet, even though `--entry` already puts worker modules in the payload | worker entry resolution has its own path (URLs, `argv`, the parent's `import.meta`), and it is the remaining P3 item in `docs/plans/standalone-build-plan.md` §11 | open; `crates/ln-runtime/tests/payload.rs` covers the module table it will use |
+| D64 | `require()` of a computed expression (`require(name)`) cannot be bundled: rolldown resolves static specifiers only, so a compiled app throws `ERR_MODULE_NOT_FOUND` where the source version might have found a file | hoisting requires knowing the graph; the alternative is shipping the sources | `docs/plans/standalone-build-plan.md` §8.3 |
+| D65 | A CommonJS entry that runs itself through `require.main === module` is made to run: `ondec` replaces the comparison with `true` in the entry chunk, because converting CJS to ESM drops the `module` object the guard compares against. Without the rewrite the app exits 0 having done nothing — which is also what Node does when it runs the same bundle, so this is the conversion, not onde. The rewrite is reported as a build warning. It covers every occurrence in the entry chunk, spaced or minified, including the expression form `require.main===module&&main()` that bundlers emit (`vibe-cpc` and Diogenes' CLI are both this shape), and leaves `require.main === void 0` alone | a compiled entry is the main module, so `true` is the honest value; the principled alternative is a CJS payload kind and the runtime's own CJS loader (a recorded follow-up in `docs/plans/standalone-build-plan.md` §8.3) | `crates/ondec/src/frontend.rs` (`a_commonjs_entry_keeps_its_main_guard_working`, `a_minified_commonjs_entry_guard_is_rewritten_as_an_expression`), `crates/ondec/tests/e2e.rs` (`builds_a_runnable_commonjs_app`) |
+| D66 | A payload compressed with zstd needs a runtime built with the zstd decoder. A runtime without it refuses the payload at startup with "this runtime was built without the zstd decoder" (exit 1), rather than misreading it | the decoder is the one compressed-payload cost not already in the image. The shipped archive carries it (+249 KB); the split into `libonde-zstd-<tuple>.a` is deferred with its design recorded in `docs/plans/standalone-build-plan.md` §7 | `crates/ln-runtime/src/modules.rs` (`decompress_zstd`), `crates/ln-payload` codec tests |
 | D67 | `--max-old-space-size=N` maps to one engine-wide `JS_SetMemoryLimit`; `--max-semi-space-size` and `--min-semi-space-size` are accepted and ignored; exceeding the limit is a fatal OOM rather than Node's generational accounting | QuickJS has one heap and one generation: there is no young/old split to size, and no allocator of our own to synthesize one with (m7-plan §3.3) | `test/conformance/divergences/d67-old-space-limit.js` |
 | D68 | Exceeding the limit exits 1 with `FATAL ERROR: JavaScript heap out of memory` (or `InternalError: out of memory` when QuickJS can still allocate the error object); a worker's `resourceLimits` limit kills only that worker, whose parent sees `error` then `exit`. QuickJS's unallocatable OOM is a thrown `null`, so an uncaught user `throw null` while a cap is configured prints the same fatal line; without a cap it still prints `null`. Node throws `ERR_MEMORY_LIMIT_EXCEEDED`, which a caller can catch | a fatal engine OOM unwinds nothing, so it cannot be delivered to a listener or to a `catch`; the worker boundary is where the process can survive it, because the worker's runtime is its own | `test/conformance/divergences/d67-old-space-limit.js`, `d68-worker-memory-limit.js` |
 | D69 | `--trace-gc` is sampled at turn boundaries: a collection inside a turn is attributed to that turn's start, a turn that collects twice reports once, and a drop caused and freed inside one turn (QuickJS refcounts) produces no event at all. The sample reads `malloc_size`, because the accounted-object size omits fast-array storage | quickjs-ng 0.17 exposes no GC callback, and `JS_ComputeMemoryUsage` is the only heap read; sampling it per turn costs a full heap walk, so it only runs when the flag is on | `test/diag/run.sh` |
@@ -267,7 +297,7 @@ this document applies unchanged; these are the differences a compiled app can ob
 | D95 | `onde:plugin`, `onde:plugin/<id>`, and `onde:zstd` are onde extensions in the `onde:` namespace (absent from `module.builtinModules`; bare and `node:` spellings do not resolve). Plugins are directories resolved across `ONDE_PLUGIN_PATH`, `<exe-dir>/onde-plugins/`, and `<project>/plugins/` with no upward walk and no runtime native loader or host ABI: plugin glue loads native code through `onde:ffi` under `ffi.load`, and `onde:plugin` performs read-only `fs`-gated introspection. `onde:zstd` is gated behind the `zstd` build feature (on by default in `onde`, off in `--no-default-features`) | ADR-0012: explicit non-transitive plugin dependencies without N-API or a host vtable, paired with local `.tar.zst` packing/verification in `tuckbox plugin` | `test/plugins/run.sh`, `test/js/lib/plugin.test.js`, `test/js/lib/zstd.test.js` |
 
 How a compiled app is produced, what the payload contains and why the engine stamp exists is
-`docs/standalone-build.md`; this section only records what a user can notice.
+`docs/plans/standalone-build-plan.md`; this section only records what a user can notice.
 
 ## 4. Buffer strategy
 
@@ -298,3 +328,31 @@ and scored by [compat-sweep-plan.md](../plans/compat-sweep-plan.md), and a passi
 into the guard list rather than copied into this corpus.
 
 A module with no tests is not supported, regardless of how much of it compiles.
+
+## Verification notes
+
+Base verification 2026-11-27 against `node v26.12.1`, at M7 plus `node:sqlite` and `onde:ffi`.
+
+- The M3–M5 rows and D35–D53 are green. `fs`, `fs/promises`, `stream`, `crypto`, `perf_hooks`,
+  `tty`, `net`, `http`/`https`, `tls`, `dns`, `zlib`, `child_process`, `worker_threads` and
+  `readline` are exercised by the corpus, the JS suites, `test/programs/run.sh`, `test/net/run.sh`
+  and `test/proc/run.sh`.
+- `node:sqlite` is exercised by `test/conformance/sqlite/` (thirteen Node-recorded cases, including
+  user-defined functions, the authorizer, sessions/changesets, virtual tables and extension
+  gating) and `test/js/lib/sqlite.test.js`.
+- `onde:ffi` is exercised by `test/ffi/run.sh`: a C fixture, a layout oracle, an 87-case JavaScript
+  matrix, the feature-off build, and the `ffi.load` gate.
+- `async_hooks` and `AsyncLocalStorage` are exercised by `test/async/run.sh` (a 96-cell propagation
+  matrix, hook semantics, and a 1M-promise retention check) and `test/conformance/async_hooks/`.
+- The web platform increments landed on 2026-12-01 and 2026-12-08. `node:stream/web` exports all 17
+  WHATWG classes (13 core from the pinned MIT `web-streams-polyfill` 4.5.1 plus
+  `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`, `DecompressionStream`),
+  `Readable`/`Writable`/`Duplex` expose lazy `toWeb`/`fromWeb`, `Blob`/`File`/`FormData` work with
+  `node:buffer`, and `Headers`/`Request`/`Response`/`fetch` are lazy non-enumerable globals (D92,
+  D93) over onde's `http`/`https` transport and incremental `ln-zlib` (WP1–WP6).
+  `stream-web.test.js`, `stream-web-extras.test.js`, `blob-formdata.test.js`,
+  `fetch-types.test.js`, and `fetch.test.js` are green under Node and onde; `surface.test.js` pins
+  the lazy descriptors and recorded messages. `WebSocket` (WP7–WP8) is planned for M11.
+- On 2026-12-01, `diagnostics_channel` gained the channel and tracing API from the vendored
+  dc-browser 1.0.4 build. `test/js/lib/diagnostics_channel.test.js` runs 17 cases under Node and
+  onde, and `test/js/lib/surface.test.js` records D94's absent Node 26 names.

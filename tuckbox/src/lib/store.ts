@@ -1,7 +1,7 @@
 /**
  * The content-addressed store: integrity checks, unpacking, and the hardlink farm.
  *
- * Filled in by the tarball workstream; see `docs/tuckbox.md` §1 and §4. Uses `fs` only; no
+ * Filled in by the tarball workstream; see `docs/plans/tuckbox-plan.md` §1 and §4. Uses `fs` only; no
  * network, so the registry workstream owns fetching.
  */
 

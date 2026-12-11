@@ -1,7 +1,10 @@
 # tuckbox
 
 A small npm. It reads a `package.json`, resolves the dependency graph against the npm registry, and
-writes a `node_modules` tree, using only `fs`, `https`, `zlib`, `path` and `process`.
+writes a `node_modules` tree. It runs on `onde` and on Node with the same output.
+
+User guide: [docs/guides/tuckbox.md](../docs/guides/tuckbox.md). Design record:
+[docs/plans/tuckbox-plan.md](../docs/plans/tuckbox-plan.md).
 
 ```sh
 pnpm build
@@ -48,14 +51,14 @@ why a stale package cannot survive a run.
 ### Whole-buffer zlib
 
 `node:zlib` on onde has no streaming inflate yet, so peak memory for one package is its compressed
-size plus its unpacked size. That is recorded in [docs/tuckbox.md](../docs/guides/tuckbox.md), and a
+size plus its unpacked size. That is recorded in [docs/plans/tuckbox-plan.md](../docs/plans/tuckbox-plan.md), and a
 streaming `Inflate` is the fix.
 
 ## What it does not do
 
 It skips lifecycle scripts, `.bin` links, peer and optional dependencies, native builds, publishing
 and workspaces. `file:`, `git:` and `http:` specs are rejected with a clear error. The full list,
-with the behaviour for each, is in [docs/tuckbox.md](../docs/guides/tuckbox.md) §5.
+with the behaviour for each, is in [docs/plans/tuckbox-plan.md](../docs/plans/tuckbox-plan.md) §5.
 
 ## Tests
 

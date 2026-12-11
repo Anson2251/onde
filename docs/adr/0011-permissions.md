@@ -565,4 +565,4 @@ nothing; it earns its keep only when the binary `eval`s plugins, which is a prod
 made. Two known-open details: relative grants have no meaningful base in a build-time blob (they would
 be absolute at build), and `wrappe` stages files and spawns `onde`, so it would pass
 `--permission-file` instead and inherits the signature caveat in
-[standalone-build.md](../guides/standalone-build.md).
+[standalone-build-plan.md](../plans/standalone-build-plan.md).

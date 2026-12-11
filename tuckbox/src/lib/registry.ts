@@ -1,7 +1,7 @@
 /**
  * The registry client: packuments and tarballs over `http`/`https`, nothing else.
  *
- * See `docs/tuckbox.md` §3 and §4. No `fs` beyond the optional cache directory; no dependency on
+ * See `docs/plans/tuckbox-plan.md` §3 and §4. No `fs` beyond the optional cache directory; no dependency on
  * the resolver.
  *
  * The same promise-based request helper serves both protocols and both document types. It has no
@@ -268,7 +268,7 @@ export async function getPackument(name: string, options: RegistryOptions = {}):
  *
  * Memory: this returns the whole compressed tarball in one `Buffer`. Peak live memory is roughly
  * twice the tarball size while the received chunks are concatenated, plus the caller's gunzip
- * output; there is no streaming inflate yet (docs/tuckbox.md §4). The caller checks integrity
+ * output; there is no streaming inflate yet (docs/plans/tuckbox-plan.md §4). The caller checks integrity
  * before anything is unpacked, so a poisoned cache is caught there, not here. Cached tarballs do
  * not expire: their bytes are content-addressed by the lockfile's integrity value.
  */

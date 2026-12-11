@@ -6,8 +6,8 @@
   downloading deferred). M12 (1.2).
 - Date: 2026-11-26, revised 2026-11-27, amended 2026-12-09
 - Related: [0010 FFI](0010-ffi-dlopen.md), [0011 permissions](0011-permissions.md),
-  [plugins-plan.md](../plans/plugins-plan.md), [ffi-plan.md](../plans/ffi-plan.md), [tuckbox.md](../guides/tuckbox.md),
-  [standalone-build.md](../guides/standalone-build.md), [static-lib.md](../research/static-lib.md),
+  [plugins-plan.md](../plans/plugins-plan.md), [ffi-plan.md](../plans/ffi-plan.md), [tuckbox-plan.md](../plans/tuckbox-plan.md),
+  [standalone-build-plan.md](../plans/standalone-build-plan.md), [static-lib.md](../research/static-lib.md),
   [roadmap.md](../roadmap.md)
 
 ## 1. Context
@@ -385,7 +385,7 @@ the vocabulary for forward compatibility.
 | `x86_64-pc-windows-msvc` | x86_64 | MSVC CRT | no — no `LoadLibrary` path |
 | `aarch64-pc-windows-msvc` | arm64 | MSVC CRT | no — no `LoadLibrary` path |
 
-The eight are the matrix in [standalone-build.md](../guides/standalone-build.md#21-naming-and-matrix); the
+The eight are the matrix in [standalone-build-plan.md](../plans/standalone-build-plan.md#21-naming-and-matrix); the
 four that load are the FFI's platform table. Everything else — 32-bit, big-endian, Windows GNU — is
 outside that matrix and therefore outside this field. The two are deliberately different lists: the
 matrix is what the project *builds*, the last column is what v1 *runs* — from 1.2, when FFI first
@@ -404,7 +404,7 @@ One distribution hazard the triple cannot express, and therefore a rule rather t
 newer glibc fails at `dlopen` with a symbol-version error. Plugins are built in the same pinned
 container as the SDK cells for that tuple, so every `*-gnu` plugin shares the floor the matrix
 records for that tuple — still to be fixed in
-[standalone-build.md](../guides/standalone-build.md#21-naming-and-matrix), where glibc 2.31 is the
+[standalone-build-plan.md](../plans/standalone-build-plan.md#21-naming-and-matrix), where glibc 2.31 is the
 candidate; there is no `libcFloor` field, because a number nobody verifies is the same mistake as a
 hash in the manifest (§4).
 

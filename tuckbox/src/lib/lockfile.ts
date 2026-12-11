@@ -1,5 +1,5 @@
 /**
- * `tuckbox.lock.json`: read, write, and the path-keyed shape described in `docs/tuckbox.md` §1.
+ * `tuckbox.lock.json`: read, write, and the path-keyed shape described in `docs/plans/tuckbox-plan.md` §1.
  *
  * The lockfile is the contract between `install` and `ci`: it is keyed by install path, carries
  * absolute tarball URLs and integrity values, and never contains a range. Everything here is

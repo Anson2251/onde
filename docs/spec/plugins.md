@@ -2,7 +2,7 @@
 
 - **Version:** 1.0 (Draft)
 - **Status:** Normative (reflects current implementation)
-- **Related:** [ADR-0012](../adr/0012-plugins.md), [plugins-plan.md](../plans/plugins-plan.md), [`onde:plugin` Reference](../reference/onde/plugin.md), [Tuckbox Guide](../guides/tuckbox.md)
+- **Related:** [ADR-0012](../adr/0012-plugins.md), [plugins-plan.md](../plans/plugins-plan.md), [`onde:plugin` Reference](../reference/onde/plugin.md), [Tuckbox Guide](../guides/tuckbox.md), [Tuckbox Plan](../plans/tuckbox-plan.md)
 
 ---
 

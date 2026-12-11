@@ -2,7 +2,7 @@
 
 > **Design status (2026-11-20):** this is survey material. The project decided against appending a
 > payload to a copy of the runtime; the shipping design links a static library instead. See
-> [`../standalone-build.md`](../guides/standalone-build.md), Appendix B for why appending was rejected.
+> [`standalone-build-plan.md`](../plans/standalone-build-plan.md), Appendix B for why appending was rejected.
 
 Research notes for `onde`/`onde` (Rust + QuickJS, 5.3 MB single binary today).
 Compiled 2026-11-20. Sources are primary where possible: Node's `src/node_sea*.cc` and API

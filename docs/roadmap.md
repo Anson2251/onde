@@ -533,7 +533,7 @@ what the remaining 1.5 KB per connection is. Full account in [m7-plan §12](plan
 - Diagnostics: `--cpu-prof`-onde (sampling profiler is out of scope; do **timing breakdown** by
   phase and op), `--trace-gc`, `--trace-events` (Chrome trace JSON), heap statistics.
 - `node:test` onde runner so the conformance corpus can be written in the API people know.
-- **Standalone builds** (`docs/standalone-build.md`): pulled in here because the bytecode snapshot
+- **Standalone builds** (`docs/plans/standalone-build-plan.md`): pulled in here because the bytecode snapshot
   is the same emitter, stamp and loader. Status: the link backend builds and runs real apps on the
   host cell (`test/standalone/run.sh`); the release matrix, `sdk` downloads against a real release
   and the wrappe backend are open.

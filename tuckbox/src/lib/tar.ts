@@ -1,7 +1,7 @@
 /**
  * A tar reader for npm tarballs, which are POSIX ustar produced by `npm pack` (`portable: true`).
  *
- * Filled in by the tarball workstream; see `docs/tuckbox.md` §4. Pure: no `fs`.
+ * Filled in by the tarball workstream; see `docs/plans/tuckbox-plan.md` §4. Pure: no `fs`.
  */
 
 import type { TarEntry, TarPackEntry } from "../types";

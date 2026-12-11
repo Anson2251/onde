@@ -11,8 +11,8 @@ implementation plans, and research notes.
 - [Getting Started with Native GUIs (`@onde/gui-iup`)](guides/gui.md) — Step-by-step tutorial covering your first window, `h.*` signatures, MVU, `ref`, `gui.factory`, `surface`, and permissions.
 - [FFI Guide (`onde:ffi`)](guides/ffi.md) — Calling C libraries via `dlopen`, typed boxers, structs, `Callback`, and `using` / `Symbol.dispose`.
 - [Permissions Guide (`--permission`)](guides/permissions.md) — Capability flags, JSONC policy files, and security boundaries.
-- [Standalone Builds & App Bundles (`ondec`)](guides/standalone-build.md) — Compiling single-file executables and `.app` bundles with plugin staging.
-- [Tuckbox Package & Plugin Manager](guides/tuckbox.md) — Installing npm packages and `onde-plugin/1` `.tar.zst` plugins.
+- [Standalone Builds & App Bundles (`ondec`)](guides/standalone-build.md) — Build a single executable, a portable bundle, or a macOS `.app` from a JS/TS app.
+- [Tuckbox Package & Plugin Manager](guides/tuckbox.md) — Installing npm packages, replaying lockfiles, and managing local `.tar.zst` plugins.
 
 ---
 

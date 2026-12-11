@@ -178,7 +178,7 @@ Adds a `tuckbox plugin <subcommand>` family without altering any existing npm co
    - `tuckbox plugin ls` on `onde` merges locked, vendored, built-in, and shadowed plugins.
 3. **Documentation:**
    - `docs/onde/zstd.md` and `docs/onde/plugin.md`, linked from `docs/onde/README.md`.
-   - Update `docs/compat.md` (next free divergence number), `docs/tuckbox.md`, `docs/adr/0012-plugins.md` (status → `accepted`), and `docs/roadmap.md`.
+   - Update `docs/compat.md` (next free divergence number), `docs/plans/tuckbox-plan.md`, `docs/adr/0012-plugins.md` (status → `accepted`), and `docs/roadmap.md`.
 
 ---
 
