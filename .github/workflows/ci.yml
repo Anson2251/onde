@@ -3,7 +3,14 @@ name: ci
 on:
   push:
     branches: [main]
+    # Documentation and the Astro site are checked by site.yml; keep this matrix for code.
+    paths-ignore:
+      - "docs/**"
+      - "site/**"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "site/**"
   # The hard performance gates and the soak run here, on the reference-scheduled machine, not on
   # every push: a shared runner measures the runner (m7-plan §5).
   schedule:
