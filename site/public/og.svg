@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#F4F1EA" />
+  <text x="80" y="100" fill="#625D55" font-family="IBM Plex Mono" font-size="22" letter-spacing="3">A NODE-COMPATIBLE RUNTIME / QUICKJS + RUST</text>
+  <text x="76" y="306" fill="#000000" font-family="Instrument Sans" font-size="196" font-weight="600" letter-spacing="-8">onde</text>
+  <text x="80" y="398" fill="#000000" font-family="Instrument Sans" font-size="54" font-weight="500" letter-spacing="-1">Run the JavaScript around your tool.</text>
+  <path d="M80 520 C 140 470, 200 570, 260 520 S 380 470, 440 520 S 560 570, 620 520 S 740 470, 800 520 S 920 570, 980 520 S 1100 470, 1120 520" fill="none" stroke="#000000" stroke-width="1.5" opacity="0.5" />
+  <text x="80" y="588" fill="#625D55" font-family="IBM Plex Mono" font-size="24" letter-spacing="0.5">7.8 MB binary · 5.3 ms cold start · Node-compatible</text>
+</svg>

@@ -1,0 +1,114 @@
+---
+interface Props {
+    code: string;
+    filename?: string;
+    label?: string;
+}
+
+const { code, filename, label = "Code" } = Astro.props;
+---
+
+<figure class="code-card">
+    <figcaption class="code-head">
+        <span class="code-title">{filename ?? label}</span>
+        <button class="copy" type="button" data-copy-code aria-label="Copy code">Copy</button>
+    </figcaption>
+    <pre tabindex="0"><code set:html={code} /></pre>
+</figure>
+
+<script>
+    for (const button of document.querySelectorAll("[data-copy-code]")) {
+        button.addEventListener("click", async () => {
+            const card = button.closest(".code-card");
+            const code = card?.querySelector("code")?.textContent ?? "";
+            const original = button.textContent;
+            try {
+                await navigator.clipboard.writeText(code);
+                button.textContent = "Copied";
+            } catch {
+                button.textContent = "Failed";
+            }
+            window.setTimeout(() => {
+                button.textContent = original;
+            }, 1600);
+        });
+    }
+</script>
+
+<style>
+    .code-card {
+        margin: 0;
+        border: 1px solid var(--rule);
+        background: var(--paper);
+    }
+
+    .code-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        min-height: 2.25rem;
+        padding: 0.25rem 0.35rem 0.25rem 0.75rem;
+        border-bottom: 1px solid var(--rule);
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    .code-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .copy {
+        flex: 0 0 auto;
+        padding: 0.25rem 0.45rem;
+        border: 1px solid var(--rule);
+        background: transparent;
+        color: var(--ink);
+        font: inherit;
+        font-weight: 600;
+        letter-spacing: inherit;
+        text-transform: inherit;
+        cursor: pointer;
+    }
+
+    .copy:hover {
+        border-color: var(--hatch-border);
+        background-color: var(--hatch-fill);
+        background-image: var(--hatch-image);
+        color: var(--hatch-ink);
+        text-shadow: var(--shade-shadow);
+    }
+
+    pre {
+        margin: 0;
+        padding: 1.25rem;
+        overflow-x: auto;
+        font-family: var(--font-mono);
+        font-size: 0.8125rem;
+        font-weight: 500;
+        line-height: 1.7;
+        tab-size: 4;
+    }
+
+    pre:focus-visible {
+        outline: 2px solid var(--ink);
+        outline-offset: -2px;
+    }
+
+    code {
+        font-family: inherit;
+    }
+
+    @media (max-width: 720px) {
+        pre {
+            padding: 1rem;
+            font-size: 0.75rem;
+        }
+    }
+</style>

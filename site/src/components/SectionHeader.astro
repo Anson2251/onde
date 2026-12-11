@@ -1,0 +1,81 @@
+---
+interface Props {
+    index: string;
+    label: string;
+    title: string;
+    deck: string;
+    id: string;
+    bordered?: boolean;
+    showIndex?: boolean;
+}
+
+const { index, label, title, deck, id, bordered = true, showIndex = true } = Astro.props;
+---
+
+<header class:list={["section-header", { bordered, "no-index": !showIndex }]}>
+    {
+        showIndex && (
+            <p class="section-index">
+                <span>§{index}</span>
+                <span>{label}</span>
+            </p>
+        )
+    }
+    <h2 id={id}>{title}</h2>
+    <p class="section-deck">{deck}</p>
+</header>
+
+<style>
+    .section-header {
+        padding-top: 1rem;
+    }
+
+    .section-header.bordered {
+        border-top: 1px solid var(--rule);
+    }
+
+    .section-header.no-index {
+        padding-top: 0;
+    }
+
+    .section-index {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 1rem;
+        margin: 0 0 2.5rem;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    h2 {
+        max-width: 16ch;
+        margin: 0;
+        font-size: clamp(2.25rem, 3.6vw, 3.25rem);
+        font-weight: 560;
+        letter-spacing: -0.035em;
+        line-height: 1.04;
+    }
+
+    .section-deck {
+        max-width: 52ch;
+        margin: 1.5rem 0 0;
+        color: var(--ink-soft);
+        font-size: 1.125rem;
+        font-weight: 450;
+        line-height: 1.55;
+    }
+
+    @media (max-width: 720px) {
+        .section-index {
+            margin-bottom: 1.5rem;
+        }
+
+        h2 {
+            max-width: none;
+        }
+    }
+</style>

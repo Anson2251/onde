@@ -1,0 +1,29 @@
+/* The proofreader notation, shared by the homepage code cards and the legend.
+   Docs code blocks get the same devices from the Shiki themes. */
+
+.tok-kw {
+    font-weight: 600;
+}
+
+.tok-str {
+    font-style: italic;
+    font-weight: 500;
+}
+
+.tok-fn {
+    font-weight: 500;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+}
+
+.tok-comment {
+    color: var(--muted);
+    font-style: italic;
+    font-weight: 500;
+}
+
+.tok-punct {
+    color: var(--muted);
+    font-weight: 500;
+}

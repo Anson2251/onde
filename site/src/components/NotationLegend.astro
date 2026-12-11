@@ -1,0 +1,87 @@
+---
+const items = [
+    { label: "Keyword", sample: '<span class="tok-kw">const</span>' },
+    { label: "String", sample: '<span class="tok-str">"text"</span>' },
+    { label: "Comment", sample: '<span class="tok-comment">// note</span>' },
+    { label: "Call", sample: '<span class="tok-fn">readFile</span>' },
+];
+---
+
+<div class="notation-legend" aria-label="Code notation">
+    <p class="legend-title">Notation</p>
+    <dl>
+        {
+            items.map((item) => (
+                <div class="legend-item">
+                    <dt>{item.label}</dt>
+                    <dd><code set:html={item.sample} /></dd>
+                </div>
+            ))
+        }
+    </dl>
+</div>
+
+<style>
+    .notation-legend {
+        display: grid;
+        grid-template-columns: 8rem 1fr;
+        gap: 1rem;
+        margin-top: var(--space-6);
+        padding-top: 0.75rem;
+        border-top: 1px solid var(--rule);
+    }
+
+    .legend-title {
+        margin: 0;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    dl {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 2rem;
+        margin: 0;
+    }
+
+    .legend-item {
+        display: flex;
+        align-items: baseline;
+        gap: 0.6rem;
+    }
+
+    dt {
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.625rem;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+    }
+
+    dd {
+        margin: 0;
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 500;
+    }
+
+    code {
+        font-family: inherit;
+    }
+
+    @media (max-width: 720px) {
+        .notation-legend {
+            grid-template-columns: 1fr;
+            gap: 0.75rem;
+        }
+
+        dl {
+            gap: 0.5rem 1.25rem;
+        }
+    }
+</style>

@@ -11,6 +11,7 @@ criteria, see [docs/roadmap.md](../roadmap.md).
 | --- | --- |
 | [compat-sweep-plan.md](compat-sweep-plan.md) | M9 — Upstream Node.js compatibility sweep and release readiness |
 | [m11-plan.md](m11-plan.md) | M11 — Web Platform (`fetch`, `WebSocket`, Web Streams, `Blob`/`File`/`FormData`) |
+| [homepage-plan.md](homepage-plan.md) | Homepage and docs site (Astro + Starlight), draft |
 | [wasm-plan.md](wasm-plan.md) | Draft — WebAssembly (`onde:wasm`) exploration |
 
 ## Completed Milestone & Feature Plans

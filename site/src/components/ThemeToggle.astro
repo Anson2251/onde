@@ -1,0 +1,19 @@
+---
+// The button label is drawn by CSS from the current data-theme, so there is no flash before the
+// script runs. The script only flips the attribute and stores the choice under Starlight's key.
+---
+
+<button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle color theme">
+    <span class="theme-light">Dark</span><span class="theme-dark">Light</span>
+</button>
+
+<script>
+    const root = document.documentElement;
+    for (const button of document.querySelectorAll("[data-theme-toggle]")) {
+        button.addEventListener("click", () => {
+            const next = root.dataset.theme === "dark" ? "light" : "dark";
+            root.dataset.theme = next;
+            localStorage.setItem("starlight-theme", next);
+        });
+    }
+</script>

@@ -136,7 +136,7 @@ try {
 
 CSS rules apply **strictly to `surface` widgets** (never native OS controls). `styleSheet(cssText)` throws `TypeError` for non-string input and returns a frozen `{ __isStyleSheet: true, rootVars, darkRootVars, lightRootVars, rules }`:
 
-```ebnf
+```text
 stylesheet       := (whitespace | comment | rule | media_rule)* ;
 comment          := "/*" .*? "*/" ;
 media_rule       := "@media" "(" "prefers-color-scheme" ":" ("dark" | "light") ")"

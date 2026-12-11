@@ -6,7 +6,7 @@ onde runs the code around the work: CLIs, build steps, config, request handlers 
 the plugin layer inside another tool. It speaks Node's module system (`require`, `import`,
 `node_modules`, `exports` maps), its core modules (`fs`, `stream`, `net`, `http`, `https`, `tls`,
 `dns`, `zlib`, `sqlite`, `child_process`, `worker_threads`) and its globals, and installs as a
-7.6 MB binary (3.7 MB with every optional module compiled out).
+7.8 MB binary (3.7 MB with every optional module compiled out).
 
 Status: M0–M8, M10 (`onde:ffi`), REPL, `tuckbox` plugins, `ondec bundle`, and `@onde/gui-iup`
 (50 native widgets including 2D `canvas` & CSS-styled `surface`) are implemented; M9 (1.0
@@ -195,17 +195,19 @@ full inventory, repo layout and every harness are in [docs/internals/internals.m
 
 ## Footprint
 
-Measured on one machine (M3 MacBook Air, macOS arm64) on 2026-11-24, release build, Node 26.12.1
-and Bun 1.3.10; the onde column was re-measured after M7 and again after `node:sqlite` landed, on
-the same machine with `lowpowermode` off and a load average near 5, which is why the three runtimes
-reproduce their earlier figures while onde's moved. Cold start is medians of three; compute is
-medians of five repetitions per workload. Harnesses: `test/net/bench.sh`,
-`test/net/coldstart.js` and `test/bench/run.js`. Peak RSS is the one figure not re-measured: the
-machine's sampler falls back to `footprint`, whose 1 MB granularity cannot resolve the change.
+Measured on one machine (M3 MacBook Air, macOS arm64), release build. The install sizes were
+measured on 2026-12-10 from the extracted official macOS arm64 tarballs: Node 26.14.0 and Bun
+1.3.10. The other rows are from the 2026-11-24 run with Node 26.12.1 and Bun 1.3.10; the onde
+column was re-measured after M7 and again after `node:sqlite` landed, on the same machine with
+`lowpowermode` off and a load average near 5, which is why the three runtimes reproduce their
+earlier figures while onde's moved. Cold start is medians of three; compute is medians of five
+repetitions per workload. Harnesses: `test/net/bench.sh`, `test/net/coldstart.js` and
+`test/bench/run.js`. Peak RSS is the one figure not re-measured: the machine's sampler falls back
+to `footprint`, whose 1 MB granularity cannot resolve the change.
 
 | metric | onde | Node 26 | Bun 1.3 |
 |---|---:|---:|---:|
-| install size, full features (default) | 7.6 MB | 77 MB | 58 MB |
+| install size, full features (default) | 7.8 MB | 223 MB | 59 MB |
 | install size, no optional features | 3.7 MB | — | — |
 | cold start, `-e '1+1'` | 11.6 ms | 92.9 ms | 8.0 ms |
 | cold start, `require("http")` | 18.4 ms | 94.2 ms | 15.5 ms |
@@ -220,23 +222,22 @@ QuickJS has an engine to initialize either way.
 ### Feature flags and what they cost
 
 The baseline is the minimal release build, `--no-default-features` at 3.7 MB; the full build is
-7.6 MB. Each figure is what that flag adds on top of the baseline.
+7.8 MB. Each figure is what that flag adds on top of the baseline.
 
 | feature | modules it brings back | footprint | what it links |
 |---|---|---:|---|
 | baseline | core only (`fs`, `stream`, `buffer`, `console`, `path`, `os` …) | 3.7 MB | QuickJS, the runtime core, tokio (fs pool, child_process IPC, signals) |
+| `repl` | interactive REPL (`onde`, `onde -i`) | +48 KB | `ln-repl` (zero new deps; `libc::termios` on Unix) |
 | `node-zlib` | `zlib` | +106 KB | zlib |
 | `node-crypto` | `crypto` | +127 KB | `ln-crypto`: SHA-1, SHA-2, MD5, HMAC, HKDF |
+| `ffi` | `onde:ffi` | +170 KB | the system libffi (`-lffi`) |
 | `node-net` | `net`, `http`, `dns` | +220 KB | the socket layer and the `ln-http` HTTP/1.1 codec |
+| `zstd` | `onde:zstd` | +536 KB | `zstd` 0.13 (C `libzstd` compressor and decompressor) |
 | `node-tls` | `tls`, `https` | +1.4 MB | rustls, tokio-rustls, `ring`, `webpki-roots`, `rustls-pemfile` |
 | `node-sqlite` | `node:sqlite` | +2.1 MB | the bundled SQLite 3.53.2 amalgamation |
-| `ffi` | `onde:ffi` | +170 KB | the system libffi (`-lffi`) |
-| `repl` | interactive REPL (`onde`, `onde -i`) | +48 KB | `ln-repl` (zero new deps; `libc::termios` on Unix) |
-| `zstd` | `onde:zstd` | +536 KB | `zstd` 0.13 (C `libzstd` compressor and decompressor) |
 
-The measured costs add up to the full build, and each is measured as a step on the ladder rather
-than by subtracting from the full build, so they are what a size-trimmed build actually pays when
-the module comes back. Measured on the same machine and system as the table above (M3 MacBook Air,
+Each cost is measured as a step on the ladder rather than by subtracting from the full build, so
+it is what a size-trimmed build actually pays when the module comes back. Measured on the same machine and system as the table above (M3 MacBook Air,
 macOS arm64), on 2026-11-25, release profile with thin LTO. The byte-level figures move with the
 toolchain and the linker; the deltas are the part worth comparing, and
 `./test/features/size.sh` re-measures them on the machine it runs on.
@@ -344,7 +345,7 @@ arm64, release build):
 
 A compiled app never parses its sources: a 1.9 MiB module loads from bytecode in about 5 ms where
 `onde` needs about 790 ms to parse it. A hello-world app is also smaller than the interpreter that
-produced it — 6.9 MB against `onde`'s 7.6 MB — because only the runtime code the app reaches is
+produced it — 6.9 MB against `onde`'s 7.8 MB — because only the runtime code the app reaches is
 linked in.
 
 The size table was measured before `node:sqlite` landed. The default SDK now carries the bundled

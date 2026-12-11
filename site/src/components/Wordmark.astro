@@ -1,0 +1,43 @@
+---
+interface Props {
+    href?: string;
+}
+
+const href = Astro.props.href ?? import.meta.env.BASE_URL;
+---
+
+<a class="wordmark" href={href} aria-label="onde home">
+    <span class="wordmark-text">onde</span>
+    <svg class="wordmark-wave" viewBox="0 0 47 12" aria-hidden="true" focusable="false">
+        <path
+            d="M1 8c6-8 10-8 15 0s10 8 16 0 10-8 15 0"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+        ></path>
+    </svg>
+</a>
+
+<style>
+    .wordmark {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        text-decoration: none;
+    }
+
+    .wordmark-text {
+        font-family: var(--font-sans);
+        font-size: 1.25rem;
+        font-weight: 560;
+        letter-spacing: -0.045em;
+        line-height: 1;
+    }
+
+    .wordmark-wave {
+        width: 2.75rem;
+        height: 0.75rem;
+        color: var(--ink);
+        overflow: visible;
+    }
+</style>

@@ -1,0 +1,147 @@
+---
+interface Link {
+    label: string;
+    href: string;
+}
+
+interface Props {
+    title: string;
+    description: string;
+    href?: string;
+    links?: Link[];
+}
+
+const { title, description, href, links } = Astro.props;
+---
+
+<article class="docs-card">
+    {
+        href ? (
+            <a class="card-link" href={href}>
+                <h3>{title}</h3>
+                <p>{description}</p>
+                <span class="open">Open</span>
+            </a>
+        ) : (
+            <div class="card-body">
+                <h3>{title}</h3>
+                <p>{description}</p>
+                <ul class="card-links">
+                    {links?.map((link) => (
+                        <li>
+                            <a href={link.href}>{link.label}</a>
+                        </li>
+                    ))}
+                </ul>
+            </div>
+        )
+    }
+</article>
+
+<style>
+    .docs-card {
+        display: flex;
+        min-height: 12rem;
+        border: 1px solid var(--rule);
+        background: var(--paper);
+    }
+
+    .docs-card:hover,
+    .docs-card:focus-within {
+        background-color: var(--hatch-fill);
+        background-image: var(--hatch-image);
+        color: var(--hatch-ink);
+        border-color: var(--hatch-border);
+        text-shadow: var(--shade-shadow);
+    }
+
+    .card-link,
+    .card-body {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        padding: 1.5rem;
+        color: inherit;
+        text-decoration: none;
+    }
+
+    .card-link:hover h3,
+    .card-link:hover .open {
+        color: var(--hatch-ink);
+    }
+
+    .docs-card:hover .card-link,
+    .docs-card:hover .card-body,
+    .docs-card:focus-within .card-link,
+    .docs-card:focus-within .card-body {
+        color: var(--hatch-ink);
+    }
+
+    h3 {
+        margin: 0 0 0.75rem;
+        font-size: 1.375rem;
+        font-weight: 560;
+        letter-spacing: -0.02em;
+    }
+
+    p {
+        margin: 0;
+        color: var(--ink-soft);
+        font-size: 0.9375rem;
+        font-weight: 450;
+        line-height: 1.55;
+    }
+
+    .docs-card:hover p,
+    .docs-card:focus-within p {
+        color: var(--paper);
+    }
+
+    .open {
+        margin-top: auto;
+        padding-top: 1.5rem;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    .card-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1.25rem;
+        margin: auto 0 0;
+        padding: 1rem 0 0;
+        list-style: none;
+    }
+
+    .card-links a {
+        color: var(--ink);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 500;
+        text-decoration: none;
+    }
+
+    .card-links a:hover {
+        text-decoration: underline;
+        text-decoration-thickness: 2px;
+    }
+
+    .docs-card:hover .card-links,
+    .docs-card:focus-within .card-links {
+        border-color: color-mix(in srgb, var(--paper) 22%, var(--ink));
+    }
+
+    .docs-card:hover .card-links a,
+    .docs-card:focus-within .card-links a {
+        color: var(--hatch-ink);
+    }
+
+    .docs-card:hover .open,
+    .docs-card:focus-within .open {
+        color: var(--hatch-ink);
+    }
+</style>

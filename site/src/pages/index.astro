@@ -1,0 +1,700 @@
+---
+import Landing from "../layouts/Landing.astro";
+import Hero from "../components/Hero.astro";
+import MeasurementBand from "../components/MeasurementBand.astro";
+import SectionHeader from "../components/SectionHeader.astro";
+import SectionIndex from "../components/SectionIndex.astro";
+import SpecTable from "../components/SpecTable.astro";
+import CodeCard from "../components/CodeCard.astro";
+import Ledger from "../components/Ledger.astro";
+import LimitsNote from "../components/LimitsNote.astro";
+import DocsCard from "../components/DocsCard.astro";
+import { featureLadder, figures, installs, measurements } from "../data/figures";
+import { ffiSnippet, permissionSnippet } from "../data/snippets";
+
+const base = import.meta.env.BASE_URL;
+
+const modules = [
+    "assert",
+    "buffer",
+    "child_process",
+    "crypto",
+    "dns",
+    "events",
+    "fs",
+    "http",
+    "https",
+    "module",
+    "net",
+    "os",
+    "path",
+    "process",
+    "sqlite",
+    "stream",
+    "string_decoder",
+    "timers",
+    "tls",
+    "url",
+    "util",
+    "worker_threads",
+    "zlib",
+];
+
+const ways = [
+    {
+        label: "Run",
+        copy: "Run a CLI or a build script without rewriting it.",
+        command: "onde ./build.js",
+        href: `${base}docs/guides/permissions/`,
+        link: "Permissions guide",
+    },
+    {
+        label: "Ship",
+        copy: "Compile a single-file executable with the runtime and your plugins inside.",
+        command: "ondec build app.js -o app",
+        href: `${base}docs/guides/standalone-build/`,
+        link: "Standalone builds",
+    },
+];
+
+const capabilities = [
+    "fs.read",
+    "fs.write",
+    "net.connect",
+    "net.listen",
+    "net.resolve",
+    "child.spawn",
+    "worker.spawn",
+    "env.read",
+    "ffi.load",
+];
+
+const extensions = [
+    {
+        name: "onde:ffi",
+        description: "Call C libraries at runtime with typed FFI declarations.",
+        href: `${base}docs/reference/onde/ffi/`,
+    },
+    {
+        name: "onde:plugin",
+        description: "Load packages that run inside the host process.",
+        href: `${base}docs/reference/onde/plugin/`,
+    },
+    {
+        name: "@onde/gui-iup",
+        description: "Build native windows with IUP and a small MVU surface.",
+        href: `${base}docs/reference/gui/`,
+    },
+    {
+        name: "onde:loop",
+        description: "Install a custom event loop for embeds.",
+        href: `${base}docs/reference/onde/loop/`,
+    },
+    {
+        name: "onde:zstd",
+        description: "Compress and decompress with Zstandard.",
+        href: `${base}docs/reference/onde/zstd/`,
+    },
+    {
+        name: "onde:lz4",
+        description: "Move blocks with LZ4.",
+        href: `${base}docs/reference/onde/lz4/`,
+    },
+];
+
+const featureRows = featureLadder.map((row) => [row.build, row.modules, row.size]);
+const nodeMb = Number(figures.nodeInstall);
+const bunMb = Number(figures.bunInstall);
+const ondePct = Math.max(3, Math.round((Number(figures.fullBuild) / nodeMb) * 100));
+const bunPct = Math.round((bunMb / nodeMb) * 100);
+---
+
+<Landing
+    title="onde | A Node-compatible JavaScript runtime"
+    description="A Node-compatible JavaScript runtime: QuickJS as the engine, Rust as the host. 7.8 MB, 5.3 ms cold start, Node's module system, permissions, and FFI."
+>
+    <Hero />
+    <MeasurementBand />
+
+    <section class="section wrap" aria-labelledby="node-title">
+        <SectionIndex index="01" label="Node compatibility" />
+        <div class="split">
+            <div class="intro-copy">
+                <SectionHeader
+                    id="node-title"
+                    index="01"
+                    label="Node compatibility"
+                    title="Node, where it matters."
+                    deck="Run the code you already have. The module system, core modules, and the package rules are the parts a tool actually touches."
+                    bordered={false}
+                    showIndex={false}
+                />
+                <div class="prose">
+                    <p>
+                        Most scripts need a handful of modules and the resolver that finds them.{" "}
+                        <code>node_modules</code>, exports maps, conditional exports, and ESM with
+                        top-level await are all there.
+                    </p>
+                    <p>
+                        A missing or divergent API is listed in the{" "}
+                        <a href={`${base}docs/reference/compat/`}>compatibility matrix</a>.
+                    </p>
+                </div>
+            </div>
+            <ul class="module-grid" aria-label="Core modules">
+                {modules.map((name) => <li>{name}</li>)}
+            </ul>
+        </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="ways-title">
+        <SectionHeader
+            id="ways-title"
+            index="02"
+            label="Entry points"
+            title="Two ways in."
+            deck="One binary can run a script or become part of the executable."
+        />
+        <div class="ways">
+            {
+                ways.map((way) => (
+                    <article class="way">
+                        <p class="way-label">{way.label}</p>
+                        <p>{way.copy}</p>
+                        <p class="command"><code>{way.command}</code></p>
+                        <a class="way-link" href={way.href}>{way.link}</a>
+                    </article>
+                ))
+            }
+        </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="size-title">
+        <SectionIndex index="03" label="Footprint" />
+        <div class="size-layout">
+            <div class="size-copy">
+                <SectionHeader
+                    id="size-title"
+                    index="03"
+                    label="Footprint"
+                    title="Small by construction."
+                    deck="The default build is 7.8 MB. A minimal build is 3.7 MB. Features can be added one at a time."
+                    bordered={false}
+                    showIndex={false}
+                />
+                <div class="bars">
+                    <p class="bars-title">Install size, MB</p>
+                    <div class="bar-row">
+                        <span class="bar-label">onde</span>
+                        <span class="bar-track" aria-hidden="true">
+                            <span class="bar-fill" style={`width: ${ondePct}%`}></span>
+                        </span>
+                        <span class="bar-value">{figures.fullBuild} MB</span>
+                    </div>
+                    <div class="bar-row">
+                        <span class="bar-label">Bun</span>
+                        <span class="bar-track" aria-hidden="true">
+                            <span class="bar-fill" style={`width: ${bunPct}%`}></span>
+                        </span>
+                        <span class="bar-value">{figures.bunInstall} MB</span>
+                    </div>
+                    <div class="bar-row">
+                        <span class="bar-label">Node</span>
+                        <span class="bar-track" aria-hidden="true">
+                            <span class="bar-fill" style="width: 100%"></span>
+                        </span>
+                        <span class="bar-value">{figures.nodeInstall} MB</span>
+                    </div>
+                    <p class="bars-caption">
+                        Node {installs.node} and Bun {installs.bun} installs, extracted from the
+                        official macOS arm64 tarballs.
+                    </p>
+                </div>
+            </div>
+            <div class="spec-side">
+                <SpecTable head={["Build", "Adds", "Size"]} rows={featureRows} />
+            </div>
+        </div>
+        <p class="method">
+            Feature sizes measured {measurements.date}. Methods:{" "}
+            <a href={measurements.featureBench}>test/features/size.sh</a>.
+        </p>
+    </section>
+
+    <section class="section wrap" aria-labelledby="permissions-title">
+        <SectionIndex index="04" label="Permissions" />
+        <div class="split split-code">
+            <div class="permissions-copy">
+                <SectionHeader
+                    id="permissions-title"
+                    index="04"
+                    label="Permissions"
+                    title="Governed by default."
+                    deck="When a tool runs third-party code, the authority question comes first. onde can deny every capability and grant only what the code needs."
+                    bordered={false}
+                    showIndex={false}
+                />
+                <div class="permissions-code">
+                    <CodeCard filename="terminal" code={permissionSnippet} label="Permission transcript" />
+                </div>
+            </div>
+            <div class="prose permissions-prose">
+                <p>
+                    Pass <code>--permission</code> to switch to default-deny. Then grant the nine
+                    capabilities explicitly, from the command line or from a JSON policy file.
+                </p>
+                <ul class="capabilities" aria-label="Capabilities">
+                    {capabilities.map((name) => <li>{name}</li>)}
+                </ul>
+                <p class="section-links">
+                    <a href={`${base}docs/guides/permissions/`}>Permissions guide</a>
+                    <a href={`${base}docs/spec/permissions/`}>Permissions spec</a>
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="extensions-title">
+        <SectionHeader
+            id="extensions-title"
+            index="05"
+            label="Extensions"
+            title="Beyond Node."
+            deck="Some work does not have a Node API. onde ships six modules for the jobs its tools need."
+        />
+        <Ledger rows={extensions} />
+    </section>
+
+    <section class="section wrap" aria-labelledby="ffi-title">
+        <SectionIndex index="06" label="FFI" />
+        <div class="split">
+            <div class="intro-copy">
+                <SectionHeader
+                    id="ffi-title"
+                    index="06"
+                    label="FFI"
+                    title="C without the ceremony."
+                    deck="Load the library and call the symbol. Declarations are optional; no bindgen, no node-gyp, no build step."
+                    bordered={false}
+                    showIndex={false}
+                />
+                <div class="prose">
+                    <p>
+                        <code>onde:ffi</code> loads a shared library at runtime. Add a signature
+                        when you want checked declarations, or call an undeclared symbol and let
+                        inference read the argument types from strings, boxed scalars, and buffers.
+                        The return type defaults to <code>i32</code>.
+                    </p>
+                    <p>
+                        When permissions are on, grant <code>ffi.load</code> with{" "}
+                        <code>--allow-ffi</code>.
+                    </p>
+                    <p class="section-links">
+                        <a href={`${base}docs/guides/ffi/`}>FFI guide</a>
+                        <a href={`${base}docs/reference/onde/ffi/`}>FFI reference</a>
+                    </p>
+                </div>
+            </div>
+            <div class="ffi-code">
+                <CodeCard filename="ffi.js" code={ffiSnippet} />
+            </div>
+        </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="limits-title">
+        <SectionHeader
+            id="limits-title"
+            index="07"
+            label="Performance"
+            title="Where it ends."
+            deck="onde is built for tools, not for a busy socket server."
+        />
+        <LimitsNote />
+    </section>
+
+    <section class="section wrap" aria-labelledby="docs-title">
+        <SectionHeader
+            id="docs-title"
+            index="08"
+            label="Docs"
+            title="Read next."
+            deck="The docs are organized by what you are trying to do."
+        />
+        <div class="docs-grid">
+            <DocsCard
+                title="Guides"
+                description="Start with the guide that matches the job: a first GUI, FFI, permissions, standalone builds, or tuckbox."
+                href={`${base}docs/guides/`}
+            />
+            <DocsCard
+                title="Reference"
+                description="The API reference and the compatibility matrix, with the divergences recorded."
+                href={`${base}docs/reference/`}
+            />
+            <DocsCard
+                title="Specifications"
+                description="The runtime, permissions, FFI, plugins, and the GUI surface."
+                href={`${base}docs/spec/`}
+            />
+            <DocsCard
+                title="Contributor docs"
+                description="Internals, decisions, plans, and research notes."
+                links={[
+                    { label: "Internals", href: `${base}docs/internals/` },
+                    { label: "ADRs", href: `${base}docs/adr/` },
+                    { label: "Plans", href: `${base}docs/plans/` },
+                    { label: "Research", href: `${base}docs/research/` },
+                ]}
+            />
+        </div>
+    </section>
+</Landing>
+
+<style>
+    .section {
+        padding-block: var(--space-9) 0;
+    }
+
+    .section-body {
+        margin-top: var(--space-7);
+    }
+
+    .split {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: var(--space-8);
+        align-items: start;
+    }
+
+    .prose {
+        max-width: 52ch;
+    }
+
+    .prose p {
+        margin: 0 0 1.1rem;
+        font-size: 1rem;
+        font-weight: 450;
+        line-height: 1.65;
+    }
+
+    .prose p:last-child {
+        margin-bottom: 0;
+    }
+
+    .prose a {
+        color: var(--ink);
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 2px;
+    }
+
+    .prose a:hover {
+        text-decoration-thickness: 2px;
+    }
+
+    .section code {
+        font-family: var(--font-mono);
+        font-size: 0.92em;
+        font-weight: 500;
+    }
+
+    .intro-copy .prose {
+        margin-top: var(--space-5);
+    }
+
+    .module-grid {
+        align-self: center;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        margin: 0;
+        padding: 0;
+        border-top: 1px solid var(--rule);
+        list-style: none;
+    }
+
+    .module-grid li {
+        padding: 0.45rem 0;
+        border-bottom: 1px solid var(--rule);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 500;
+    }
+
+    .ways {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin-top: var(--space-7);
+        border-top: 1px solid var(--ink);
+    }
+
+    .way {
+        display: flex;
+        flex-direction: column;
+        padding: 1.25rem 1.5rem 1.25rem 0;
+        border-right: 1px solid var(--rule);
+    }
+
+    .way:not(:first-child) {
+        padding-left: 1.5rem;
+    }
+
+    .way:last-child {
+        border-right: 0;
+        padding-right: 0;
+    }
+
+    .way-label {
+        margin: 0 0 1rem;
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    .way p:not(.way-label) {
+        margin: 0;
+        max-width: 32ch;
+        font-size: 0.9375rem;
+        font-weight: 450;
+        line-height: 1.55;
+    }
+
+    .command {
+        margin-top: auto;
+        padding-top: 1.5rem;
+        color: var(--ink);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 500;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+    }
+
+    .way-link {
+        margin-top: 0.85rem;
+        color: var(--ink);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 500;
+        letter-spacing: 0.06em;
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 2px;
+    }
+
+    .way-link:hover {
+        text-decoration-thickness: 2px;
+    }
+
+    .size-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+        gap: var(--space-8);
+        align-items: start;
+    }
+
+    .spec-side {
+        min-width: 0;
+        align-self: center;
+    }
+
+    .size-copy {
+        min-width: 0;
+    }
+
+    .size-copy .bars {
+        margin-top: var(--space-6);
+    }
+
+    .bars {
+        padding-top: 0.4rem;
+    }
+
+    .bars-title {
+        margin: 0 0 1rem;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+    }
+
+    .bar-row {
+        display: grid;
+        grid-template-columns: 3.5rem minmax(0, 1fr) 4.5rem;
+        gap: 0.75rem;
+        align-items: center;
+        padding: 0.55rem 0;
+        border-bottom: 1px solid var(--rule);
+    }
+
+    .bar-row:first-of-type {
+        border-top: 1px solid var(--ink);
+    }
+
+    .bar-label {
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 500;
+    }
+
+    .bar-track {
+        display: block;
+        height: 0.65rem;
+        border: 1px solid var(--ink);
+    }
+
+    .bar-fill {
+        display: block;
+        height: 100%;
+        background-color: var(--paper);
+        background-image: var(--hatch-image);
+    }
+
+    .bar-value {
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 500;
+        text-align: right;
+    }
+
+    .bars-caption {
+        margin: 0.75rem 0 0;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.625rem;
+        font-weight: 500;
+        line-height: 1.5;
+    }
+
+    .method {
+        margin: var(--space-5) 0 0;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 500;
+        line-height: 1.6;
+    }
+
+    .method a {
+        color: var(--ink);
+    }
+
+    .split-code {
+        grid-template-columns: minmax(0, 0.95fr) minmax(0, 1fr);
+    }
+
+    .permissions-code {
+        margin-top: var(--space-5);
+    }
+
+    .ffi-code {
+        min-width: 0;
+        align-self: center;
+    }
+
+    .permissions-prose {
+        align-self: center;
+    }
+
+    .capabilities {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        margin: 1.5rem 0;
+        padding: 0;
+        border-top: 1px solid var(--ink);
+        list-style: none;
+    }
+
+    .capabilities li {
+        padding: 0.4rem 0;
+        border-bottom: 1px solid var(--rule);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 500;
+    }
+
+    .section-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 1.5rem;
+        margin: 0;
+    }
+
+    .section-links a {
+        color: var(--ink);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 500;
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 2px;
+    }
+
+    .section-links a:hover {
+        text-decoration-thickness: 2px;
+    }
+
+    .docs-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-4);
+        margin-top: var(--space-7);
+    }
+
+    @media (max-width: 900px) {
+        .section {
+            padding-top: var(--space-8);
+        }
+
+        .split,
+        .split-code,
+        .size-layout {
+            grid-template-columns: 1fr;
+            gap: var(--space-6);
+        }
+
+        .module-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+
+        .ways {
+            grid-template-columns: 1fr;
+        }
+
+        .way {
+            padding: 1.25rem 0;
+            border-right: 0;
+            border-bottom: 1px solid var(--rule);
+        }
+
+        .way:not(:first-child) {
+            padding-left: 0;
+        }
+
+        .way:last-child {
+            border-bottom: 0;
+        }
+
+        .command {
+            margin-top: 0;
+            padding-top: 1rem;
+        }
+
+        .docs-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    @media (max-width: 560px) {
+        .module-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .capabilities {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+</style>

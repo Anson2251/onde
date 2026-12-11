@@ -1,0 +1,36 @@
+---
+interface Props {
+    index: string;
+    label: string;
+}
+
+const { index, label } = Astro.props;
+---
+
+<p class="section-index">
+    <span>§{index}</span>
+    <span>{label}</span>
+</p>
+
+<style>
+    .section-index {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 1rem;
+        margin: 0 0 2.5rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--rule);
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    @media (max-width: 720px) {
+        .section-index {
+            margin-bottom: 1.5rem;
+        }
+    }
+</style>

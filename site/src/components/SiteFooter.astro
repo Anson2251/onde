@@ -1,0 +1,84 @@
+---
+import pkg from "../../package.json";
+
+const base = import.meta.env.BASE_URL;
+const repo = pkg.repository.url.replace(/^git\+/, "").replace(/\.git$/, "");
+---
+
+<footer class="site-footer">
+    <div class="inner">
+        <div class="top">
+            <a class="mark" href={base}>onde</a>
+            <nav aria-label="Footer">
+                <a href={repo} rel="noreferrer">GitHub</a>
+                <a href={`${repo}#licensing`} rel="noreferrer">License</a>
+            </nav>
+        </div>
+        <p class="colophon">
+            MPL-2.0 for the runtime, MIT for the reusable crates. Set in Instrument Sans and IBM
+            Plex Mono. QuickJS-ng 0.17.0. Measurements from{" "}
+            <span class="nowrap">2026-12-10</span>.
+        </p>
+    </div>
+</footer>
+
+<style>
+    .site-footer {
+        border-top: 1px solid var(--rule);
+        margin-top: var(--space-9);
+    }
+
+    .inner {
+        width: 100%;
+        max-width: var(--max);
+        margin-inline: auto;
+        padding: var(--space-6) var(--margin) var(--space-7);
+    }
+
+    .top {
+        display: flex;
+        align-items: baseline;
+        gap: var(--space-5);
+        justify-content: space-between;
+    }
+
+    .mark {
+        font-size: 1.25rem;
+        font-weight: 560;
+        letter-spacing: -0.045em;
+        text-decoration: none;
+    }
+
+    nav {
+        display: flex;
+        gap: var(--space-4);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    nav a {
+        text-decoration: none;
+    }
+
+    nav a:hover {
+        text-decoration: underline;
+        text-decoration-thickness: 2px;
+    }
+
+    .nowrap {
+        white-space: nowrap;
+    }
+
+    .colophon {
+        max-width: 62ch;
+        margin: var(--space-5) 0 0;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 500;
+        line-height: 1.6;
+    }
+</style>

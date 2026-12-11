@@ -1,0 +1,125 @@
+---
+import Button from "./Button.astro";
+import CodeCard from "./CodeCard.astro";
+import NotationLegend from "./NotationLegend.astro";
+import WaveTrace from "./WaveTrace.astro";
+import { figures, measurements, repoUrl } from "../data/figures";
+import { sqliteSnippet } from "../data/snippets";
+
+const base = import.meta.env.BASE_URL;
+---
+
+<section class="hero wrap">
+    <p class="kicker">
+        <span>A Node-compatible runtime</span>
+        <span>QuickJS + Rust</span>
+    </p>
+    <p class="wordmark">onde</p>
+    <WaveTrace />
+    <div class="hero-grid">
+        <div class="hero-copy">
+            <h1>Run the JavaScript around your tool.</h1>
+            <p class="lead">
+                onde runs Node's module system, core modules, permissions, and FFI in a{" "}
+                {figures.fullBuild} MB binary that starts in {figures.coldStart} ms on an{" "}
+                {measurements.machine}.
+            </p>
+            <div class="actions">
+                <Button href={`${base}docs/`}>Read the docs</Button>
+                <Button href={repoUrl} variant="secondary" external>GitHub</Button>
+            </div>
+        </div>
+        <CodeCard filename="sqlite.js" code={sqliteSnippet} />
+    </div>
+    <NotationLegend />
+</section>
+
+<style>
+    .hero {
+        padding-block: var(--space-8) var(--space-7);
+    }
+
+    .kicker {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem 1.25rem;
+        margin: 0 0 1.5rem;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    .kicker span:last-child {
+        color: var(--ink);
+    }
+
+    .wordmark {
+        margin: 0;
+        font-size: clamp(5rem, 15.5vw, 13rem);
+        font-weight: 560;
+        letter-spacing: -0.065em;
+        line-height: 0.8;
+    }
+
+    .hero-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+        gap: var(--space-8);
+        align-items: end;
+        margin-top: var(--space-4);
+    }
+
+    h1 {
+        max-width: 13ch;
+        margin: 0;
+        font-size: clamp(2.5rem, 4.4vw, 4rem);
+        font-weight: 560;
+        letter-spacing: -0.04em;
+        line-height: 1.02;
+    }
+
+    .lead {
+        max-width: 52ch;
+        margin: 1.5rem 0 0;
+        color: var(--ink-soft);
+        font-size: 1.125rem;
+        font-weight: 450;
+        line-height: 1.6;
+    }
+
+    .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-top: var(--space-5);
+    }
+
+    @media (max-width: 900px) {
+        .hero {
+            padding-top: var(--space-6);
+        }
+
+        .hero-grid {
+            grid-template-columns: 1fr;
+            gap: var(--space-6);
+            align-items: start;
+        }
+
+        h1 {
+            max-width: 16ch;
+        }
+
+        .wordmark {
+            font-size: clamp(4.5rem, 22vw, 9rem);
+        }
+    }
+
+    @media (max-width: 520px) {
+        .lead {
+            font-size: 1rem;
+        }
+    }
+</style>

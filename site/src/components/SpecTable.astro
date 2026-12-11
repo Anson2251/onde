@@ -1,0 +1,81 @@
+---
+interface Props {
+    head: string[];
+    rows: string[][];
+}
+
+const { head, rows } = Astro.props;
+---
+
+<div class="table-scroll">
+    <table class="spec-table">
+        <thead>
+            <tr>{head.map((cell) => <th scope="col">{cell}</th>)}</tr>
+        </thead>
+        <tbody>
+            {
+                rows.map((row) => (
+                    <tr>
+                        {row.map((cell) => <td>{cell}</td>)}
+                    </tr>
+                ))
+            }
+        </tbody>
+    </table>
+</div>
+
+<style>
+    .table-scroll {
+        overflow-x: auto;
+    }
+
+    .spec-table {
+        width: 100%;
+        min-width: 30rem;
+        border-collapse: collapse;
+        font-family: var(--font-mono);
+        font-size: 0.8125rem;
+        font-weight: 500;
+        text-align: left;
+    }
+
+    th {
+        padding: 0.6rem 0.75rem 0.6rem 0;
+        border-bottom: 1px solid var(--ink);
+        color: var(--muted);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+    }
+
+    th:not(:first-child),
+    td:not(:first-child) {
+        padding-left: 0.75rem;
+    }
+
+    td {
+        padding: 0.5rem 0.75rem 0.5rem 0;
+        border-bottom: 1px solid var(--rule);
+        vertical-align: top;
+    }
+
+    th:last-child,
+    td:last-child {
+        text-align: right;
+    }
+
+    tbody tr:last-child td {
+        border-top: 1px solid var(--ink);
+        border-bottom: 0;
+        font-weight: 600;
+        padding-top: 0.7rem;
+    }
+
+    @media (max-width: 720px) {
+        .spec-table {
+            min-width: 26rem;
+            font-size: 0.75rem;
+        }
+    }
+</style>

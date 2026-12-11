@@ -1,0 +1,133 @@
+---
+import { figures, measurements } from "../data/figures";
+
+const base = import.meta.env.BASE_URL;
+---
+
+<aside class="limits" aria-labelledby="node-wins">
+    <header class="limits-head">
+        <h3 id="node-wins">Where Node wins.</h3>
+    </header>
+    <ul class="limits-cases">
+        <li>
+            <span class="case-label">Socket servers</span>
+            <span class="case-copy">
+                One thread. {figures.httpOndeRps} echo requests per second against{" "}
+                {figures.httpNodeRps}, with p99 at {figures.httpOndeP99} ms against{" "}
+                {figures.httpNodeP99} ms.{" "}<a href={measurements.echoBench}>Echo benchmark</a>.
+            </span>
+        </li>
+        <li>
+            <span class="case-label">CPU and allocation</span>
+            <span class="case-copy">
+                No JIT and no generational nursery. fib(30) runs at {figures.fibOnde} ms against{" "}
+                {figures.fibNode} ms; JSON and object churn pay the most.{" "}
+                <a href={measurements.computeBench}>Compute benchmark</a>.
+            </span>
+        </li>
+        <li>
+            <span class="case-label">Native addons</span>
+            <span class="case-copy">
+                No N-API. Use <a href={`${base}docs/reference/onde/ffi/`}>onde:ffi</a> for C
+                libraries or a plugin for packaged extensions.
+            </span>
+        </li>
+        <li>
+            <span class="case-label">Hard sandboxing</span>
+            <span class="case-copy">
+                The permission layer gates capabilities; it is not a kernel sandbox. Run hostile
+                code in a container or VM.{" "}<a href={`${base}docs/spec/permissions/`}>Permissions spec</a>.
+            </span>
+        </li>
+        <li>
+            <span class="case-label">Standalone policy flags</span>
+            <span class="case-copy">
+                Compiled apps do not take runtime policy flags yet.{" "}
+                <a href={`${base}docs/spec/standalone-build/`}>Standalone spec</a>.
+            </span>
+        </li>
+    </ul>
+    <p class="limits-methods">
+        Methods: <a href={measurements.methods}>benchmark harnesses</a>.
+    </p>
+</aside>
+
+<style>
+    .limits {
+        max-width: 60rem;
+        padding-top: 1.5rem;
+        border-top: 2px solid var(--ink);
+    }
+
+    .limits-head h3 {
+        margin: 0 0 1.25rem;
+        font-size: clamp(1.5rem, 2vw, 1.75rem);
+        font-weight: 560;
+        letter-spacing: -0.03em;
+    }
+
+    .limits-cases {
+        display: grid;
+        gap: 0;
+        margin: 0;
+        padding: 0;
+        border-top: 1px solid var(--rule);
+        list-style: none;
+    }
+
+    .limits-cases li {
+        display: grid;
+        grid-template-columns: 12rem minmax(0, 1fr);
+        gap: 1.5rem;
+        padding: 0.85rem 0;
+        border-bottom: 1px solid var(--rule);
+    }
+
+    .case-label {
+        color: var(--ink);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        line-height: 1.5;
+        text-transform: uppercase;
+    }
+
+    .case-copy {
+        color: var(--ink-soft);
+        font-size: 0.9375rem;
+        font-weight: 450;
+        line-height: 1.55;
+    }
+
+    .case-copy a {
+        color: var(--ink);
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 2px;
+    }
+
+    .case-copy a:hover {
+        text-decoration-thickness: 2px;
+    }
+
+    .limits-methods {
+        margin: 1rem 0 0;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        font-weight: 500;
+        line-height: 1.6;
+    }
+
+    .limits-methods a {
+        color: var(--ink);
+    }
+
+    @media (max-width: 720px) {
+        .limits-cases li {
+            grid-template-columns: 1fr;
+            gap: 0.25rem;
+        }
+    }
+</style>

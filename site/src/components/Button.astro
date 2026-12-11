@@ -1,0 +1,74 @@
+---
+interface Props {
+    href: string;
+    variant?: "primary" | "secondary";
+    external?: boolean;
+}
+
+const { href, variant = "primary", external = false } = Astro.props;
+---
+
+<a
+    class:list={["button", variant]}
+    href={href}
+    rel={external ? "noreferrer" : undefined}
+    target={external ? "_blank" : undefined}
+>
+    <slot />
+</a>
+
+<style>
+    .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 2.75rem;
+        padding: 0.65rem 1rem;
+        border: 1px solid var(--ink);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        line-height: 1;
+        text-decoration: none;
+        text-transform: uppercase;
+        transition:
+            background-color 160ms linear,
+            color 160ms linear;
+    }
+
+    .primary {
+        background-color: var(--hatch-fill);
+        background-image: var(--hatch-image);
+        border-color: var(--hatch-border);
+        color: var(--hatch-ink);
+        text-shadow: var(--shade-shadow);
+    }
+
+    .primary:hover {
+        background-color: var(--paper);
+        background-image: none;
+        border-color: var(--ink);
+        color: var(--ink);
+        text-shadow: none;
+    }
+
+    .secondary {
+        background: transparent;
+        color: var(--ink);
+    }
+
+    .secondary:hover {
+        background-color: var(--hatch-fill);
+        background-image: var(--hatch-image);
+        border-color: var(--hatch-border);
+        color: var(--hatch-ink);
+        text-shadow: var(--shade-shadow);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .button {
+            transition: none;
+        }
+    }
+</style>

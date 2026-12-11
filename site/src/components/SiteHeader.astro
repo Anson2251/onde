@@ -1,0 +1,95 @@
+---
+import pkg from "../../package.json";
+import Wordmark from "./Wordmark.astro";
+import ThemeToggle from "./ThemeToggle.astro";
+
+const base = import.meta.env.BASE_URL;
+const repo = pkg.repository.url.replace(/^git\+/, "").replace(/\.git$/, "");
+---
+
+<header class="site-header">
+    <div class="inner">
+        <Wordmark />
+        <nav class="site-nav" aria-label="Primary">
+            <a href={`${base}docs/`}>Docs</a>
+            <a href={`${base}docs/reference/`}>Reference</a>
+            <a href={repo} rel="noreferrer">GitHub</a>
+        </nav>
+        <ThemeToggle />
+    </div>
+</header>
+
+<style>
+    .site-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: var(--paper);
+        border-bottom: 1px solid var(--rule);
+    }
+
+    .inner {
+        display: flex;
+        align-items: center;
+        gap: var(--space-5);
+        width: 100%;
+        max-width: var(--max);
+        margin-inline: auto;
+        padding: var(--space-3) var(--margin);
+    }
+
+    .site-nav {
+        display: flex;
+        align-items: center;
+        gap: var(--space-4);
+        margin-left: auto;
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    .site-nav a {
+        padding: 0.25rem 0.4rem;
+        text-decoration: none;
+    }
+
+    .site-nav a:hover {
+        background-color: var(--hatch-fill);
+        background-image: var(--hatch-image);
+        box-shadow: inset 0 0 0 1px var(--hatch-border);
+        color: var(--hatch-ink);
+        text-shadow: var(--shade-shadow);
+    }
+
+    @media (max-width: 560px) {
+        .inner {
+            gap: var(--space-3);
+        }
+
+        .site-nav {
+            gap: var(--space-2);
+        }
+
+        .site-nav a {
+            padding-inline: 0.25rem;
+        }
+    }
+
+    @media (max-width: 520px) {
+        .inner {
+            gap: var(--space-2);
+        }
+
+        .site-nav {
+            gap: 0.35rem;
+            font-size: 0.625rem;
+            letter-spacing: 0.08em;
+        }
+
+        .site-nav a {
+            padding-inline: 0.2rem;
+        }
+    }
+</style>

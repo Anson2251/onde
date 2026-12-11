@@ -1,0 +1,102 @@
+---
+interface Row {
+    name: string;
+    description: string;
+    href: string;
+}
+
+interface Props {
+    rows: Row[];
+}
+
+const { rows } = Astro.props;
+---
+
+<ul class="ledger">
+    {
+        rows.map((row) => (
+            <li>
+                <a class="ledger-row" href={row.href}>
+                    <span class="ledger-name">{row.name}</span>
+                    <span class="ledger-description">{row.description}</span>
+                    <span class="ledger-link">Reference</span>
+                </a>
+            </li>
+        ))
+    }
+</ul>
+
+<style>
+    .ledger {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border-top: 1px solid var(--ink);
+    }
+
+    .ledger li {
+        border-bottom: 1px solid var(--rule);
+    }
+
+    .ledger-row {
+        display: grid;
+        grid-template-columns: 14rem minmax(0, 1fr) auto;
+        gap: 1.5rem;
+        align-items: baseline;
+        padding: 1rem 1rem;
+        color: var(--ink);
+        text-decoration: none;
+    }
+
+    .ledger-row:hover {
+        background-color: var(--hatch-fill);
+        background-image: var(--hatch-image);
+        color: var(--hatch-ink);
+        text-shadow: var(--shade-shadow);
+    }
+
+    .ledger-row:hover .ledger-name,
+    .ledger-row:hover .ledger-description,
+    .ledger-row:hover .ledger-link {
+        color: var(--hatch-ink);
+    }
+
+    .ledger-name {
+        font-family: var(--font-mono);
+        font-size: 0.875rem;
+        font-weight: 600;
+    }
+
+    .ledger-description {
+        color: var(--ink-soft);
+        font-size: 0.9375rem;
+        font-weight: 450;
+        line-height: 1.5;
+    }
+
+    .ledger-link {
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.625rem;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+    }
+
+    @media (max-width: 720px) {
+        .ledger-row {
+            grid-template-columns: 1fr auto;
+            gap: 0.35rem 1rem;
+        }
+
+        .ledger-description {
+            grid-column: 1 / -1;
+            grid-row: 2;
+        }
+
+        .ledger-link {
+            grid-column: 2;
+            grid-row: 1;
+        }
+    }
+</style>
