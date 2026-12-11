@@ -1,0 +1,119 @@
+name: site
+
+# Checks the Astro site in site/ on every site or docs change, and deploys it to GitHub Pages
+# from main.
+#
+# No domain lives in the repository. `check` builds at the default base path and again under the
+# project-site prefix (`/<repository>/`), so a link that breaks only when the site is served from
+# /onde/ fails the pull request instead of the deploy. `deploy` takes SITE_ORIGIN and BASE_PATH
+# from actions/configure-pages, so a custom domain is a repository setting, not a source change
+# (docs/plans/homepage-plan.md §7.7).
+#
+# Pages builds from GitHub Actions: Settings -> Pages -> Source -> GitHub Actions. The legacy
+# branch source (`main` / `docs`, Jekyll) that preceded this workflow is superseded by `deploy`.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/**"
+      - ".github/workflows/site.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - "docs/**"
+      - ".github/workflows/site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+      - name: install
+        run: pnpm install --frozen-lockfile
+      - name: typecheck
+        run: pnpm check
+      - name: build
+        run: pnpm build
+      - name: links
+        run: pnpm links
+      - name: check the deployed base path
+        # GitHub serves a project site under a prefix, `/onde/` here. Building with BASE_PATH set
+        # is the only way to prove every internal link carries it; the deploy repeats the build
+        # with the prefix Pages reports.
+        run: |
+          export BASE_PATH="/${GITHUB_REPOSITORY#*/}/"
+          export SITE_ORIGIN="https://${GITHUB_REPOSITORY_OWNER}.github.io"
+          pnpm build
+          pnpm links
+
+  deploy:
+    name: deploy
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+      - name: install
+        run: pnpm install --frozen-lockfile
+      - name: configure pages
+        id: pages
+        uses: actions/configure-pages@v5
+      - name: build
+        # `base_path` is `/onde` for a project site and empty for a user site, so the separator
+        # is appended here rather than in astro.config.mjs.
+        env:
+          SITE_ORIGIN: ${{ steps.pages.outputs.origin }}
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+        run: pnpm build
+      - name: upload
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+      - name: deploy
+        id: deploy
+        uses: actions/deploy-pages@v4
