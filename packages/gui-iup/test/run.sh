@@ -16,20 +16,22 @@ if [ ! -f "$pkg_root/lib/libonde_gui.dylib" ]; then
     "$pkg_root/scripts/build.sh"
 fi
 
-echo "==> @onde/gui-iup unit tests"
-"$onde_bin" "$here/unit.test.js"
+run_test() {
+    name="$1"
+    shift
+    echo "==> @onde/gui-iup $name"
+    if ! "$@"; then
+        echo "gui-iup tests: FAILED ($name)" >&2
+        exit 1
+    fi
+}
 
-echo "==> @onde/gui-iup declarative & factory tests"
-"$onde_bin" "$here/declarative.test.js"
+run_test "unit tests" "$onde_bin" "$here/unit.test.js"
+run_test "declarative & factory tests" "$onde_bin" "$here/declarative.test.js"
+run_test "detach box floating-window test" "$onde_bin" "$here/detach.test.js"
+run_test "loop integration tests" "$onde_bin" "$here/loop.test.js"
+run_test "CSS & reactive style tests" "$onde_bin" "$here/css.test.js"
+run_test "canvas, theme & surface tests" "$onde_bin" "$here/surface.test.js"
+run_test "tuckbox plugin E2E tests" env ONDE="$onde_bin" "$onde_bin" "$here/e2e-tuckbox.test.js"
 
-echo "==> @onde/gui-iup loop integration tests"
-"$onde_bin" "$here/loop.test.js"
-
-echo "==> @onde/gui-iup CSS & reactive style tests"
-"$onde_bin" "$here/css.test.js"
-
-echo "==> @onde/gui-iup canvas, theme & surface tests"
-"$onde_bin" "$here/surface.test.js"
-
-echo "==> @onde/gui-iup tuckbox plugin E2E tests"
-ONDE="$onde_bin" "$onde_bin" "$here/e2e-tuckbox.test.js"
+echo "gui-iup tests: PASS"

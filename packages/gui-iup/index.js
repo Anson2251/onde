@@ -83,6 +83,7 @@ module.exports = {
     // Attribute helpers
     setAttribute: widgets.setAttribute,
     getAttribute: widgets.getAttribute,
+    focus: widgets.focus,
 
     // Containers & layout
     dialog: widgets.dialog,

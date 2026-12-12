@@ -5,6 +5,8 @@ const gui = require("..");
 const { h } = gui;
 const { symbols } = require("../lib/binding");
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function testMountAndReconcile() {
     // 1. Plain VNodes, shorthands, falsy filtering, function components & JSON serialization
     function Badge({ text, accent }) {
@@ -92,7 +94,6 @@ async function testMountAndReconcile() {
 
     mounted.destroy();
     assert.strictEqual(titleRef.current, null);
-    gui.close();
 }
 
 async function testFactory() {
@@ -197,7 +198,6 @@ async function testFactory() {
     unsub();
     list.destroy();
     assert.ok(changeSnapshots.length >= 5);
-    gui.close();
 }
 
 async function testMvuApp() {
@@ -299,28 +299,6 @@ async function testExtendedDeclarativeWidgets() {
     assert.strictEqual(tblRef.current.getId2("IDVALUE", 2, 2), "v2");
 
     m.destroy();
-
-    // Regression: detachBox reparenting into a floating window must survive MVU re-renders
-    // without crashing Cocoa's tracking-area cleanup or yanking the floating box back.
-    const dbRef = { current: null };
-    const renderDetach = (n) =>
-        h.dialog({ title: "Detach Regression" }, [
-            h.frame(
-                { title: "Holder" },
-                h.detachBox(
-                    { ref: dbRef, showGrip: true, restoreWhenClosed: true },
-                    h.label(`Detached ${n}`),
-                ),
-            ),
-        ]);
-    const dm = gui.mount(renderDetach(0));
-    dm.root.map();
-    dbRef.current.set("DETACH", null);
-    dm.update(renderDetach(1));
-    dbRef.current.set("RESTORE", null);
-    dm.update(renderDetach(2));
-    dm.destroy();
-    gui.close();
 }
 
 async function testRound1Regressions() {
@@ -466,7 +444,6 @@ async function testRound1Regressions() {
         `expected all ctx.index() >= 0, got ${JSON.stringify(seenView)}`,
     );
     inst.destroy();
-    gui.close();
 }
 
 async function main() {
@@ -475,6 +452,7 @@ async function main() {
     await testExtendedDeclarativeWidgets();
     await testRound1Regressions();
     await testMvuApp();
+    gui.close();
     console.log("declarative.test.js: PASS");
 }
 

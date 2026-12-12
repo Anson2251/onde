@@ -325,6 +325,9 @@ export interface TextProps extends CommonProps {
     placeholder?: string;
     visibleColumns?: number;
     visibleLines?: number;
+    padding?: string;
+    formatting?: boolean;
+    wordWrap?: boolean;
     onChange?: EventHandler;
 }
 
@@ -370,8 +373,11 @@ export interface FrameProps extends CommonProps {
 
 export interface TabsProps extends CommonProps {
     valuePos?: number | string;
+    showClose?: boolean;
+    showCloseOnHover?: boolean;
     onChange?: EventHandler;
     onTabChange?: EventHandler;
+    onTabClose?: EventHandler;
 }
 
 export interface SplitProps extends CommonProps {
@@ -451,6 +457,7 @@ export interface GuiElement {
     detach(): this;
     map(): number;
     refresh(): this;
+    focus(): this;
     show(): this;
     showXY(x?: number, y?: number): this;
     popup(x?: number, y?: number): number;
@@ -703,6 +710,7 @@ declare function makeEnum<M extends Record<string, number>>(
 
 export function setAttribute(el: GuiElement, name: string, value: unknown): void;
 export function getAttribute(el: GuiElement, name: string): unknown;
+export function focus(el: GuiElement): GuiElement;
 
 export function dialog(options?: DialogProps): GuiElement;
 export function vbox(

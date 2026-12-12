@@ -109,6 +109,8 @@ const WIDGET_CALLBACKS = {
         valuechanged_cb: ["VALUECHANGED_CB", CB_KIND.VOID],
         tabchange: ["TABCHANGEPOS_CB", CB_KIND.INT2],
         tabchangepos_cb: ["TABCHANGEPOS_CB", CB_KIND.INT2],
+        tabclose: ["TABCLOSE_CB", CB_KIND.INT],
+        tabclose_cb: ["TABCLOSE_CB", CB_KIND.INT],
     },
     expander: {
         ...COMMON_CALLBACKS,
@@ -306,6 +308,9 @@ function buildEvent(target, callbackName, arg1, arg2, arg3, arg4) {
     } else if (callbackName === "TABCHANGEPOS_CB") {
         ev.index = arg1;
         ev.previousIndex = arg2;
+    } else if (callbackName === "TABCLOSE_CB") {
+        ev.pos = arg1;
+        ev.index = arg1;
     } else if (callbackName === "OPENCLOSE_CB") {
         ev.open = arg1 !== 0;
     } else if (callbackName === "DETACHED_CB" || callbackName === "RESTORED_CB") {
@@ -425,11 +430,20 @@ function ensureDispatcher() {
     if (state.dispatchCallback) return;
     const callback = new ffi.Callback(
         (targetPtr, callbackName, msgId, arg1, arg2, arg3, arg4) => {
-            handleDispatchedEvent(targetPtr, callbackName, msgId, arg1, arg2, arg3, arg4);
+            try {
+                handleDispatchedEvent(targetPtr, callbackName, msgId, arg1, arg2, arg3, arg4);
+            } catch (error) {
+                console.error("[dispatch-callback-error]", callbackName, msgId, error);
+                if (error && error.stack) console.error(error.stack);
+            }
+            return null;
         },
         {
             args: [IH, ffi.cstring, ffi.i32, ffi.i32, ffi.i32, ffi.i32, ffi.i32],
-            ret: ffi.voidType,
+            // WORKAROUND for an onde:ffi bug: a void callback's JS `null` return is
+            // rejected by js_to_value (null is invalid for Type::Void). Declaring a
+            // pointer return makes the conversion accept null; C ignores the value.
+            ret: ffi.Ptr,
         },
     );
     state.dispatchCallback = callback;

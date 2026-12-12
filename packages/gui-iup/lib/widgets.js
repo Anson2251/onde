@@ -64,6 +64,7 @@ const TYPED_PROPS = {
     gaplin: { attr: "GAPLIN" },
     visibleColumns: { attr: "VISIBLECOLUMNS" },
     visibleLines: { attr: "VISIBLELINES" },
+    padding: { attr: "PADDING" },
     message: { attr: "VALUE" },
     valuePos: { attr: "VALUEPOS" },
     barSize: { attr: "BARSIZE" },
@@ -137,6 +138,10 @@ const TYPED_PROPS = {
     addExpanded: { attr: "ADDEXPANDED", bool: true },
     showRename: { attr: "SHOWRENAME", bool: true },
     showToggle: { attr: "SHOWTOGGLE", bool: true },
+    showClose: { attr: "SHOWCLOSE", bool: true },
+    showCloseOnHover: { attr: "SHOWCLOSEONHOVER", bool: true },
+    formatting: { attr: "FORMATTING", bool: true },
+    wordWrap: { attr: "WORDWRAP", bool: true },
     showGrid: { attr: "SHOWGRID", bool: true },
     editable: { attr: "EDITABLE", bool: true },
     sortable: { attr: "SORTABLE", bool: true },
@@ -605,6 +610,14 @@ class Element {
         return this;
     }
 
+    focus() {
+        open();
+        if (!this.destroyed) {
+            symbols.IupSetFocus(this.handle);
+        }
+        return this;
+    }
+
     show() {
         symbols.IupShow(this.handle);
         if (this.kind === "dialog") {
@@ -843,7 +856,12 @@ function tabs(children, options) {
     applyCommonOptions(el, opts);
     if (opts.valuePos !== undefined) setTypedProperty(el, "valuePos", opts.valuePos);
     if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
+    if (opts.showClose !== undefined) setTypedProperty(el, "showClose", opts.showClose);
+    if (opts.showCloseOnHover !== undefined) {
+        setTypedProperty(el, "showCloseOnHover", opts.showCloseOnHover);
+    }
     if (opts.onTabChange !== undefined) attachEvent(el, "tabchange", opts.onTabChange);
+    if (opts.onTabClose !== undefined) attachEvent(el, "tabclose", opts.onTabClose);
     return el;
 }
 
@@ -1024,6 +1042,9 @@ function text(options) {
     if (opts.visibleColumns !== undefined)
         setTypedProperty(el, "visibleColumns", opts.visibleColumns);
     if (opts.visibleLines !== undefined) setTypedProperty(el, "visibleLines", opts.visibleLines);
+    if (opts.padding !== undefined) setTypedProperty(el, "padding", opts.padding);
+    if (opts.formatting !== undefined) setTypedProperty(el, "formatting", opts.formatting);
+    if (opts.wordWrap !== undefined) setTypedProperty(el, "wordWrap", opts.wordWrap);
     if (opts.onChange !== undefined) attachEvent(el, "change", opts.onChange);
     return el;
 }
@@ -1367,6 +1388,12 @@ function notify(options) {
     return el;
 }
 
+function focus(element) {
+    const el = unwrapElement(element, "focus(element)");
+    el.focus();
+    return el;
+}
+
 module.exports = {
     Element,
     TYPED_PROPS,
@@ -1430,6 +1457,7 @@ module.exports = {
     clipboard,
     tray,
     notify,
+    focus,
     Align,
     Expand,
     Resize,

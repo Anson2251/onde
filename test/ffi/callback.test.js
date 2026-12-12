@@ -15,6 +15,10 @@ const lib = ffi.dlopen(path, {
         ret: ffi.i32,
     },
     fixture_call_cb_n: { args: [ffi.Callback.of([ffi.i32], ffi.i32), ffi.i32], ret: ffi.i32 },
+    fixture_call_void_cb: {
+        args: [ffi.Callback.of([], ffi.voidType), ffi.i32],
+        ret: ffi.i32,
+    },
     fixture_call_cb_ptrs: {
         args: [
             ffi.Callback.of([ffi.Ptr.of(ffi.i32), ffi.Ptr.of(ffi.i32)], ffi.i32),
@@ -57,6 +61,25 @@ test("the callback is invoked exactly N times", () => {
         equal(calls, 5);
     } finally {
         accumulate.close();
+    }
+});
+
+test("a void callback return is accepted", () => {
+    let calls = 0;
+    const notify = new ffi.Callback(
+        () => {
+            calls += 1;
+        },
+        { args: [], ret: ffi.voidType },
+    );
+    try {
+        // Regression: a void callback's `null` return used to be rejected by
+        // Rust js_to_value ("null is only valid for a pointer or cstring"),
+        // which made every native IUP callback throw after gui_drain returned.
+        equal(lib.symbols.fixture_call_void_cb(notify, 3), 3);
+        equal(calls, 3);
+    } finally {
+        notify.close();
     }
 });
 

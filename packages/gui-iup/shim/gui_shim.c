@@ -277,6 +277,14 @@ GUI_TRAMPOLINE_INT(gui_trampoline_k_any, "K_ANY")
 GUI_TRAMPOLINE_INT2(gui_trampoline_resize_cb, "RESIZE_CB")
 GUI_TRAMPOLINE_INT_STR(gui_trampoline_dblclick_cb, "DBLCLICK_CB")
 GUI_TRAMPOLINE_INT2(gui_trampoline_tabchangepos_cb, "TABCHANGEPOS_CB")
+
+static int gui_trampoline_tabclose_cb(Ihandle* ih, int pos)
+{
+    /* The JS dispatcher is asynchronous, so it cannot return IUP_IGNORE itself. Return it here:
+       IUP must not hide the tab before the model removes it, or the closed tab's native page
+       remains hidden and cannot be re-created on reopen. */
+    return gui_offer(ih, "TABCLOSE_CB", (int32_t)pos, 0, IUP_IGNORE);
+}
 GUI_TRAMPOLINE_INT(gui_trampoline_openclose_cb, "OPENCLOSE_CB")
 GUI_TRAMPOLINE_PTR_INT2(gui_trampoline_detached_cb, "DETACHED_CB")
 GUI_TRAMPOLINE_PTR_INT2(gui_trampoline_restored_cb, "RESTORED_CB")
@@ -362,6 +370,8 @@ static Icallback gui_select_trampoline(const char* callback, int32_t kind)
         return GUI_ICALLBACK(gui_trampoline_dblclick_cb);
     if (strcmp(callback, "TABCHANGEPOS_CB") == 0 && kind == GUI_CB_INT2)
         return GUI_ICALLBACK(gui_trampoline_tabchangepos_cb);
+    if (strcmp(callback, "TABCLOSE_CB") == 0 && kind == GUI_CB_INT)
+        return GUI_ICALLBACK(gui_trampoline_tabclose_cb);
     if (strcmp(callback, "OPENCLOSE_CB") == 0 && kind == GUI_CB_INT)
         return GUI_ICALLBACK(gui_trampoline_openclose_cb);
     if (strcmp(callback, "DETACHED_CB") == 0 && kind == GUI_CB_PTR_INT2)

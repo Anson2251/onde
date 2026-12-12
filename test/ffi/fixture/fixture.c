@@ -209,6 +209,18 @@ int32_t fixture_call_cb_n(int32_t (*cb)(int32_t), int32_t n) {
     return (int32_t)acc;
 }
 
+/* Calls a void callback n times; the callback has no return value. */
+int32_t fixture_call_void_cb(void (*cb)(void), int32_t n) {
+    int32_t i;
+    if (cb == NULL || n <= 0) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        cb();
+    }
+    return n;
+}
+
 int32_t fixture_call_cb_ptrs(int32_t (*cb)(const int32_t *, const int32_t *),
                              int32_t a, int32_t b) {
     if (cb == NULL) {

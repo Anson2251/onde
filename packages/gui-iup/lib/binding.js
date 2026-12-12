@@ -160,6 +160,8 @@ const SYMBOLS = {
     IupGetChildCount: { args: [IH], ret: ffi.i32 },
     IupGetParent: { args: [IH], ret: IH },
     IupGetDialog: { args: [IH], ret: IH },
+    IupSetFocus: { args: [IH], ret: IH },
+    IupGetFocus: { args: [], ret: IH },
 
     // Containers & layout (created empty via fn(NULL) + IupAppend to avoid varargs FFI shape limits)
     IupDialog: { args: [IH], ret: IH },

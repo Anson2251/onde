@@ -635,6 +635,12 @@ impl Isolate {
         let memory_requested = Rc::new(Cell::new(false));
         // One id sequence for the whole isolate: ops, handles and workers draw from it.
         let ids = Arc::new(ops::RequestIdAllocator::new());
+        // A worker's parentPort handle id was minted by the *parent's* allocator. Reserve it in
+        // this isolate's sequence too, otherwise the first fs op can reuse it and
+        // `handle_completion` routes the op completion to the parent-message branch forever.
+        if let Some(worker) = &role {
+            ids.observe(worker.handle);
+        }
         let ops = Rc::new(OpBridge::new(
             driver.clone(),
             sender.clone(),

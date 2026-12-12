@@ -1651,6 +1651,13 @@ fn js_to_value<'js>(
     entry: &TypeEntry,
     value: &js::Value<'js>,
 ) -> js::Result<FfiValue> {
+    // A void slot carries no value; ignore whatever the JS side returned (null,
+    // undefined, or anything else). Previously a void callback's `null` return
+    // was rejected here, which made every native callback throw after the outer
+    // FFI call returned.
+    if matches!(entry.ty, Type::Void) {
+        return Ok(FfiValue::Void);
+    }
     let unwrapped = unwrap_typed(ctx, entry, value)?;
     let value = unwrapped.as_ref().unwrap_or(value);
     if value.is_undefined() {

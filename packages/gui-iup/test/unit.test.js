@@ -27,6 +27,35 @@ async function main() {
     lbl.set("TIP", null);
     assert.strictEqual(lbl.get("TIP"), undefined);
 
+    // 2b. Programmatic focus is exposed as Element.focus() and gui.focus().
+    assert.strictEqual(lbl.focus(), lbl);
+    assert.strictEqual(gui.focus(lbl), lbl);
+
+    // 2b-2. Creation-only text attributes are first-class props.
+    const rich = gui.text({
+        multiline: true,
+        readonly: true,
+        formatting: true,
+        wordWrap: true,
+        padding: "4x2",
+    });
+    assert.strictEqual(rich.get("FORMATTING"), "YES");
+    assert.strictEqual(rich.get("WORDWRAP"), "YES");
+    assert.strictEqual(rich.get("PADDING"), "4x2");
+
+    // 2c. Native tab close button and callback registration.
+    let tabClosed = -1;
+    const tabEl = gui.tabs([gui.label("one"), gui.label("two")], {
+        showClose: true,
+        showCloseOnHover: true,
+        onTabClose: (ev) => {
+            tabClosed = ev.pos;
+        },
+    });
+    assert.strictEqual(tabEl.get("SHOWCLOSE"), "YES");
+    assert.strictEqual(tabEl.get("SHOWCLOSEONHOVER"), "YES");
+    assert.strictEqual(tabClosed, -1);
+
     // 3. Validated string-literal enums, strict Proxy property whitelist & decoding
     lbl.align = "center";
     assert.strictEqual(lbl.align, "center");
