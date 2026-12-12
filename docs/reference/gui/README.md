@@ -40,6 +40,8 @@ the 7 tabs in [examples/gui-gallery/](../../../examples/gui-gallery/README.md).
 ### Conditional Children in `h.*`
 `flattenChildren` skips **only** `null`, `undefined`, `true`, and `false`. It does **not** skip `0` or `""` — always write `items.length === 0 && h.label(...)` or `cond ? node : null`, never `items.length && node`.
 
+**Key interactive siblings.** Unkeyed children are reconciled by position and widget kind. When a chip/badge/button can appear before a row of controls, give each control a stable `key`; otherwise a widget can be re-used or recreated during a native callback. Keep event-handler identities stable too (pass controller methods instead of new inline closures where possible) so the reconciler does not detach/re-attach a native callback on every render.
+
 ---
 
 ## Common Props & Properties (`CommonProps`)
@@ -66,6 +68,20 @@ Supported across visual widgets (both in `h.*` props, `gui.*` options, and live 
 
 **Strict property checking vs. raw escape hatch:** Writing an unknown property on a `GuiElement` (e.g. `btn.expnd = "yes"`) or an invalid enum value throws `TypeError` immediately. Use `el.set("RAW_ATTR", val)` / `el.get("RAW_ATTR")` (and `setId`/`getId`/`setId2`/`getId2`) to access any raw IUP attribute directly.
 
+### Programmatic focus
+
+Every `GuiElement` has **`el.focus()`** and the module exports **`gui.focus(el)`**. They call
+`IupSetFocus` and return the element. IUP only accepts elements that are mapped, active and visible,
+and it applies the focus when the main loop regains control. After inserting a tab/page, re-apply
+`VALUEPOS` and then call `focus()` on a later turn:
+
+```js
+function focusSoon(el) {
+    setTimeout(() => el?.focus(), 40);
+    setTimeout(() => el?.focus(), 180); // after AppKit maps the new page
+}
+```
+
 ---
 
 ## Unified Event Object Reference
@@ -82,6 +98,7 @@ Every event handler receives an event object `ev` with `{ target, callback, arg1
 | `list` | `onSelect` | `ACTION` | `ev.index` (1-based `number`), `ev.selected` (`boolean`) |
 | `list` | `onDblClick` | `DBLCLICK_CB` | `ev.index` (1-based `number`) |
 | `tabs` | `onTabChange` | `TABCHANGEPOS_CB` | `ev.index` (0-based `number`), `ev.previousIndex` (`number`) |
+| `tabs` | `onTabClose` | `TABCLOSE_CB` | `ev.pos` (0-based tab index; also mirrored as `ev.index`) |
 | `tabs` | `onChange` | `VALUECHANGED_CB` | `ev.target` |
 | `dialog` | `onClose` | `CLOSE_CB` | Return `false` to veto closing |
 | `dialog`, `canvas` | `onResize` | `RESIZE_CB` | `ev.width`, `ev.height` (`number`) |

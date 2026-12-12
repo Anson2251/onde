@@ -340,7 +340,10 @@ Native tabbed pages. Set `tabTitle` on each direct child.
 | Prop | Type | IUP Attribute | Notes |
 | --- | --- | --- | --- |
 | `valuePos` | `number` | `VALUEPOS` | 0-based active tab index. |
+| `showClose` | `boolean` | `SHOWCLOSE` | Show a native close button on each tab. |
+| `showCloseOnHover` | `boolean` | `SHOWCLOSEONHOVER` | macOS: show the close button only while hovering the tab. |
 | `onTabChange` | `EventHandler` | `TABCHANGEPOS_CB` | Receives `ev.index` and `ev.previousIndex` (0-based). |
+| `onTabClose` | `EventHandler` | `TABCLOSE_CB` | Receives `ev.pos` (0-based tab index). The C trampoline returns `IUP_IGNORE`; remove the page from your model yourself. |
 
 ```js
 // Declarative
@@ -354,7 +357,28 @@ const tabs = gui.tabs([
     gui.vbox([gui.label("General")], { tabTitle: "General" }),
     gui.vbox([gui.label("About")], { tabTitle: "About" }),
 ], { expand: "yes" });
+
+// Dynamic, closable editor tabs: key every page and re-apply the selection after
+// the new page has been inserted.
+const tabsRef = { current: null };
+h.tabs({
+    ref: tabsRef,
+    valuePos: model.activeIndex,
+    expand: "yes",
+    showClose: true,
+    showCloseOnHover: true,
+    onTabChange: (ev) => ctx.send({ type: "tab", index: ev.index }),
+    onTabClose: (ev) => ctx.send({ type: "close", index: ev.pos }),
+}, model.tabs.map((tab) => h.vbox({ key: tab.path, tabTitle: tab.name }, [
+    h.text({ value: tab.content }),
+])));
 ```
+
+**Pitfalls:**
+- **Key page children.** Unkeyed pages are reconciled by position; adding/removing/reordering tabs can reuse the wrong native page.
+- `VALUEPOS` is patched before new children are inserted. If you add a tab, set `valuePos` again once the page exists (e.g. via a `ref` in a `setTimeout`) or IUP may keep the old page selected. This also matters before calling `el.focus()` on the new page.
+- `onTabClose` is queued asynchronously and the C trampoline returns `IUP_IGNORE`; the tab stays until **your model** removes it. Do not expect IUP's default hide behaviour. This is why a closed file can be reopened cleanly.
+- `showCloseOnHover` is the native hover effect: the × appears over the tab. IUP tab buttons do not support CSS `:hover` styling; use a `surface` button for a fully custom hover look.
 
 ---
 
@@ -377,6 +401,14 @@ h.split({ orientation: "vertical", value: 350, expand: "yes" }, h.label("Left"),
 // Imperative
 const pane = gui.split(gui.label("Left"), gui.label("Right"), { orientation: "vertical", value: 350, expand: "yes" });
 ```
+
+**Usage notes:**
+- **`orientation` naming is divider-based:** `"vertical"` = a vertical bar, so panes sit left/right;
+  `"horizontal"` = a horizontal bar, so panes stack top/bottom.
+- Give **both panes `expand`** on the axis they should fill; otherwise one pane keeps its natural
+  size when the window grows.
+- Set `minSize` on a direct pane (e.g. `"x160"` for a console, `"232x"` for a sidebar) so shrinking
+  the window cannot collapse the useful area. `split` respects child `MINSIZE`.
 
 ---
 

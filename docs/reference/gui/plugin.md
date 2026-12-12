@@ -145,6 +145,10 @@ controls, and declarative MVU + factory demos.
   `UTF8MODE="YES"` and `UTF8MODE_FILE="YES"`.
 - **`gui.run(options?) -> Promise<number>`** — Registers `@onde/gui-iup` as the `onde:loop`
   blocking source and returns a promise resolved by `gui.quit(code)`.
+  - The GUI is single-threaded. `onde:loop` schedules timers and I/O, but CPU-bound parsing,
+    interpretation or image work still freezes Cocoa. Run it in a `worker_threads` Worker and
+    update the model from its messages; see
+    [Async Work → Offloading Heavy Work to a Worker](../../guides/gui.md#offloading-heavy-work-to-a-worker).
   - `quitOnLastWindow` (default `true`): calls `gui.quit(0)` automatically when the last tracked
     dialog closes.
   - `handleSignals` (default `true`): attaches `SIGINT` / `SIGTERM` listeners that call
@@ -184,8 +188,9 @@ See [docs/reference/gui/README.md](README.md) for the complete per-category widg
 Every widget returns a `Proxy` over `Element`:
 - Methods: `.get(attr)`, `.set(attr, value)`, `.getId(attr, id)`, `.setId(attr, id, value)`,
   `.getId2(attr, row, col)`, `.setId2(attr, row, col, value)`, `.on(event, fnOrMsg)`, `.off(event)`,
-  `.append(child)`, `.insert(refChild, child)`, `.detach()`, `.map()`, `.refresh()`, `.show()`,
-  `.showXY(x, y)`, `.popup(x, y)`, `.hide()`, `.destroy()`, and `[Symbol.dispose]()` (`using`).
+  `.append(child)`, `.insert(refChild, child)`, `.detach()`, `.map()`, `.refresh()`, `.focus()`,
+  `.show()`, `.showXY(x, y)`, `.popup(x, y)`, `.hide()`, `.destroy()`, and `[Symbol.dispose]()`
+  (`using`).
 - Property aliases: `name`, `title`, `text`, `value`, `visible`, `active`, `size`, `font`, `expand`,
   `align`, `gap`, `margin`, `tip`, `checked` (on `toggle`), and `on*` event setters.
 

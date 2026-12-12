@@ -86,6 +86,9 @@ Single-line, password, read-only, or multi-line native text input.
 | `password` | `boolean` | `PASSWORD` | Mask characters (single-line only, set before map). |
 | `readonly` | `boolean` | `READONLY` | Prevent editing while keeping text selectable/copyable. |
 | `visibleColumns` / `visibleLines` | `number` | `VISIBLECOLUMNS` / `VISIBLELINES` | Preferred width in characters / height in lines. |
+| `padding` | `string` | `PADDING` | Inner margin `"HxV"` (creation-time on Cocoa). |
+| `formatting` | `boolean` | `FORMATTING` | Enable formatted text (required by `MARKDOWNVALUE`; creation-time). |
+| `wordWrap` | `boolean` | `WORDWRAP` | Wrap long lines (creation-time; especially important for formatted documents). |
 | `onChange` | `EventHandler` | `VALUECHANGED_CB` | Fires on edits; read `ev.target.value`. |
 
 ```js
@@ -100,6 +103,20 @@ h.text({
 h.text({ value: model.secret, password: true, expand: "horizontal" });
 h.text({ value: model.notes, multiline: true, size: "x100", expand: "yes" });
 
+// Read-only formatted document. MARKDOWNVALUE is applied after mount.
+const docRef = { current: null };
+h.text({
+    ref: docRef,
+    value: "",
+    readonly: true,
+    multiline: true,
+    expand: "yes",
+    formatting: true,
+    wordWrap: true,
+    padding: "8x8",
+    font: "Helvetica, 12",
+});
+
 // Imperative
 const input = gui.text({ placeholder: "Username", expand: "horizontal" });
 input.on("change", (ev) => console.log("Typed:", ev.target.value));
@@ -108,7 +125,10 @@ input.value = "alice";
 
 **Pitfalls:**
 - `multiline` and `password` are creation-time IUP attributes—do not toggle them dynamically on an existing `text` element; mount separate inputs instead.
+- `formatting`, `wordWrap` and `padding` are also creation-time on Cocoa. Set them in the `h.text`/`gui.text` options before mapping; setting them later silently has no effect.
 - In MVU, always feed `ev.target.value` back into your model inside `onChange` so controlled `value` stays in sync with the cursor.
+- To render Markdown, set `formatting: true` before map, then `el.set("MARKDOWNVALUE", markdown)` after mount. Without `wordWrap`, a large document can trigger an AppKit `NSLayoutConstraint` warning. Formatting is document-level only—there is no per-token coloring, line-number gutter or clickable link inside the text widget.
+- Programmatic focus uses `el.focus()` or `gui.focus(el)`. IUP processes it after the main loop regains control, and ignores unmapped/inactive elements; call it after the widget is visible (see the focus note in the reference home).
 
 ---
 

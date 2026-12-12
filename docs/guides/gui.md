@@ -230,6 +230,24 @@ model.items.length > 0 ? h.label(`${model.items.length} items`) : null
 model.items.length && h.label("Has items")
 ```
 
+### Stable Keys for Dynamic Siblings
+
+Unkeyed children are matched by position and kind. If a badge/chip/button can appear before a
+row of controls, key every control so a button is not re-used or recreated while its native
+callback is running:
+
+```js
+h.hbox({ expand: "horizontal" }, [
+    active && h.surface("Active", { key: "badge" }),
+    h.space({ key: "fill", expand: "horizontal", size: "1x1" }),
+    h.button("Run", { key: "run", onClick: actions.run }),
+    h.button("Debug", { key: "debug", onClick: actions.debug }),
+]);
+```
+
+Keep handler identities stable as well: pass a controller method (`onClick: actions.run`) or cache
+per-item handlers instead of creating a new arrow on every `view()` call.
+
 ### Reusable Function Components
 
 Any plain function returning a VNode works with `h(Component, props)`:
@@ -260,6 +278,17 @@ Pass a **`ref`** prop using either:
    when the widget mounts and resets `myRef.current = null` when it unmounts.
 2. **A callback function** (`ref: (el) => { ... }`): called with the `GuiElement` on mount and
    `null` on unmount.
+
+A ref also gives you **`el.focus()`** (or `gui.focus(el)`). IUP processes focus only after the main
+loop regains control, and ignores elements that are not mapped, active and visible. After adding a
+tab/page, re-apply its `valuePos` once the child exists, then focus on a later turn:
+
+```js
+function focusSoon(el) {
+    setTimeout(() => el?.focus(), 40);
+    setTimeout(() => el?.focus(), 180);
+}
+```
 
 ```js
 const anchorRef = { current: null };
@@ -305,6 +334,104 @@ fs.promises
 
 Multiple synchronous `app.send(...)` calls in the same turn are batched in a single microtask
 re-render.
+
+### Offloading Heavy Work to a Worker
+
+`await` only helps when the work actually yields. A parser, interpreter, solver, image pipeline or
+any other CPU-bound loop still runs on the single GUI thread and freezes Cocoa. Move it to a
+`worker_threads` Worker and keep the main thread to native calls and model updates:
+
+- The Worker owns the heavy engine; it must never touch `GuiElement`s.
+- Cross the boundary with structured-cloneable plain data only (strings, numbers, arrays, plain
+  objects). Serialize `Map`/`Set`/cyclic debug values yourself.
+- Give every run a `runId`; ignore messages from a terminated/stale worker.
+- Make **Stop** a `worker.terminate()`; there is no cooperative cancel inside a busy CPU loop.
+- Worker `fs` (callback or `fs.promises`) is available; synchronous `fs` is also acceptable there
+  because it is off the UI thread.
+
+```js
+// engine.worker.js
+const { parentPort, workerData } = require("worker_threads");
+const { Engine } = require(workerData.enginePath);
+
+let pendingInputs = new Map();
+let nextInput = 0;
+let controller = null; // your engine's DebuggerController, when debugging
+
+const io = {
+    output(text) {
+        parentPort.postMessage({ type: "log", stream: "stdout", text });
+    },
+    error(text) {
+        parentPort.postMessage({ type: "log", stream: "stderr", text });
+    },
+    input(prompt) {
+        const id = ++nextInput;
+        parentPort.postMessage({ type: "input-request", id, prompt });
+        return new Promise((resolve) => pendingInputs.set(id, resolve));
+    },
+};
+
+parentPort.on("message", (message) => {
+    if (message.type === "input-response") {
+        pendingInputs.get(message.id)?.(message.value);
+        pendingInputs.delete(message.id);
+        return;
+    }
+    if (message.type === "debug-command") {
+        controller?.[message.command](); // continue / stepInto / stepOver
+        return;
+    }
+    if (message.type === "run") {
+        run(message);
+    }
+});
+
+async function run({ runId, source, debug }) {
+    try {
+        const engine = new Engine(io, { debug });
+        controller = engine.debugger ?? null;
+        const result = await engine.execute(source);
+        parentPort.postMessage({ type: "done", runId, result });
+    } catch (error) {
+        parentPort.postMessage({ type: "crash", runId, message: error.message });
+    }
+}
+```
+
+```js
+// main thread — controller
+const worker = new Worker(path.join(__dirname, "engine.worker.js"), {
+    workerData: { enginePath: require.resolve("./engine.js") },
+});
+
+worker.on("message", (message) => {
+    if (message.type === "log") appendLog(message);
+    else if (message.type === "input-request") app.send({
+        type: "input",
+        requestId: message.id,
+        prompt: message.prompt,
+    });
+    else if (message.type === "done") app.send({ type: "done", result: message.result });
+    else if (message.type === "crash") app.send({ type: "crash", message: message.message });
+});
+
+worker.postMessage({ type: "run", runId: 1, source, debug: true });
+
+function stop() {
+    worker.terminate();
+    app.send({ type: "stopped" });
+}
+```
+
+A useful message protocol is `run`, `cancel`/terminate, `input-request` → `input-response`,
+`debug`/`debug-command`, `log`, `done`, and `crash`. Start one Worker per run when runs are rare;
+reuse a long-lived Worker for a REPL, but still terminate and recreate it after a crash or Stop.
+Never create a Worker inside a per-keystroke or per-scroll handler.
+
+If the engine pauses on a runtime error, the UI must eventually resume it (or terminate the
+Worker), otherwise `execute()` never settles. Treat pause snapshots as ordinary messages and send
+`continue` only when the user asks.
 
 ---
 

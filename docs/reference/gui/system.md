@@ -38,6 +38,16 @@ const bar = gui.menu([gui.submenu("File", fileMenu)]);
 const dlg = gui.dialog({ title: "App", menu: bar, children: [gui.label("Body")] });
 ```
 
+**Menu shortcuts.** Add the accelerator to the item title after a literal tab:
+`"Save\tCtrl+S"`, `"Run\tF5"`, `"Toggle Breakpoint\tF9"`. `Ctrl` and `Sys` both map to ⌘ on
+macOS (`Shift` and `Alt` also work). Accelerators are installed only while the menu is attached to
+a dialog's menu bar—not for a detached popup menu.
+
+```js
+h.item("Save\tCtrl+S", { onClick: () => save() });
+h.item("Quit\tCtrl+Q", { onClick: () => ctx.quit(0) });
+```
+
 ---
 
 ## Predefined Native Dialogs (Imperative Modals + `using`)

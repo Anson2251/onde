@@ -141,4 +141,7 @@ populateTree(tr);
 
 **Pitfalls:**
 - Calling `setId("ADDBRANCH", ...)` **before** `dlg.show()` / `dlg.map()` is ignored by IUP.
-- If you insert branches in forward order using hardcoded node IDs (`0`, `1`, `2`), all leaves end up inside the first branch because every `ADDBRANCH` shifts existing IDs. Always use reverse order + `Number(tr.get("LASTADDNODE"))`.
+- If you insert branches in forward order using hardcoded node IDs (`0`, `1`, `2`), all leaves end up inside the first branch because every `ADDBRANCH` shifts existing IDs. Always reverse-iterate a sibling list, or build depth-first and use `ADD*` for a parent's first child / `INSERT*` for later siblings. Read `LASTADDNODE` after every insertion.
+- To rebuild a tree, clear children first (`tr.setId("DELNODE", 0, "CHILDREN")`), then reconstruct and re-apply the selected value. Rebuilding without clearing duplicates nodes.
+- Tree nodes have IUP's default folder/document icons. Per-node custom images and drag/drop are not wrapped yet: the plugin exposes no image-handle setter or `DRAGDROP*_CB` route.
+- Keep a `path -> node id` map built while inserting; callbacks only give `ev.nodeId`, not the label/path.
