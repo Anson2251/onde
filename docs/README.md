@@ -30,13 +30,13 @@ implementation plans, and research notes.
 
 Normative RFC-2119 contracts reflecting the current 1.0 implementation:
 
-- [Runtime Core](spec/runtime-core.md) · [Standalone Build (`ondec`)](spec/standalone-build.md) · [Permissions (`--permission`)](spec/permissions.md) · [FFI (`onde:ffi`)](spec/ffi.md) · [Plugins (`onde-plugin/1`)](spec/plugins.md) · [SQLite (`node:sqlite`)](spec/sqlite.md) · [REPL (`ln-repl`)](spec/repl.md) · [GUI Plugin (`@onde/gui-iup`)](spec/gui-plugin.md) · [Canvas & `surface`](spec/gui-surface.md)
+- [Runtime Core](spec/runtime-core.md) · [Standalone Build (`ondec`)](spec/standalone-build.md) · [Permissions (`--permission`)](spec/permissions.md) · [FFI (`onde:ffi`)](spec/ffi.md) · [Plugins (`onde-plugin/1`)](spec/plugins.md) · [SQLite (`node:sqlite`)](spec/sqlite.md) · [REPL (`ln-repl`)](spec/repl.md) · [GUI Plugin (`@onde/gui-iup`)](spec/gui-plugin.md) · [Canvas & `surface`](spec/gui-surface.md) · [LiteHTML HTML renderer (draft)](spec/litehtml.md)
 
 ---
 
 ## Contributor & Design Docs
 
 - **Internals ([docs/internals/](internals/README.md)):** [Architecture](internals/architecture.md) · [Internals & Harnesses](internals/internals.md) · [QuickJS Engine Patch](internals/engine-patch.md) · [Native Module Candidates](internals/native-candidates.md)
-- **Decisions ([docs/adr/](adr/README.md)):** `0001`–`0018`, including [ADR-0010 FFI](adr/0010-ffi-dlopen.md), [ADR-0011 Permissions](adr/0011-permissions.md), [ADR-0012 Plugins](adr/0012-plugins.md), [ADR-0014 Loop Sources](adr/0014-loop-sources.md), [ADR-0016 REPL](adr/0016-repl.md), [ADR-0017 GUI Plugin](adr/0017-gui-plugin.md), [ADR-0018 Canvas & Surface](adr/0018-gui-canvas-and-surface.md)
+- **Decisions ([docs/adr/](adr/README.md)):** `0001`–`0019`, including [ADR-0010 FFI](adr/0010-ffi-dlopen.md), [ADR-0011 Permissions](adr/0011-permissions.md), [ADR-0012 Plugins](adr/0012-plugins.md), [ADR-0014 Loop Sources](adr/0014-loop-sources.md), [ADR-0016 REPL](adr/0016-repl.md), [ADR-0017 GUI Plugin](adr/0017-gui-plugin.md), [ADR-0018 Canvas & Surface](adr/0018-gui-canvas-and-surface.md), [ADR-0019 LiteHTML View](adr/0019-litehtml-markdown-view.md)
 - **Roadmap & Plans:** [Roadmap](roadmap.md) · [Implementation Plans](plans/README.md)
 - **Research Notes:** [docs/research/](research/README.md)

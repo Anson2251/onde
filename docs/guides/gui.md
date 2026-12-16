@@ -545,3 +545,4 @@ See the [Permissions Guide](permissions.md) for policy files and CLI flags.
 - **Runnable Examples:**
   - [examples/gui-todo/](../../examples/gui-todo/README.md) — Complete MVU + `gui.factory` Todo app with `ondec bundle` `.app` packaging.
   - [examples/gui-gallery/](../../examples/gui-gallery/README.md) — Interactive 7-tab gallery showcasing all 50 widgets.
+  - [examples/doc-reader/](../../examples/doc-reader/README.md) — Native Markdown documentation browser: tree navigation plus a LiteHTML reading surface.

@@ -470,7 +470,7 @@ microtask queue has to be re-hosted carefully. Those are what this repository bu
 
 Start at [docs/README.md](docs/README.md) for the full 1.0 documentation index, or jump straight to:
 
-1. [docs/guides/gui.md](docs/guides/gui.md) and [docs/reference/gui/README.md](docs/reference/gui/README.md) for the native GUI tutorial, per-category reference for all 50 widgets (`@onde/gui-iup`), [Todo demo](examples/gui-todo/README.md), and [7-tab Widget Gallery](examples/gui-gallery/README.md).
+1. [docs/guides/gui.md](docs/guides/gui.md) and [docs/reference/gui/README.md](docs/reference/gui/README.md) for the native GUI tutorial, per-category reference for all 50 widgets (`@onde/gui-iup`), [Todo demo](examples/gui-todo/README.md), [7-tab Widget Gallery](examples/gui-gallery/README.md), and [Doc Reader](examples/doc-reader/README.md) (remark Markdown rendered through LiteHTML).
 2. [docs/guides/ffi.md](docs/guides/ffi.md) and [docs/reference/onde/README.md](docs/reference/onde/README.md) for `onde:ffi` and the `onde:` extension modules (`onde:ffi`, `onde:loop`, `onde:lz4`, `onde:plugin`, `onde:zstd`).
 3. [docs/guides/permissions.md](docs/guides/permissions.md), [docs/guides/standalone-build.md](docs/guides/standalone-build.md), and [docs/guides/tuckbox.md](docs/guides/tuckbox.md) for `--permission`, `ondec` single-file/app bundles, and `tuckbox`.
 4. [docs/spec/README.md](docs/spec/README.md) for the normative 1.0 technical specifications (runtime core, standalone builds, permissions, FFI, plugins, SQLite, REPL, GUI plugin, canvas & `surface`).
