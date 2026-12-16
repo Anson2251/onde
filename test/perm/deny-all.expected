@@ -64,6 +64,7 @@ workers/07-error denied
 workers/08-terminate denied
 workers/09-eval-require denied
 workers/10-online denied
+workers/11-fs-async denied
 sqlite/sqlite01-basic pass
 sqlite/sqlite02-types pass
 sqlite/sqlite03-bindings pass
