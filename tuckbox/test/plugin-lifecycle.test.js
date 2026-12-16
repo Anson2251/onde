@@ -332,6 +332,79 @@ check("multi-ID pluginRemove validates all IDs before deleting any directory on 
   }
 });
 
+check("pluginAdd replaces one active store fingerprint per plugin ID", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tuckbox-plugin-retain-"));
+  try {
+    const src = path.join(tmp, "src");
+    const project = path.join(tmp, "project");
+    const dist = path.join(project, "dist");
+    fs.mkdirSync(dist, { recursive: true });
+    const arc = path.join(dist, "retain.tar.zst");
+    const manifest = {
+      format: "onde-plugin/1",
+      name: "retain-test",
+      version: "1.0.0",
+      target: "any",
+    };
+    const storeRoot = path.join(project, ".tuckbox", "store", "plugins");
+    const storeFingerprints = () =>
+      fs
+        .readdirSync(storeRoot)
+        .filter((name) => !name.startsWith("."))
+        .sort();
+
+    writePluginFixture(src, manifest, { "index.js": "module.exports = 'one';\n" });
+    const first = pluginStore.packPlugin(src, { outPath: arc });
+    const firstCtx = makeCtx(project);
+    assert.equal(pluginCommands.pluginAdd(firstCtx, [arc]), 0);
+    assert.deepEqual(firstCtx.stdout, [
+      "added retain-test@1.0.0 (any) -> plugins/retain-test",
+    ]);
+    assert.deepEqual(firstCtx.stderr, []);
+    assert.deepEqual(storeFingerprints(), [first.sha256]);
+
+    const sameCtx = makeCtx(project);
+    assert.equal(pluginCommands.pluginAdd(sameCtx, [arc]), 0);
+    assert.deepEqual(sameCtx.stdout, [
+      "skipped retain-test@1.0.0 (already installed)",
+    ]);
+    assert.deepEqual(sameCtx.stderr, []);
+    assert.deepEqual(storeFingerprints(), [first.sha256]);
+
+    writePluginFixture(src, manifest, { "index.js": "module.exports = 'two';\n" });
+    const rebuilt = pluginStore.packPlugin(src, { outPath: arc });
+    const rebuiltCtx = makeCtx(project);
+    assert.equal(pluginCommands.pluginAdd(rebuiltCtx, [arc]), 0);
+    assert.deepEqual(rebuiltCtx.stdout, [
+      "added retain-test@1.0.0 (any) -> plugins/retain-test",
+    ]);
+    assert.equal(rebuiltCtx.stderr.length, 1);
+    assert.match(rebuiltCtx.stderr[0], /different fingerprint/);
+    assert.deepEqual(storeFingerprints(), [rebuilt.sha256]);
+    assert.equal(
+      pluginLock.readPluginLock(project).plugins[0].sha256,
+      rebuilt.sha256,
+    );
+
+    writePluginFixture(
+      src,
+      { ...manifest, version: "1.1.0" },
+      { "index.js": "module.exports = 'three';\n" },
+    );
+    const newer = pluginStore.packPlugin(src, { outPath: arc });
+    const newerCtx = makeCtx(project);
+    assert.equal(pluginCommands.pluginAdd(newerCtx, [arc]), 0);
+    assert.deepEqual(newerCtx.stdout, [
+      "updated retain-test from 1.0.0 to 1.1.0 (any) -> plugins/retain-test",
+    ]);
+    assert.deepEqual(newerCtx.stderr, []);
+    assert.deepEqual(storeFingerprints(), [newer.sha256]);
+    assert.equal(pluginLock.readPluginLock(project).plugins[0].version, "1.1.0");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 check("pluginLs marks plugins shadowed by ONDE_PLUGIN_PATH", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tuckbox-plugin-ls-shadow-"));
   const prevEnv = process.env.ONDE_PLUGIN_PATH;

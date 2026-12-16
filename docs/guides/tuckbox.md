@@ -195,6 +195,10 @@ The plugin is now at `plugins/@onde/gui-iup/`. `onde` finds it from the project 
 `tuckbox plugin add` accepts several archives at once. Each archive is checked for format, target,
 and `engines.onde` before it is unpacked.
 
+The plugin store keeps only the active fingerprint per plugin ID. Re-adding an identical archive
+is skipped; rebuilding the same version with different contents emits a warning and replaces it;
+installing a newer version removes the previous stored copy.
+
 ### Pack a plugin
 
 ```sh

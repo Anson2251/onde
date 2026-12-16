@@ -280,6 +280,48 @@ function atomicSwapDir(stageDir: string, targetDir: string): void {
   rmSync(backupDir, { recursive: true, force: true });
 }
 
+/**
+ * Remove stored copies of a plugin other than the active fingerprint. The store is
+ * content-addressed, so superseded versions would otherwise accumulate forever.
+ */
+export function prunePluginStore(
+  projectDir: string,
+  id: string,
+  keepSha256: string | null,
+): number {
+  const storeRoot = join(resolve(projectDir), ".tuckbox", "store", "plugins");
+  if (!existsSync(storeRoot)) return 0;
+
+  let removed = 0;
+  for (const name of readdirSync(storeRoot)) {
+    if (name.startsWith(".") || name === keepSha256) continue;
+    const dir = join(storeRoot, name);
+    let st;
+    try {
+      st = lstatSync(dir);
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory() || st.isSymbolicLink()) continue;
+
+    let storedId: string | null = null;
+    try {
+      const raw = JSON.parse(readFileSync(join(dir, "onde.plugin.json"), "utf8")) as unknown;
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        const nameValue = (raw as Record<string, unknown>)["name"];
+        if (typeof nameValue === "string") storedId = nameValue;
+      }
+    } catch {
+      continue;
+    }
+    if (storedId !== id) continue;
+
+    rmSync(dir, { recursive: true, force: true });
+    removed += 1;
+  }
+  return removed;
+}
+
 export interface InstallArchiveOptions {
   /** Source string recorded in `onde.plugins.lock` (e.g. relative path from project root). */
   declaredSource: string;
@@ -448,6 +490,8 @@ export function installPluginArchive(
     throw error;
   }
 
+  prunePluginStore(root, manifest.name, sha256);
+
   return {
     id: manifest.name,
     version: manifest.version,
@@ -544,6 +588,7 @@ export function removeManagedPlugin(projectDir: string, id: string, lock: Plugin
   const pluginsRoot = join(root, "plugins");
   const pluginDir = resolveSafePluginDir(root, owned);
   rmSync(pluginDir, { recursive: true, force: true });
+  prunePluginStore(root, id, null);
 
   // Clean up an empty `@scope` parent directory under `plugins/`.
   if (id.startsWith("@")) {

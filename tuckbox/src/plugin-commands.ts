@@ -25,8 +25,10 @@ import {
 import {
   installPluginArchive,
   packPlugin,
+  prunePluginStore,
   removeManagedPlugin,
   resolveSafePluginDir,
+  sha256Hex,
   verifyPluginEntry,
 } from "./lib/plugin-store";
 
@@ -128,12 +130,25 @@ export function pluginAdd(ctx: PluginCommandContext, archivePaths: readonly stri
 
   for (const rawPath of archivePaths) {
     const declaredSource = normalizeDeclaredSource(ctx.dir, rawPath);
+    const resolvedArchive = isAbsolute(rawPath) ? rawPath : resolve(ctx.dir, rawPath);
+    if (existsSync(resolvedArchive)) {
+      const archiveSha256 = sha256Hex(readFileSync(resolvedArchive));
+      const existing = [...byId.values()].find((candidate) => candidate.sha256 === archiveSha256);
+      if (existing !== undefined) {
+        set.plugins[existing.id] = { source: declaredSource };
+        byId.set(existing.id, { ...existing, source: declaredSource });
+        prunePluginStore(ctx.dir, existing.id, existing.sha256);
+        ctx.out(`skipped ${existing.id}@${existing.version} (already installed)`);
+        continue;
+      }
+    }
     const entry = installPluginArchive(ctx.dir, rawPath, {
       declaredSource,
       hostTarget,
       runtimeVersion,
       ignoreEngines: ctx.ignoreEngines,
     });
+    const previous = byId.get(entry.id);
     set.plugins[entry.id] = { source: declaredSource };
     byId.set(entry.id, entry);
 
@@ -146,7 +161,18 @@ export function pluginAdd(ctx: PluginCommandContext, archivePaths: readonly stri
       }
     }
 
-    ctx.out(`added ${entry.id}@${entry.version} (${entry.target}) -> ${entry.dir}`);
+    if (previous !== undefined && previous.version !== entry.version) {
+      ctx.out(
+        `updated ${entry.id} from ${previous.version} to ${entry.version} (${entry.target}) -> ${entry.dir}`,
+      );
+    } else {
+      if (previous !== undefined && previous.version === entry.version) {
+        ctx.err(
+          `warning: ${entry.id}@${entry.version} is already installed with a different fingerprint; replacing`,
+        );
+      }
+      ctx.out(`added ${entry.id}@${entry.version} (${entry.target}) -> ${entry.dir}`);
+    }
   }
 
   writePluginSet(ctx.dir, set);

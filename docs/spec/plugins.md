@@ -127,7 +127,8 @@ Generated integrity and ownership lockfile (`tuckbox/src/lib/plugin-lock.ts`):
 
 - `format` **MUST** be `"onde-plugin-lock/1"` (`ERR_PLUGIN_FORMAT`).
 - `plugins` **MUST** be sorted lexicographically by `id`, and each entry's `files` map **MUST** have keys sorted lexicographically.
-- Unpacked archives are cached content-addressed under `.tuckbox/store/plugins/<sha256>/` (staged atomically via `.tmp-` + rename) and **copied** (never hardlinked) into `<project>/plugins/<id>/` so in-place edits or code-signing cannot mutate the store.
+- Unpacked archives are cached content-addressed under `.tuckbox/store/plugins/<sha256>/` (staged atomically via `.tmp-` + rename) and **copied** (never hardlinked) into `<project>/plugins/<id>/` so in-place edits or code-signing cannot mutate the store. After a successful install, only the active fingerprint for each plugin ID MUST remain in the store; superseded versions and same-version rebuilds are deleted.
+- Re-adding a plugin at the same version with the same archive SHA-256 MUST be skipped. The same version with a different fingerprint MUST emit a warning and replace the old copy. Installing a newer version MUST replace the old copy and remove its prior store entry.
 
 ---
 
