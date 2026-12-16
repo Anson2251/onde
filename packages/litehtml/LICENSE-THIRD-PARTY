@@ -1,0 +1,8 @@
+LiteHTML is fetched from https://github.com/litehtml/litehtml at the commit
+pinned in scripts/build.sh. LiteHTML is distributed under the BSD-3-Clause
+license; its full notice is included in LICENSE.
+
+The Rust rasterizer links tiny-skia and cosmic-text and their transitive
+dependencies. Exact versions are pinned by native/Cargo.lock. Those crates
+carry their own MIT, Apache-2.0, BSD or MPL-2.0 licenses; Cargo metadata on
+the pinned lockfile is the authoritative dependency and license record.

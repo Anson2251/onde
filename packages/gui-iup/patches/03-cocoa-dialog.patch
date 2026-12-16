@@ -1,0 +1,36 @@
+diff --git a/iup/external/src/cocoa/iupcocoa_dialog.m b/iup/external/src/cocoa/iupcocoa_dialog.m
+index f6fba29..3b3a930 100644
+--- a/iup/external/src/cocoa/iupcocoa_dialog.m
++++ b/iup/external/src/cocoa/iupcocoa_dialog.m
+@@ -2064,6 +2064,31 @@ static void cocoaDialogLayoutUpdateMethod(Ihandle* ih)
+       [the_window setContentMinSize:content_size];
+       [the_window setContentMaxSize:content_size];
+     }
++    else
++    {
++      int min_w = 0, min_h = 0, max_w = 0, max_h = 0;
++      const char* explicit_min = iupAttribGet(ih, "_ONDE_EXPLICIT_MINSIZE");
++      iupStrToIntInt(explicit_min ? explicit_min : iupAttribGet(ih, "MINSIZE"), &min_w, &min_h, 'x');
++      iupStrToIntInt(iupAttribGet(ih, "MAXSIZE"), &max_w, &max_h, 'x');
++      if (!iupAttribGetBoolean(ih, "SHRINK") && ih->firstchild)
++      {
++        int nat_w = ih->firstchild->naturalwidth + decor_w;
++        int nat_h = ih->firstchild->naturalheight + decor_h;
++        if (nat_w > min_w) min_w = nat_w;
++        if (nat_h > min_h) min_h = nat_h;
++        iupAttribSetStrf(ih, "MINSIZE", "%dx%d", min_w, min_h);
++        if (min_w > decor_w && width < min_w - decor_w)
++          width = min_w - decor_w;
++        if (min_h > decor_h && height < min_h - decor_h)
++          height = min_h - decor_h;
++        if (width != (int)content_size.width || height != (int)content_size.height)
++        {
++          content_size = NSMakeSize(width, height);
++          [the_window setContentSize:content_size];
++        }
++      }
++      cocoaDialogSetMinMax(ih, min_w, min_h, max_w, max_h);
++    }
+   }
+ 
+   ih->data->ignore_resize = 0;

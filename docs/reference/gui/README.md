@@ -1,7 +1,8 @@
 # `@onde/gui-iup` Reference
 
-Complete reference for all **50 widgets** in **`@onde/gui-iup`**, organized by category to mirror
-the 7 tabs in [examples/gui-gallery/](../../../examples/gui-gallery/README.md).
+Complete reference for all **51 widgets** in **`@onde/gui-iup`**, organized by category to mirror
+the 7 tabs in [examples/gui-gallery/](../../../examples/gui-gallery/README.md). `htmlview` is an
+optional LiteHTML-backed widget.
 
 > **New to `@onde/gui-iup`?** Start with the step-by-step
 > [Getting Started with Native GUIs](../../guides/gui.md) tutorial.
@@ -9,7 +10,7 @@ the 7 tabs in [examples/gui-gallery/](../../../examples/gui-gallery/README.md).
 
 ---
 
-## Category Index (All 50 Widgets)
+## Category Index (All 51 Widgets)
 
 | Category | Widgets | Page |
 | --- | --- | --- |
@@ -19,7 +20,7 @@ the 7 tabs in [examples/gui-gallery/](../../../examples/gui-gallery/README.md).
 | **4. Colors** (3) | `colorBar`, `colorBrowser`, `backgroundBox` | [colors.md](colors.md) |
 | **5. Layouts & Containers** (17) | `dialog`, `vbox`, `hbox`, `grid`, `zbox`, `multiBox`, `cbox`, `frame`, `scroll`, `expander`, `sbox`, `detachBox`, `popover`, `tabs`, `split`, `fill`, `space` | [layouts.md](layouts.md) |
 | **6. Menus, Dialogs & System** (13) | `menu`, `submenu`, `item`, `menuSeparator`, `fileDialog`, `messageDialog`, `colorDialog`, `fontDialog`, `progressDialog`, `timer`, `clipboard`, `tray`, `notify` | [system.md](system.md) |
-| **7. Canvas, Surface & CSS** (2) | `canvas`, `surface`, plus `gui.theme`, `gui.styleSheet`, `gui.reactiveStyle` | [surface.md](surface.md) |
+| **7. Canvas, Surface & CSS** (3) | `canvas`, `surface`, `htmlview`, plus `gui.theme`, `gui.styleSheet`, `gui.reactiveStyle` | [surface.md](surface.md) |
 
 ---
 
@@ -28,7 +29,7 @@ the 7 tabs in [examples/gui-gallery/](../../../examples/gui-gallery/README.md).
 ### Declarative (`h.*`) — 4 Rules + 3 Special Forms
 1. **Multi-child containers:** `(props?, children[])` or `(children[])` — `h.dialog`, `h.vbox`, `h.hbox`, `h.grid`, `h.tabs`, `h.zbox`, `h.multiBox`, `h.cbox` *(plus `h.menu(children[])`, which takes only `children[]`)*.
 2. **Single-child containers:** `(props?, child)` or `(child, props?)` — `h.frame`, `h.scroll`, `h.radio`, `h.expander`, `h.sbox`, `h.backgroundBox`, `h.detachBox`, `h.popover`.
-3. **Text-first controls:** `(text, props?)` or `(props)` — `h.label`, `h.button`, `h.toggle`, `h.item`, `h.surface`.
+3. **Text-first controls:** `(text, props?)` or `(props)` — `h.label`, `h.button`, `h.toggle`, `h.item`, `h.surface`, `h.htmlview` *(html string first)*.
 4. **Props-only / leaf controls:** `(props?)` — `h.text`, `h.list`, `h.progress`, `h.slider`, `h.dial`, `h.datePick`, `h.calendar`, `h.table`, `h.tree`, `h.colorBar`, `h.colorBrowser`, `h.canvas`, `h.space` *(0-arg: `h.fill()`, `h.separator()`, `h.menuSeparator()`)*.
 - **Three fixed-slot helpers:** `h.split(props, child1, child2)` *(pass `{}` or `null` if no props, or `h.split([child1, child2], props?)`)*, `h.submenu(title, menuChild, props?)`, `h.link(url, title?, props?)`.
 

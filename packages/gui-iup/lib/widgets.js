@@ -30,6 +30,8 @@ const {
     attachEvent,
     detachEvent,
     forgetElement,
+    addTeardownHook,
+    addOpenHook,
 } = require("./events");
 
 const IS_DARWIN = process.platform === "darwin";
@@ -192,7 +194,10 @@ function setAttribute(el, name, value) {
                 el.allowShrink = false;
             }
         }
-        if (IS_DARWIN && (attribute === "FONT" || attribute === "ALIGNMENT" || attribute === "FGCOLOR")) {
+        if (
+            IS_DARWIN &&
+            (attribute === "FONT" || attribute === "ALIGNMENT" || attribute === "FGCOLOR")
+        ) {
             el.styles.delete(attribute);
         }
         return;
@@ -530,6 +535,9 @@ class Element {
         this.explicitMinSize = null;
         this.explicitMaxSize = null;
         this.allowShrink = false;
+        this._popupGuard = false;
+        this._popupGuardTimer = null;
+        this._pendingDestroy = false;
     }
 
     set(name, value) {
@@ -639,7 +647,23 @@ class Element {
     }
 
     popup(x = constants.IUP_CENTER, y = constants.IUP_CENTER) {
-        return symbols.IupPopup(this.handle, x, y);
+        const result = symbols.IupPopup(this.handle, x, y);
+        if (this.kind === "menu" && !this.destroyed) {
+            // Native callbacks are queued by the shim and drained after this
+            // JavaScript turn. Keep popup-menu items and their closures alive
+            // for that drain even if the caller destroys the menu immediately.
+            this._popupGuard = true;
+            if (this._popupGuardTimer !== null) clearTimeout(this._popupGuardTimer);
+            this._popupGuardTimer = setTimeout(() => {
+                this._popupGuardTimer = null;
+                this._popupGuard = false;
+                if (this._pendingDestroy) {
+                    this._pendingDestroy = false;
+                    this.destroy();
+                }
+            }, 0);
+        }
+        return result;
     }
 
     hide() {
@@ -649,6 +673,12 @@ class Element {
 
     destroy() {
         if (this.destroyed) return;
+        if (this.kind === "menu" && this._popupGuard) {
+            // Let queued menu-item ACTION callbacks drain before removing item
+            // closures and destroying the native menu subtree.
+            this._pendingDestroy = true;
+            return;
+        }
         // Walk all native descendants bottom-up BEFORE IupDestroy frees their handles,
         // running full JS teardown on every wrapped Element to prevent UAF and listener leaks.
         const handles = [];
@@ -1361,6 +1391,57 @@ function clipboard() {
     open();
     return wrapElement(symbols.IupClipboard(), "clipboard");
 }
+
+// A single native clipboard element stays alive between calls. Creating and
+// destroying one just for a pasteboard write is unreliable inside Cocoa's
+// nested menu-tracking loop, so browser-style writes use this standby handle.
+let standbyClipboardHandle = null;
+let standbyClipboardTeardownRegistered = false;
+
+function ensureStandbyClipboard() {
+    open();
+    if (!standbyClipboardHandle) {
+        const handle = symbols.IupClipboard();
+        if (handle === null || handle === undefined) {
+            throw new Error("IupClipboard returned NULL");
+        }
+        standbyClipboardHandle = handle;
+        if (!standbyClipboardTeardownRegistered) {
+            standbyClipboardTeardownRegistered = true;
+            addTeardownHook(() => {
+                const active = standbyClipboardHandle;
+                standbyClipboardHandle = null;
+                if (active) {
+                    try {
+                        symbols.IupDestroy(active);
+                    } catch {
+                        // Already destroyed during GUI teardown.
+                    }
+                }
+            });
+        }
+    }
+    return standbyClipboardHandle;
+}
+
+clipboard.writeText = function writeText(text) {
+    if (typeof text !== "string") {
+        throw new TypeError("gui.clipboard.writeText(text) expects a string");
+    }
+    const handle = ensureStandbyClipboard();
+    // Clear first so every platform replaces the previous clipboard formats.
+    symbols.IupStoreAttribute(handle, "TEXT", null);
+    symbols.IupStoreAttribute(handle, "TEXT", text);
+};
+
+clipboard.readText = function readText() {
+    const value = symbols.IupGetAttribute(ensureStandbyClipboard(), "TEXT");
+    return value === null || value === undefined ? "" : String(value);
+};
+
+// Create the standby handle as soon as the GUI opens, before any menu popup
+// enters Cocoa's nested tracking loop.
+addOpenHook(ensureStandbyClipboard);
 
 function tray(options) {
     open();

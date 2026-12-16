@@ -9,6 +9,7 @@ const { state, handleKey, open, run, quit, setDispatch } = require("./events");
 const widgets = require("./widgets");
 const { canvas } = require("./canvas");
 const { surface } = require("./surface");
+const { htmlview, HTMLVIEW_DEFAULT_STYLE } = require("./htmlview");
 const { isReactiveStyle } = require("./css");
 
 const {
@@ -224,6 +225,15 @@ h.colorBar = leafShorthand("colorBar");
 h.colorBrowser = leafShorthand("colorBrowser");
 h.canvas = leafShorthand("canvas");
 h.surface = textFirst("surface");
+h.htmlview = (htmlOrProps, props) => {
+    if (typeof htmlOrProps === "string") {
+        return h("htmlview", { ...props, html: htmlOrProps });
+    }
+    if (htmlOrProps && typeof htmlOrProps === "object") {
+        return h("htmlview", htmlOrProps);
+    }
+    return h("htmlview", props || null);
+};
 h.separator = () => h("separator", null);
 h.menuSeparator = () => h("menuSeparator", null);
 h.fill = () => h("fill", null);
@@ -327,6 +337,13 @@ const SURFACE_CUSTOM_DEFAULTS = Object.freeze({
     checked: false,
     disabled: false,
     canFocus: true,
+    scrollbar: "none",
+    scrollAutoHide: true,
+    scrollMin: null,
+    scrollMax: null,
+    scrollPage: null,
+    scrollPosition: null,
+    scrollLineStep: null,
     size: null,
     rastersize: null,
     onClick: null,
@@ -342,6 +359,18 @@ const SURFACE_CUSTOM_DEFAULTS = Object.freeze({
     onBlur: null,
     onMap: null,
     onKey: null,
+});
+
+const HTMLVIEW_CUSTOM_DEFAULTS = Object.freeze({
+    ...SURFACE_CUSTOM_DEFAULTS,
+    html: "",
+    baseUrl: "",
+    resetKey: undefined,
+    style: HTMLVIEW_DEFAULT_STYLE,
+    onLink: null,
+    onSelectionChange: null,
+    onCopy: null,
+    contextMenu: true,
 });
 
 const CANVAS_CUSTOM_PROPS = new Set([
@@ -448,6 +477,8 @@ function createWidgetFromVNode(node, childEls, menuEl) {
             return canvas(opts);
         case "surface":
             return surface({ ...opts, _mvu: true });
+        case "htmlview":
+            return htmlview(opts);
         case "separator":
             return widgets.separator();
         case "item":
@@ -546,6 +577,12 @@ function destroyInst(inst) {
 
 function patchProps(inst, prevProps, nextProps) {
     const el = inst.el;
+    const customDefaults =
+        el.kind === "surface"
+            ? SURFACE_CUSTOM_DEFAULTS
+            : el.kind === "htmlview"
+              ? HTMLVIEW_CUSTOM_DEFAULTS
+              : null;
 
     // Handle ref change.
     if (prevProps.ref !== nextProps.ref) {
@@ -564,8 +601,8 @@ function patchProps(inst, prevProps, nextProps) {
             }
             continue;
         }
-        if (el.kind === "surface" && Object.prototype.hasOwnProperty.call(SURFACE_CUSTOM_DEFAULTS, key)) {
-            el[key] = SURFACE_CUSTOM_DEFAULTS[key];
+        if (customDefaults && Object.prototype.hasOwnProperty.call(customDefaults, key)) {
+            el[key] = customDefaults[key];
             continue;
         }
         if (el.kind === "canvas" && CANVAS_CUSTOM_PROPS.has(key)) {
@@ -657,7 +694,7 @@ function patchProps(inst, prevProps, nextProps) {
             continue;
         }
 
-        if (el.kind === "surface" && Object.prototype.hasOwnProperty.call(SURFACE_CUSTOM_DEFAULTS, key)) {
+        if (customDefaults && Object.prototype.hasOwnProperty.call(customDefaults, key)) {
             if (key === "style" || key === "icon") {
                 if (!styleValueEqual(prevVal, nextVal)) {
                     el[key] = nextVal;

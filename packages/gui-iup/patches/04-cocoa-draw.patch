@@ -1,0 +1,13 @@
+diff --git a/iup/external/src/cocoa/iupcocoa_draw.m b/iup/external/src/cocoa/iupcocoa_draw.m
+index 15e13b0..16c91bd 100644
+--- a/iup/external/src/cocoa/iupcocoa_draw.m
++++ b/iup/external/src/cocoa/iupcocoa_draw.m
+@@ -255,6 +255,8 @@ static void iupCocoaDrawApplyTransform(IdrawCanvas* dc, CGAffineTransform from,
+     }
+ 
+     CGContextScaleCTM(cgContext, (CGFloat)pixels_w / dc->w, (CGFloat)pixels_h / dc->h);
++    if (iupAttribGet(ih, "_ONDE_TRANSPARENT"))
++      CGContextClearRect(cgContext, CGRectMake(0, 0, dc->w, dc->h));
+ 
+     NSGraphicsContext* graphicsContext = [NSGraphicsContext graphicsContextWithCGContext:cgContext flipped:YES];
+ 

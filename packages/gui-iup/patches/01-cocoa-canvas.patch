@@ -1,0 +1,103 @@
+diff --git a/iup/external/src/cocoa/iupcocoa_canvas.m b/iup/external/src/cocoa/iupcocoa_canvas.m
+index 2d506fe..deef35e 100644
+--- a/iup/external/src/cocoa/iupcocoa_canvas.m
++++ b/iup/external/src/cocoa/iupcocoa_canvas.m
+@@ -94,7 +94,7 @@ IUP_DRV_API void iupcocoaCanvasDrawBuffer(NSBitmapImageRep* buffer, NSRect bound
+ 
+   [buffer drawInRect:bounds
+             fromRect:NSMakeRect(0, 0, bounds.size.width, bounds.size.height)
+-           operation:NSCompositingOperationCopy
++           operation:NSCompositingOperationSourceOver
+             fraction:1.0
+       respectFlipped:YES
+                hints:nil];
+@@ -1371,13 +1371,74 @@ static int cocoaCanvasSetNativeFocusRingAttrib(Ihandle* ih, const char* value)
+   return 1;
+ }
+ 
++@interface IupCocoaCanvasScroller : NSScroller
++@property(nonatomic, assign) BOOL ondeDragging;
++@property(nonatomic, assign) NSPoint ondeDragStart;
++@property(nonatomic, assign) double ondeDragStartValue;
++@end
++
++@implementation IupCocoaCanvasScroller
++
++- (void)trackKnob:(NSEvent*)event
++{
++  /* Do not enter NSScroller's nested tracking loop: it blocks the JS loop. */
++  self.ondeDragging = YES;
++  self.ondeDragStart = [self convertPoint:event.locationInWindow fromView:nil];
++  self.ondeDragStartValue = [self doubleValue];
++}
++
++- (NSScrollerPart)hitPart
++{
++  if (self.ondeDragging)
++    return NSScrollerKnob;
++  return [super hitPart];
++}
++
++- (void)ondeUpdateDrag:(NSEvent*)event
++{
++  NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
++  NSRect slot_rect = [self rectForPart:NSScrollerKnobSlot];
++  NSRect knob_rect = [self rectForPart:NSScrollerKnob];
++  CGFloat travel = NSHeight(slot_rect) - NSHeight(knob_rect);
++  if (travel <= 0.0)
++    return;
++
++  double value = self.ondeDragStartValue + (point.y - self.ondeDragStart.y) / travel;
++  if (value < 0.0) value = 0.0;
++  if (value > 1.0) value = 1.0;
++  [self setDoubleValue:value];
++  [self sendAction:[self action] to:[self target]];
++}
++
++- (void)mouseDragged:(NSEvent*)event
++{
++  if (self.ondeDragging)
++    [self ondeUpdateDrag:event];
++  else
++    [super mouseDragged:event];
++}
++
++- (void)mouseUp:(NSEvent*)event
++{
++  if (!self.ondeDragging)
++  {
++    [super mouseUp:event];
++    return;
++  }
++  [self ondeUpdateDrag:event];
++  self.ondeDragging = NO;
++}
++
++@end
++
+ static NSScroller* cocoaCanvasCreateScroller(IupCocoaCanvasView* canvas_view, int vert)
+ {
+   CGFloat sb_size = iupdrvGetScrollbarSize();
+   NSRect initial_frame = vert ? NSMakeRect(0, 0, sb_size, 3 * sb_size) : NSMakeRect(0, 0, 3 * sb_size, sb_size);
+-  NSScroller* scroller = [[NSScroller alloc] initWithFrame:initial_frame];
++  NSScroller* scroller = [[IupCocoaCanvasScroller alloc] initWithFrame:initial_frame];
+   [scroller setScrollerStyle:NSScrollerStyleLegacy];
+   [scroller setEnabled:YES];
++  [scroller setContinuous:YES];
+   [scroller setDoubleValue:0.0];
+   [scroller setTarget:canvas_view];
+   [scroller setAction:@selector(scrollerAction:)];
+@@ -1490,6 +1551,13 @@ static void cocoaCanvasUnMapMethod(Ihandle* ih)
+   cocoaSourceDragDestroyAssociatedData(ih);
+ 
+   iupcocoaCommonBaseDestroyContextMenu(ih);
++  {
++    NSTrackingArea* old_area = (NSTrackingArea*)iupAttribGet(ih, "_IUPCOCOA_TRACKINGAREA");
++    if (canvas_view && old_area)
++      [canvas_view removeTrackingArea:old_area];
++    iupAttribSet(ih, "_IUPCOCOA_CURSOR_DELEGATE", NULL);
++    iupAttribSet(ih, "_IUPCOCOA_TRACKINGAREA", NULL);
++  }
+ 
+   NSBitmapImageRep* canvas_buffer = (NSBitmapImageRep*)iupAttribGet(ih, "_IUPCOCOA_CANVAS_BUFFER");
+   if (canvas_buffer)

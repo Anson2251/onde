@@ -1,0 +1,35 @@
+diff --git a/iup/external/src/cocoa/iupcocoa_progressbar.m b/iup/external/src/cocoa/iupcocoa_progressbar.m
+index 0e6554d..8053cd4 100644
+--- a/iup/external/src/cocoa/iupcocoa_progressbar.m
++++ b/iup/external/src/cocoa/iupcocoa_progressbar.m
+@@ -145,9 +145,6 @@ static int cocoaProgressBarSetValueAttrib(Ihandle* ih, const char* value)
+ 
+ static int cocoaProgressBarSetMarqueeAttrib(Ihandle* ih, const char* value)
+ {
+-  if (!ih->data->marquee)
+-    return 0;
+-
+   NSProgressIndicator* progress_bar = cocoaProgressBarGetProgressIndicator(ih);
+   if (!progress_bar)
+     return 0;
+@@ -158,9 +155,20 @@ static int cocoaProgressBarSetMarqueeAttrib(Ihandle* ih, const char* value)
+ #endif
+ 
+   if (iupStrBoolean(value))
++  {
++    ih->data->marquee = 1;
++    [progress_bar setIndeterminate:YES];
+     [progress_bar startAnimation:nil];
++  }
+   else
++  {
++    ih->data->marquee = 0;
+     [progress_bar stopAnimation:nil];
++    [progress_bar setIndeterminate:NO];
++    [progress_bar setMinValue:ih->data->vmin];
++    [progress_bar setMaxValue:ih->data->vmax];
++    [progress_bar setDoubleValue:ih->data->value];
++  }
+ 
+   return 1;
+ }

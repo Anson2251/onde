@@ -23,6 +23,7 @@ const { open, close, run, quit, setDispatch } = require("./lib/events");
 const widgets = require("./lib/widgets");
 const { canvas } = require("./lib/canvas");
 const { surface } = require("./lib/surface");
+const { htmlview } = require("./lib/htmlview");
 const { styleSheet, reactiveStyle } = require("./lib/css");
 const { theme } = require("./lib/theme");
 const { h, mount, app } = require("./lib/declarative");
@@ -30,6 +31,11 @@ const { factory } = require("./lib/factory");
 
 function version() {
     return symbols.IupVersion();
+}
+
+function devicePixelRatio() {
+    const ratio = Number(symbols.iupdrvGetDevicePixelRatio());
+    return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
 }
 
 function show(el) {
@@ -61,6 +67,7 @@ module.exports = {
     show,
     popup,
     version,
+    devicePixelRatio,
 
     // Event dispatch & typed enums
     dispatch: setDispatch,
@@ -125,6 +132,7 @@ module.exports = {
     colorBrowser: widgets.colorBrowser,
     canvas,
     surface,
+    htmlview,
 
     // Theme & CSS subset styling (ADR-0018)
     theme,

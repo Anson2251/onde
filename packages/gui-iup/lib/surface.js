@@ -18,6 +18,45 @@ const { canvas, measureTextOnHandle } = require("./canvas");
 const KEY_SPACE = 32;
 const KEY_CR = 13;
 
+const SCROLLBAR_VALUES = Object.freeze({
+    none: "NO",
+    no: "NO",
+    false: "NO",
+    vertical: "VERTICAL",
+    horizontal: "HORIZONTAL",
+    both: "YES",
+    yes: "YES",
+    true: "YES",
+});
+
+const SCROLLBAR_ATTRIBUTES = Object.freeze({
+    scrollMin: "YMIN",
+    scrollMax: "YMAX",
+    scrollPage: "DY",
+    scrollPosition: "POSY",
+    scrollLineStep: "LINEY",
+});
+
+function normalizeScrollbar(value) {
+    const key =
+        value === true ? "true" : value === false ? "false" : String(value).trim().toLowerCase();
+    const normalized = SCROLLBAR_VALUES[key];
+    if (normalized) return normalized;
+    throw new TypeError(`surface scrollbar must be "none", "vertical", "horizontal", or "both"`);
+}
+
+function setScrollbarAttribute(handle, attribute, value) {
+    if (value === null || value === undefined) {
+        symbols.IupStoreAttribute(handle, attribute, null);
+        return;
+    }
+    const number = Number(value);
+    if (!Number.isFinite(number)) {
+        throw new TypeError(`surface ${attribute.toLowerCase()} must be a finite number`);
+    }
+    symbols.IupStoreAttribute(handle, attribute, String(number));
+}
+
 function normalizeIcon(icon) {
     if (!icon) return null;
     if (typeof icon === "string") {
@@ -116,12 +155,12 @@ function layoutContent(rect, iconSpec, textSize, resolved) {
     return placed;
 }
 
-function surface(textOrOptions, maybeOptions) {
+function surface(textOrOptions, maybeOptions, widgetKind = "surface") {
     let opts;
     if (typeof textOrOptions === "string") {
-        opts = { ...(maybeOptions || {}), text: textOrOptions };
+        opts = { ...maybeOptions, text: textOrOptions };
     } else {
-        opts = { ...(textOrOptions || {}) };
+        opts = { ...textOrOptions };
     }
 
     // Separate surface-only options from canvas options so applyCommonOptions does not reject them.
@@ -145,8 +184,20 @@ function surface(textOrOptions, maybeOptions) {
     canvasOpts.border = false;
     canvasOpts.transparent = true;
 
-    const el = canvas(canvasOpts, "surface");
+    const el = canvas(canvasOpts, widgetKind);
     const handle = el.handle;
+
+    if (opts.scrollbar !== undefined) {
+        symbols.IupStoreAttribute(handle, "SCROLLBAR", normalizeScrollbar(opts.scrollbar));
+    }
+    if (opts.scrollAutoHide !== undefined) {
+        symbols.IupStoreAttribute(handle, "YAUTOHIDE", opts.scrollAutoHide ? "YES" : "NO");
+    }
+    for (const [key, attribute] of Object.entries(SCROLLBAR_ATTRIBUTES)) {
+        if (opts[key] !== undefined) {
+            setScrollbarAttribute(handle, attribute, opts[key]);
+        }
+    }
 
     let hasExplicitElementSize =
         (opts.size !== undefined && opts.size !== null && opts.size !== "") ||
@@ -179,6 +230,7 @@ function surface(textOrOptions, maybeOptions) {
     let userPointerEnter = typeof opts.onPointerEnter === "function" ? opts.onPointerEnter : null;
     let userPointerLeave = typeof opts.onPointerLeave === "function" ? opts.onPointerLeave : null;
     let userWheel = typeof opts.onWheel === "function" ? opts.onWheel : null;
+    let userScroll = typeof opts.onScroll === "function" ? opts.onScroll : null;
     let userFocus = typeof opts.onFocus === "function" ? opts.onFocus : null;
     let userBlur = typeof opts.onBlur === "function" ? opts.onBlur : null;
     let userMap = typeof opts.onMap === "function" ? opts.onMap : null;
@@ -226,7 +278,10 @@ function surface(textOrOptions, maybeOptions) {
                     layers.push(item);
                     exposed.push(item);
                 } else if (typeof item === "string") {
-                    const owned = createOwnedReactiveStyle(parseInlineCss(item), onStyleInvalidated);
+                    const owned = createOwnedReactiveStyle(
+                        parseInlineCss(item),
+                        onStyleInvalidated,
+                    );
                     layers.push(owned.raw);
                     exposed.push(owned.proxy);
                 } else if (typeof item === "object") {
@@ -459,7 +514,9 @@ function surface(textOrOptions, maybeOptions) {
 
             if (iconSpec || textStr) {
                 g.font = resolved.font;
-                const textSize = textStr ? g.measureText(textStr, resolved.font) : { width: 0, height: 0 };
+                const textSize = textStr
+                    ? g.measureText(textStr, resolved.font)
+                    : { width: 0, height: 0 };
                 const placed = layoutContent(contentRect, iconSpec, textSize, resolved);
 
                 if (iconSpec && placed.icon) {
@@ -489,7 +546,13 @@ function surface(textOrOptions, maybeOptions) {
                     g.fillStyle = resolved.color;
                     g.font = resolved.font;
                     g.textAlign = "left";
-                    g.fillText(textStr, placed.text.x, placed.text.y, placed.text.w + 2, placed.text.h + 2);
+                    g.fillText(
+                        textStr,
+                        placed.text.x,
+                        placed.text.y,
+                        placed.text.w + 2,
+                        placed.text.h + 2,
+                    );
                 }
             }
 
@@ -597,7 +660,9 @@ function surface(textOrOptions, maybeOptions) {
         if (ev.button === 1 && interaction.active) {
             interaction.active = false;
             const inBounds =
-                ev.x >= 0 && ev.y >= 0 && (lastWidth <= 0 || (ev.x <= lastWidth && ev.y <= lastHeight));
+                ev.x >= 0 &&
+                ev.y >= 0 &&
+                (lastWidth <= 0 || (ev.x <= lastWidth && ev.y <= lastHeight));
             if (!interaction.disabled && inBounds) {
                 triggerActivate(ev);
             }
@@ -611,6 +676,11 @@ function surface(textOrOptions, maybeOptions) {
 
     attachEvent(el, "wheel", (ev) => {
         if (userWheel) userWheel(ev);
+    });
+
+    attachEvent(el, "scroll", (ev) => {
+        if (userScroll) userScroll(ev);
+        else el.redraw();
     });
 
     attachEvent(el, "focus", (ev) => {
@@ -848,6 +918,13 @@ function surface(textOrOptions, maybeOptions) {
             },
             enumerable: true,
         },
+        onScroll: {
+            get: () => userScroll,
+            set: (fn) => {
+                userScroll = typeof fn === "function" ? fn : null;
+            },
+            enumerable: true,
+        },
         onFocus: {
             get: () => userFocus,
             set: (fn) => {
@@ -929,6 +1006,43 @@ function surface(textOrOptions, maybeOptions) {
                 managedByMvu = Boolean(flag);
             },
             enumerable: false,
+        },
+    });
+
+    for (const [key, attribute] of Object.entries(SCROLLBAR_ATTRIBUTES)) {
+        Object.defineProperty(el._raw, key, {
+            enumerable: true,
+            get: () => {
+                const raw = symbols.IupGetAttribute(handle, attribute);
+                if (raw === null || raw === undefined) return undefined;
+                const value = Number(raw);
+                return Number.isFinite(value) ? value : raw;
+            },
+            set: (value) => {
+                setScrollbarAttribute(handle, attribute, value);
+            },
+        });
+    }
+    Object.defineProperty(el._raw, "scrollbar", {
+        enumerable: true,
+        get: () => {
+            const raw = symbols.IupGetAttribute(handle, "SCROLLBAR");
+            const value = String(raw || "NO").toUpperCase();
+            if (value === "YES") return "both";
+            if (value === "VERTICAL") return "vertical";
+            if (value === "HORIZONTAL") return "horizontal";
+            return "none";
+        },
+        set: (value) => {
+            symbols.IupStoreAttribute(handle, "SCROLLBAR", normalizeScrollbar(value));
+        },
+    });
+    Object.defineProperty(el._raw, "scrollAutoHide", {
+        enumerable: true,
+        get: () =>
+            String(symbols.IupGetAttribute(handle, "YAUTOHIDE") || "").toUpperCase() === "YES",
+        set: (value) => {
+            symbols.IupStoreAttribute(handle, "YAUTOHIDE", value ? "YES" : "NO");
         },
     });
 

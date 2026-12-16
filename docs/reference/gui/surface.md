@@ -1,6 +1,6 @@
-# Canvas, Surface, CSS Subset & Live Theme (`@onde/gui-iup`)
+# Canvas, Surface, HTML View, CSS Subset & Live Theme (`@onde/gui-iup`)
 
-Covers **`canvas`**, **`surface`**, **`gui.theme`**, **`gui.styleSheet`**, and
+Covers **`canvas`**, **`surface`**, **`htmlview`**, **`gui.theme`**, **`gui.styleSheet`**, and
 **`gui.reactiveStyle`** as demonstrated in Tab 7 (*Canvas & Surface*) of
 [examples/gui-gallery/tabs/surface.js](../../../examples/gui-gallery/tabs/surface.js).
 
@@ -87,6 +87,13 @@ automatically (rounded corners and semi-transparent fills blend seamlessly over 
 
 `SurfaceElement` also exposes a read-only `el.state` snapshot (`{ hover, active, checked, focused, disabled }`).
 
+**Native canvas scrollbar:** `scrollbar` selects `"none"` (default), `"vertical"`,
+`"horizontal"`, or `"both"` using the underlying IUP canvas scrollbar; configure it at creation.
+`scrollAutoHide`, `scrollMin`, `scrollMax`, `scrollPage`, `scrollPosition`, and `scrollLineStep`
+map to the canvas scrollbar's `YAUTOHIDE`, `YMIN`, `YMAX`, `DY`, `POSY`, and `LINEY` attributes.
+The numeric properties are live, so range/page/value changes update the system scrollbar.
+`onScroll({ op, x, y })` reports native scrollbar moves, including while the user drags the knob.
+
 **Controlled vs. Uncontrolled `checkable`:**
 - In declarative MVU (`h.surface({ checkable: true, checked: model.on })`), `surface` is **controlled**—clicking fires `onChange({ target, checked: !model.on })` and `onClick`, and your `update()` commits the new `checked` prop on the next render.
 - In imperative mode (`gui.surface({ checkable: true })`), clicking toggles `el.checked` automatically before firing `onChange`.
@@ -152,6 +159,78 @@ const b = gui.surface("Apply", { style: sharedBtn });
 
 sharedBtn.borderRadius = "9999px"; // repaints BOTH `a` and `b` in one microtask!
 ```
+
+---
+
+## `htmlview`
+
+Scrollable, selectable HTML viewport built on `surface` plus the optional **`@onde/litehtml`**
+plugin. It paints LiteHTML frames at the display backing scale and owns wheel/keyboard scrolling,
+mouse selection (including double- and triple-click), link hit-testing, hover cursors, and the
+**Copy** / **Select All** context menu.
+
+- **Declarative:** `h.htmlview(html?, props?)` or `h.htmlview(props?)`
+- **Imperative:** `gui.htmlview(html?, options?)` or `gui.htmlview(options?)`
+
+`@onde/litehtml` is a lazy optional dependency: importing or using the rest of `@onde/gui-iup`
+does not require it. Calling `htmlview()` when the plugin is not installed throws an `Error`
+explaining that `@onde/litehtml` must be installed and enabled.
+
+The widget owns generic HTML and theme CSS generation. It reads the built-in `--sys-*` tokens
+from `gui.theme`, injects them as CSS variables and supplies defaults for standard HTML elements:
+body background/inherited foreground and sans-serif font, heading scale/margins, paragraphs,
+links, selection, monospace code/pre, blockquote, lists, tables and rules. It reloads that
+generated master style whenever the
+system or app appearance changes without resetting `scrollTop`. Plain HTML therefore follows
+Light/Dark automatically, and author CSS can use the same variables (`var(--sys-surface-fg)`,
+`var(--sys-link)`, `var(--sys-border)`, …). Applications may add their own document-specific CSS
+on top of these generic defaults. The injected stylesheet is marked with the
+`data-iup-theme` attribute so applications can identify it.
+
+```js
+h.htmlview({
+    html: model.html, // plain HTML; the widget adds theme CSS automatically
+    resetKey: model.documentPath, // changes reset scrollTop to 0
+    expand: "yes",
+    onLink: (url) => ctx.send({ type: "link", url }),
+    onSelectionChange: (hasSelection) => ctx.send({ type: "selection", hasSelection }),
+    onCopy: (text) => ctx.send({ type: "copied", count: text.length }),
+});
+```
+
+| Prop | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `html` | `string` | `""` | HTML source. The widget injects its generated theme stylesheet. Changing HTML preserves `scrollTop` (clamped on next paint) unless `resetKey` changes. |
+| `resetKey` | `unknown` | — | Changing this value resets `scrollTop` to `0`. |
+| `baseUrl` | `string` | `""` | Base URL passed to LiteHTML; changing it rebuilds the loaded document. |
+| `contextMenu` | `boolean` | `true` | Show the built-in Copy / Select All context menu on right-click. |
+| `onLink` | `(url: string) => void` | — | Called for a click (not drag) that activates a link. |
+| `onSelectionChange` | `(hasSelection: boolean, text: string) => void` | — | Fires after gestures, Select All, Clear, Escape, or HTML replacement when the selected text changes. |
+| `onCopy` | `(text: string) => void` | — | Fires after the widget copies selected text to the system clipboard. |
+
+Its default surface style is `background: var(--sys-surface)`, `border: 1px solid var(--sys-border)`,
+and `padding: 0`, with no border radius. It also accepts all layout/style props of `surface`
+(`style`, `expand`, `size`, `key`, `ref`, …). The widget manages `onPaint`, `onWheel`, `onKey`,
+pointer handlers, and hover cursor; style the view with `surface` CSS. Painting uses the surface
+content box, so `padding`, `border`, and explicitly requested `borderRadius` apply around the HTML
+viewport.
+
+`htmlview` binds a native vertical scrollbar through `surface`'s canvas scrollbar support. The
+scrollbar's range, page size and position stay in sync with the document as it renders. Scrolling
+from wheel and keys uses one-logical-pixel steps: fractional wheel deltas accumulate, retain
+touchpad-scale sensitivity, and the applied scroll offset is quantized to whole logical pixels.
+
+**`HtmlViewElement` members and methods:**
+
+- `html`, `baseUrl`, `resetKey`, `scrollTop`, `contextMenu` — live properties; `scrollTop` is clamped to content when a frame exists.
+- `contentHeight`, `viewportHeight`, `maxScroll` — readonly geometry after a paint.
+- `onLink`, `onSelectionChange`, `onCopy` — live callback getters/setters.
+- `setHtml(html, { resetScroll? })`, `scrollBy(delta)`.
+- `selectAll()`, `clearSelection()`, `selectionText()`, `copySelection()` (`string | null`).
+- `redraw()`, `focus()`, `destroy()` — inherited from `surface` / `CanvasElement`.
+
+The widget disposes its LiteHTML document when destroyed. Escape clears the selection. A context
+menu item callback runs normally even when the widget destroys the popup menu immediately.
 
 ---
 

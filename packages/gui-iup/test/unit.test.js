@@ -9,6 +9,8 @@ async function main() {
     gui.open();
     assert.strictEqual(typeof gui.version(), "string");
     assert.ok(gui.version().startsWith("4."), `expected IUP 4.x, got ${gui.version()}`);
+    const pixelRatio = gui.devicePixelRatio();
+    assert.ok(typeof pixelRatio === "number" && pixelRatio >= 1, "expected a valid backing scale");
 
     // 2. IupStoreAttribute safety: ASCII, multi-byte UTF-8, long (>4 KB) strings, null reset
     const lbl = gui.label("initial");
@@ -388,6 +390,19 @@ async function main() {
     const clip = gui.clipboard();
     assert.strictEqual(clip.kind, "clipboard");
     clip.destroy();
+
+    // The plugin keeps one native clipboard element alive for browser-style
+    // writeText/readText access. These helpers remain synchronous.
+    const savedClipboard = gui.clipboard.readText();
+    try {
+        gui.clipboard.writeText("Standby clipboard ✓");
+        assert.strictEqual(gui.clipboard.readText(), "Standby clipboard ✓");
+        gui.clipboard.writeText("Replacement text");
+        assert.strictEqual(gui.clipboard.readText(), "Replacement text");
+        assert.throws(() => gui.clipboard.writeText(123), /expects a string/);
+    } finally {
+        gui.clipboard.writeText(savedClipboard);
+    }
 
     // Symbol.dispose / `using` automatically destroys GuiElement instances on scope exit
     let scopedClip;

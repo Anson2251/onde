@@ -48,6 +48,17 @@ h.item("Save\tCtrl+S", { onClick: () => save() });
 h.item("Quit\tCtrl+Q", { onClick: () => ctx.quit(0) });
 ```
 
+**Popup menu lifetime is automatic.** Native callbacks are drained after the current JavaScript
+callback returns, including the `ACTION` of an item clicked in a `menu.popup()` popup. `gui-iup`
+keeps the menu and its item closures alive for that drain if you call `destroy()` right after
+`popup()` returns. You can use normal `using`/`finally` cleanup without a manual timer:
+
+```js
+const menu = gui.menu([gui.item("Copy", { onClick: copySelection })]);
+menu.popup(gui.constants.IUP_MOUSEPOS, gui.constants.IUP_MOUSEPOS);
+menu.destroy(); // queued menu-item callbacks still run before teardown finishes
+```
+
 ---
 
 ## Predefined Native Dialogs (Imperative Modals + `using`)
@@ -210,22 +221,25 @@ t.destroy();
 
 ### `clipboard`
 
-Read and write plain UTF-8 text on the OS clipboard. Use `using` for automatic cleanup:
+Read and write plain UTF-8 text on the OS clipboard. The plugin keeps one native clipboard
+element alive for the GUI session, so the browser-style helpers are safe from menu callbacks and
+other nested event loops:
 
 ```js
-// Write
+gui.clipboard.writeText("Copied from onde!");
+const text = gui.clipboard.readText(); // "" when the clipboard has no text
+
+// Legacy element API for advanced clipboard attributes and explicit lifetime:
 {
     using clip = gui.clipboard();
     clip.text = "Copied from onde!";
-}
-
-// Read
-{
-    using clip = gui.clipboard();
-    const text = clip.textAvailable ? clip.text : "(empty)";
-    console.log(text);
+    console.log(clip.textAvailable ? clip.text : "(empty)");
 }
 ```
+
+`gui.clipboard.writeText(text)` requires a JavaScript string and replaces the clipboard contents;
+`gui.clipboard.readText()` returns a string (empty when unavailable). They are synchronous; the
+separate `gui.clipboard()` call still returns an explicitly disposable native element.
 
 ### `tray`
 

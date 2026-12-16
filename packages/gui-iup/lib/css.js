@@ -38,8 +38,8 @@ const CURSOR_MAP = Object.freeze({
     arrow: "ARROW",
     pointer: "HAND",
     hand: "HAND",
-    text: "IBEAM",
-    ibeam: "IBEAM",
+    text: "TEXT",
+    ibeam: "TEXT",
     move: "MOVE",
     crosshair: "CROSS",
     cross: "CROSS",
@@ -454,6 +454,7 @@ function parseBorderShorthand(raw, currentColor) {
 const IUP_TO_CSS_CURSOR = Object.freeze({
     ARROW: "default",
     HAND: "pointer",
+    TEXT: "text",
     IBEAM: "text",
     MOVE: "move",
     CROSS: "crosshair",

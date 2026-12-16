@@ -21,7 +21,7 @@ The keywords **MUST**, **MUST NOT**, **SHOULD**, and **MAY** are interpreted as 
 `@onde/gui-iup` MUST be packaged by `scripts/pack.sh` into a target-tagged `.tar.zst` archive (`onde-plugin/1`) containing:
 
 - `onde.plugin.json`: `format: "onde-plugin/1"`, `name: "@onde/gui-iup"`, `version` (from `package.json`), `target`, `engines: { "onde": ">=0.1.0" }`, `artifacts.native.dylib`.
-- `package.json`, `LICENSE`, `index.js`, `index.d.ts`, `lib/{binding,enums,events,widgets,css,theme,canvas,surface,declarative,factory}.js`, and one combined native library.
+- `package.json`, `LICENSE`, `index.js`, `index.d.ts`, `lib/{binding,enums,events,widgets,css,theme,canvas,surface,htmlview,declarative,factory}.js`, and one combined native library.
 
 The combined library MUST statically link pinned `gen2brain/iup-go` (`IUP 4.1.0`, commit `f510b348f2669f2589b21b229508dd52f2a8072f`) together with `shim/gui_shim.c` and the host's `shim/gui_wait_<os>` unit into one image with zero third-party runtime dependencies:
 
@@ -148,6 +148,8 @@ Both Elm-style message enums and inline JS closures MUST share one process-wide 
 - `APPEARANCECHANGED_CB` MUST notify all `state.appearanceHooks` with `ev.dark` (isolating hook errors).
 - `CLOSE_CB` MUST treat a handler return value of `false` or `constants.IUP_IGNORE` as a veto; otherwise it MUST destroy `target` (if not already destroyed) and invoke `quit(0)` if `state.running && state.quitOnLastWindow && state.dialogs.size === 0`.
 - **Deferred teardown:** `state.inDispatch` MUST remain `true` for the entire `handleDispatchedEvent` frame (including `CLOSE_CB`). If `quit(code = 0)` is called while `state.inDispatch === true`, it MUST defer via `setImmediate(() => quit(exitCode))` so the active `ffi.Callback` trampoline unwinds cleanly before `dispatchCallback.close()`.
+- **Open hooks:** after `gui_open()` succeeds and `state.opened` becomes true, `open()` MUST invoke each `state.openHooks` callback (isolating errors). The clipboard's standby element uses this hook so it exists before any popup/menu tracking begins; `addOpenHook(fn)` registers and unregisters one.
+- **Automatic popup-menu lifetime:** after `Element.popup()` returns for a `menu`, the wrapper MUST keep that menu and its item closures alive through one timer turn before honoring `destroy()`. This lets queued menu-item `ACTION` callbacks drain before teardown; calling `menu.destroy()` immediately after `popup()` MUST be safe without application-level timers.
 - **Teardown sequence (`teardown()`):** detach `SIGINT`/`SIGTERM` → `state.source.unregister()` → destroy remaining dialogs in `state.dialogs` → clear `dialogs`, `byHandle`, `closures`, `messages`, reset `nextClosureId = -1` → run `state.teardownHooks` → `gui_dispatch(null)` + `dispatchCallback.close()` → `gui_close()` (if opened) → resolve `run()` Promise with `exitCode`.
 
 ---
@@ -193,9 +195,11 @@ Both Elm-style message enums and inline JS closures MUST share one process-wide 
 ### 7.4 Exported Widget Inventory (`index.js`)
 
 - **Containers (19):** `dialog`, `vbox`, `hbox`, `grid`, `zbox`, `radio`, `expander`, `multiBox`, `cbox`, `sbox`, `backgroundBox`, `detachBox`, `popover`, `frame`, `scroll`, `tabs`, `split`, `fill`, `space`.
-- **Controls (18):** `label`, `button`, `text`, `toggle`, `list`, `progress`, `slider`, `separator`, `link`, `datePick`, `calendar`, `tree`, `table`, `dial`, `colorBar`, `colorBrowser`, `canvas`, `surface`.
+- **Controls (19):** `label`, `button`, `text`, `toggle`, `list`, `progress`, `slider`, `separator`, `link`, `datePick`, `calendar`, `tree`, `table`, `dial`, `colorBar`, `colorBrowser`, `canvas`, `surface`, `htmlview`.
 - **Menus & predefined dialogs (9):** `menu`, `submenu`, `item`, `menuSeparator`, `fileDialog`, `messageDialog`, `colorDialog`, `fontDialog`, `progressDialog`.
 - **Non-visual & system (4):** `timer` (sets `TIME`, attaches optional `tick` handler, starts with `RUN=YES`), `clipboard`, `tray`, `notify`.
+- `clipboard()` remains a disposable native clipboard element for advanced attributes. The exported function also owns one lazily created standby clipboard handle for the GUI session, exposed as synchronous `clipboard.writeText(text)` and `clipboard.readText()`. `writeText` MUST require a string, clear the clipboard, then set `TEXT`; the standby handle MUST be destroyed by a `state.teardownHooks` callback so menu callbacks and other nested loops never create/destroy a clipboard just to write text.
+- **`htmlview` (optional LiteHTML integration):** a `surface`-like leaf widget backed by the optional `@onde/litehtml` plugin. `@onde/gui-iup` MUST load without LiteHTML installed; the plugin MUST be required lazily only when `self.htmlview()` / `h.htmlview` first creates a view. If the plugin is absent, that call MUST throw an `Error` naming `@onde/litehtml`. The widget injects a generated master CSS before the caller's HTML: it exposes `gui.theme`'s built-in `--sys-*` variables to LiteHTML, styles generic HTML elements, relies on inherited foreground color for headings and body content, and regenerates that theme CSS when `gui.theme` changes while preserving `scrollTop`. It also owns HTML rendering, scrolling, selection gestures, hover cursor mapping, link callbacks and its Copy / Select All context menu; `h.htmlview` and `gui.htmlview` expose equivalent declarative and imperative props.
 
 ---
 

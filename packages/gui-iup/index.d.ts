@@ -573,7 +573,9 @@ export interface FactoryInstance<Data, State = Data, ItemMsg = unknown, Output =
 }
 
 export interface FactoryBlueprint<Data, State = Data, Output = unknown, ItemMsg = unknown> {
-    mount(options?: FactoryMountOptions<State, Output>): FactoryInstance<Data, State, ItemMsg, Output>;
+    mount(
+        options?: FactoryMountOptions<State, Output>,
+    ): FactoryInstance<Data, State, ItemMsg, Output>;
 }
 
 export interface Hyperscript {
@@ -633,7 +635,11 @@ export interface Hyperscript {
     button(textOrProps?: string | ButtonProps, props?: ButtonProps): VNode;
     toggle(textOrProps?: string | ToggleProps, props?: ToggleProps): VNode;
     item(textOrProps?: string | MenuItemProps, props?: MenuItemProps): VNode;
-    link(urlOrProps?: string | LinkProps, titleOrProps?: string | LinkProps, props?: LinkProps): VNode;
+    link(
+        urlOrProps?: string | LinkProps,
+        titleOrProps?: string | LinkProps,
+        props?: LinkProps,
+    ): VNode;
     text(props?: TextProps): VNode;
     list(props?: ListProps): VNode;
     progress(props?: ProgressProps): VNode;
@@ -647,6 +653,7 @@ export interface Hyperscript {
     colorBrowser(props?: ColorBrowserProps): VNode;
     canvas(props?: CanvasProps): VNode;
     surface(textOrProps?: string | SurfaceProps, props?: SurfaceProps): VNode;
+    htmlview(htmlOrProps?: string | HtmlViewProps, props?: HtmlViewProps): VNode;
     separator(): VNode;
     menuSeparator(): VNode;
     fill(): VNode;
@@ -692,6 +699,7 @@ export const diagnostics: Readonly<{
 export function open(): void;
 export function close(): void;
 export function version(): string;
+export function devicePixelRatio(): number;
 export function show(el: GuiElement): GuiElement;
 export function popup(el: GuiElement, x?: number, y?: number): number;
 export function run(options?: {
@@ -797,7 +805,14 @@ export function dial(options?: DialProps): GuiElement;
 export function colorBar(options?: ColorBarProps): GuiElement;
 export function colorBrowser(options?: ColorBrowserProps): GuiElement;
 export function canvas(options?: CanvasProps): CanvasElement;
-export function surface(textOrOptions?: string | SurfaceProps, options?: SurfaceProps): SurfaceElement;
+export function surface(
+    textOrOptions?: string | SurfaceProps,
+    options?: SurfaceProps,
+): SurfaceElement;
+export function htmlview(
+    htmlOrOptions?: string | HtmlViewProps,
+    options?: HtmlViewProps,
+): HtmlViewElement;
 export function styleSheet(cssText: string): StyleSheet;
 export function reactiveStyle<T extends SurfaceStyle = SurfaceStyle>(initial?: T | string): T;
 export const theme: GuiTheme;
@@ -812,6 +827,12 @@ export function fontDialog(options?: FontDialogProps): GuiElement;
 export function progressDialog(options?: ProgressDialogProps): GuiElement;
 export function timer(milliseconds: number, handler?: EventHandler): GuiElement;
 export function clipboard(): GuiElement;
+export namespace clipboard {
+    /** Write text to the system clipboard using the plugin's persistent clipboard element. */
+    function writeText(text: string): void;
+    /** Read UTF-8 text from the system clipboard, or an empty string when unavailable. */
+    function readText(): string;
+}
 export function tray(options?: TrayProps): GuiElement;
 export function notify(options?: NotifyProps): GuiElement;
 
@@ -877,8 +898,23 @@ export interface DrawContext {
     strokeRoundRect(x: number, y: number, w: number, h: number, r: number): void;
     fillEllipse(x: number, y: number, w: number, h: number): void;
     strokeEllipse(x: number, y: number, w: number, h: number): void;
-    arc(x: number, y: number, w: number, h: number, startDeg: number, endDeg: number, fill?: boolean): void;
-    linearGradient(x: number, y: number, w: number, h: number, cssAngleDeg: number, stops: GradientStop[]): void;
+    arc(
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        startDeg: number,
+        endDeg: number,
+        fill?: boolean,
+    ): void;
+    linearGradient(
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        cssAngleDeg: number,
+        stops: GradientStop[],
+    ): void;
     radialGradient(cx: number, cy: number, radius: number, stops: GradientStop[]): void;
     fillSvgPath(d: string, opts?: SvgDrawOptions): void;
     strokeSvgPath(d: string, opts?: SvgDrawOptions): void;
@@ -886,7 +922,15 @@ export interface DrawContext {
     measureText(text: string, font?: string): { width: number; height: number };
     textMetrics(font?: string): { ascent: number; descent: number; lineHeight: number };
     focusRect(x: number, y: number, w: number, h: number): void;
-    blitRGBA(pixels: Uint8Array, x: number, y: number, w: number, h: number, imgW?: number, imgH?: number): void;
+    blitRGBA(
+        pixels: Uint8Array,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        imgW?: number,
+        imgH?: number,
+    ): void;
 }
 
 export interface CanvasDrawEvent {
@@ -924,6 +968,12 @@ export interface CanvasWheelEvent extends GuiEvent {
     buttons: number;
 }
 
+export interface CanvasScrollEvent extends GuiEvent {
+    op: number;
+    x: number;
+    y: number;
+}
+
 export interface CanvasProps extends CommonProps {
     border?: boolean;
     transparent?: boolean;
@@ -938,6 +988,7 @@ export interface CanvasProps extends CommonProps {
     onPointerEnter?: (ev: GuiEvent) => void;
     onPointerLeave?: (ev: GuiEvent) => void;
     onWheel?: (ev: CanvasWheelEvent) => void;
+    onScroll?: (ev: CanvasScrollEvent) => void;
     onFocus?: (ev: GuiEvent) => void;
     onBlur?: (ev: GuiEvent) => void;
     onMap?: (ev: GuiEvent) => void;
@@ -1071,7 +1122,23 @@ export interface SurfaceProps extends CommonProps {
     checked?: boolean;
     disabled?: boolean;
     canFocus?: boolean;
-    onClick?: (ev: { target: SurfaceElement; x: number; y: number; button: number; shift: boolean; ctrl: boolean; alt: boolean; meta: boolean }) => void;
+    scrollbar?: "none" | "vertical" | "horizontal" | "both" | boolean;
+    scrollAutoHide?: boolean;
+    scrollMin?: number;
+    scrollMax?: number;
+    scrollPage?: number;
+    scrollPosition?: number;
+    scrollLineStep?: number;
+    onClick?: (ev: {
+        target: SurfaceElement;
+        x: number;
+        y: number;
+        button: number;
+        shift: boolean;
+        ctrl: boolean;
+        alt: boolean;
+        meta: boolean;
+    }) => void;
     onChange?: (ev: { target: SurfaceElement; checked: boolean }) => void;
     onPaint?: (g: DrawContext, info: SurfacePaintInfo) => void;
     onPointerDown?: (ev: CanvasPointerEvent) => void;
@@ -1096,6 +1163,13 @@ export interface SurfaceElement extends CanvasElement {
     checkable: boolean;
     checked: boolean;
     disabled: boolean;
+    scrollbar: "none" | "vertical" | "horizontal" | "both";
+    scrollAutoHide: boolean;
+    scrollMin: number | undefined;
+    scrollMax: number | undefined;
+    scrollPage: number | undefined;
+    scrollPosition: number | undefined;
+    scrollLineStep: number | undefined;
     readonly state: SurfaceStateSnapshot;
     onClick: SurfaceProps["onClick"] | null;
     onChange: SurfaceProps["onChange"] | null;
@@ -1104,9 +1178,40 @@ export interface SurfaceElement extends CanvasElement {
     onPointerEnter: SurfaceProps["onPointerEnter"] | null;
     onPointerLeave: SurfaceProps["onPointerLeave"] | null;
     onWheel: SurfaceProps["onWheel"] | null;
+    onScroll: SurfaceProps["onScroll"] | null;
     onFocus: SurfaceProps["onFocus"] | null;
     onBlur: SurfaceProps["onBlur"] | null;
     onMap: SurfaceProps["onMap"] | null;
+}
+
+export interface HtmlViewProps extends SurfaceProps {
+    html?: string;
+    baseUrl?: string;
+    resetKey?: unknown;
+    contextMenu?: boolean;
+    onLink?: (url: string) => void;
+    onSelectionChange?: (hasSelection: boolean, text: string) => void;
+    onCopy?: (text: string) => void;
+}
+
+export interface HtmlViewElement extends SurfaceElement {
+    html: string;
+    baseUrl: string;
+    resetKey: unknown;
+    scrollTop: number;
+    readonly contentHeight: number;
+    readonly viewportHeight: number;
+    readonly maxScroll: number;
+    contextMenu: boolean;
+    onLink: ((url: string) => void) | null;
+    onSelectionChange: ((hasSelection: boolean, text: string) => void) | null;
+    onCopy: ((text: string) => void) | null;
+    setHtml(html: string, options?: { resetScroll?: boolean }): boolean;
+    scrollBy(delta: number): boolean;
+    selectAll(): boolean;
+    clearSelection(): boolean;
+    selectionText(): string;
+    copySelection(): string | null;
 }
 
 export interface GuiTheme {

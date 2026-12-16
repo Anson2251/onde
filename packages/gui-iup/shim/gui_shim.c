@@ -340,6 +340,12 @@ static int gui_trampoline_wheel_cb(Ihandle* ih, float delta, int x, int y, char*
     return gui_offer4(ih, "WHEEL_CB", (int32_t)x, (int32_t)y, milli, gui_pack_status(status), IUP_DEFAULT);
 }
 
+static int gui_trampoline_scroll_cb(Ihandle* ih, int op, float posx, float posy)
+{
+    return gui_offer4(ih, "SCROLL_CB", (int32_t)op, (int32_t)(posx * 1000.0f),
+                      (int32_t)(posy * 1000.0f), 0, IUP_DEFAULT);
+}
+
 #define GUI_ICALLBACK(fn) ((Icallback)(void (*)(void))(fn))
 
 static Icallback gui_select_trampoline(const char* callback, int32_t kind)
@@ -440,6 +446,8 @@ static Icallback gui_select_trampoline(const char* callback, int32_t kind)
         return GUI_ICALLBACK(gui_trampoline_motion_cb);
     if (strcmp(callback, "WHEEL_CB") == 0 && kind == GUI_CB_WHEEL)
         return GUI_ICALLBACK(gui_trampoline_wheel_cb);
+    if (strcmp(callback, "SCROLL_CB") == 0 && kind == GUI_CB_SCROLL)
+        return GUI_ICALLBACK(gui_trampoline_scroll_cb);
     return NULL;
 }
 

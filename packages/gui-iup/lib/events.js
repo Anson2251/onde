@@ -37,6 +37,8 @@ const CANVAS_CALLBACKS = {
     leavewindow_cb: ["LEAVEWINDOW_CB", CB_KIND.VOID],
     wheel: ["WHEEL_CB", CB_KIND.WHEEL],
     wheel_cb: ["WHEEL_CB", CB_KIND.WHEEL],
+    scroll: ["SCROLL_CB", CB_KIND.SCROLL],
+    scroll_cb: ["SCROLL_CB", CB_KIND.SCROLL],
     focus: ["GETFOCUS_CB", CB_KIND.VOID],
     getfocus: ["GETFOCUS_CB", CB_KIND.VOID],
     getfocus_cb: ["GETFOCUS_CB", CB_KIND.VOID],
@@ -232,6 +234,7 @@ const WIDGET_CALLBACKS = {
     },
     canvas: CANVAS_CALLBACKS,
     surface: CANVAS_CALLBACKS,
+    htmlview: CANVAS_CALLBACKS,
 };
 
 const state = {
@@ -251,6 +254,7 @@ const state = {
     signalHandlers: null,
     teardownHooks: new Set(),
     appearanceHooks: new Set(),
+    openHooks: new Set(),
 };
 
 function handleKey(handle) {
@@ -277,9 +281,9 @@ function unpackModifiers(mask, ev) {
     ev.meta = (mask & MOD_MASK.META) !== 0;
     ev.doubleClick = (mask & MOD_MASK.DOUBLE) !== 0;
     ev.buttons =
-        ((mask & MOD_MASK.BTN1) ? 1 : 0) |
-        ((mask & MOD_MASK.BTN2) ? 2 : 0) |
-        ((mask & MOD_MASK.BTN3) ? 4 : 0);
+        (mask & MOD_MASK.BTN1 ? 1 : 0) |
+        (mask & MOD_MASK.BTN2 ? 2 : 0) |
+        (mask & MOD_MASK.BTN3 ? 4 : 0);
 }
 
 function decodeButtonCode(raw) {
@@ -371,6 +375,10 @@ function buildEvent(target, callbackName, arg1, arg2, arg3, arg4) {
         ev.y = arg2;
         ev.delta = arg3 / 1000;
         unpackModifiers(arg4, ev);
+    } else if (callbackName === "SCROLL_CB") {
+        ev.op = arg1;
+        ev.x = arg2 / 1000;
+        ev.y = arg3 / 1000;
     }
     return ev;
 }
@@ -482,6 +490,11 @@ function addAppearanceHook(fn) {
     return () => state.appearanceHooks.delete(fn);
 }
 
+function addOpenHook(fn) {
+    state.openHooks.add(fn);
+    return () => state.openHooks.delete(fn);
+}
+
 function attachEvent(el, prop, handler) {
     const [iupName, cbKind] = resolveCallback(el.kind, prop);
 
@@ -556,6 +569,13 @@ function open() {
         throw new Error(`gui_open failed with status ${rc}`);
     }
     state.opened = true;
+    for (const hook of Array.from(state.openHooks)) {
+        try {
+            hook();
+        } catch {
+            // Isolate open hook errors.
+        }
+    }
 }
 
 function teardown() {
@@ -667,6 +687,7 @@ module.exports = {
     registerDefaultAppearance,
     addTeardownHook,
     addAppearanceHook,
+    addOpenHook,
     attachEvent,
     detachEvent,
     forgetElement,

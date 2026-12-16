@@ -1,0 +1,24 @@
+{
+  "name": "@onde/litehtml",
+  "version": "0.1.0",
+  "description": "Native HTML renderer plugin for onde (LiteHTML layout, tiny-skia rasterization)",
+  "license": "MPL-2.0",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "master.css",
+    "lib/binding.js",
+    "lib/png.js",
+    "lib/libonde_litehtml.*",
+    "onde.plugin.json",
+    "README.md",
+    "LICENSE",
+    "LICENSE-THIRD-PARTY"
+  ],
+  "scripts": {
+    "build": "./scripts/build.sh",
+    "pack": "./scripts/pack.sh"
+  }
+}

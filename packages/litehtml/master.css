@@ -1,0 +1,25 @@
+/* Default interaction cursors for documents rendered by @onde/litehtml.
+   Author stylesheets can still override these rules. */
+
+p,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+blockquote,
+li,
+dt,
+dd,
+caption,
+figcaption,
+pre,
+td,
+th {
+    cursor: text;
+}
+
+a {
+    cursor: pointer;
+}

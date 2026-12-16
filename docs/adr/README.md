@@ -25,3 +25,4 @@ and native GUI stack. See [internals.md](../internals/internals.md) §5 for a su
 | [0016](0016-repl.md) | Interactive REPL (`ln-repl`) linked into `ln-cli` | accepted |
 | [0017](0017-gui-plugin.md) | Native GUI Plugin (`@onde/gui-iup`) | accepted |
 | [0018](0018-gui-canvas-and-surface.md) | 2D Canvas, CSS-Subset Styling & Reactive `surface` Widget | implemented |
+| [0019](0019-litehtml-markdown-view.md) | Native HTML View with LiteHTML and a remark Markdown Layer | accepted |

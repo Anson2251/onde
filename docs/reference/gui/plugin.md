@@ -8,7 +8,7 @@
 - **Package format:** `onde-plugin/1` (`.tar.zst` archive installed via `tuckbox plugin`)
 - **Permission gate:** `--allow-ffi` + `--allow-fs-read=<project>` when running with `--permission`
 - **Design & specs:** [ADR-0017](../../adr/0017-gui-plugin.md) · [gui-plugin spec](../../spec/gui-plugin.md) · [ADR-0018](../../adr/0018-gui-canvas-and-surface.md) · [gui-surface spec](../../spec/gui-surface.md) · [gui-plugin-plan.md](../../plans/gui-plugin-plan.md)
-- **Widget reference:** [docs/reference/gui/README.md](README.md) (all 50 widgets organized by category, props, enums, events, CSS-styled `surface`, and examples)
+- **Widget reference:** [docs/reference/gui/README.md](README.md) (all 51 widgets organized by category, props, enums, events, CSS-styled `surface`, `htmlview`, and examples)
 - **Beginner tutorial:** [docs/guides/gui.md](../../guides/gui.md) (step-by-step introduction to MVU and `gui.factory`) · [examples/gui-todo/](../../../examples/gui-todo/README.md)
 
 ## Platform Status
@@ -159,6 +159,9 @@ controls, and declarative MVU + factory demos.
 - **`gui.close()`** — Tears down IUP and registered handles when `gui.run()` is not active.
 - **`gui.show(el)` / `gui.popup(el, x?, y?)`** — Shows a dialog or displays a modal dialog.
 - **`gui.version()`** — Returns the linked IUP version string (e.g. `"4.1.0"`).
+- **`gui.devicePixelRatio()`** — Returns the active display's backing scale factor (e.g. `2` on a
+  Retina display, `1` on a standard display). Use it when rasterizing an RGBA frame for
+  `DrawContext.blitRGBA()` so the source pixels match the canvas backing buffer.
 
 ### Event Dispatch & Close Veto
 

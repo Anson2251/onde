@@ -48,6 +48,7 @@ const CB_KIND = Object.freeze({
     BUTTON: 10,
     MOTION: 11,
     WHEEL: 12,
+    SCROLL: 13,
 });
 
 // Modifier/button bitmask packed by gui_pack_status() in shim/gui_shim.c.
@@ -127,6 +128,7 @@ const SYMBOLS = {
 
     // --- Safe IUP 4.1.0 core ---
     IupVersion: { args: [], ret: ffi.cstring },
+    iupdrvGetDevicePixelRatio: { args: [], ret: ffi.f64 },
     // Deliberately omitted: IupSetAttribute, IupSetGlobal, IupMainLoop, IupLoopStepWait.
     IupStoreGlobal: { args: [ffi.cstring, ffi.cstring], ret: ffi.voidType },
     IupGetGlobal: { args: [ffi.cstring], ret: ffi.cstring },

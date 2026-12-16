@@ -37,7 +37,8 @@ typedef enum {
     GUI_CB_PTR_INT2 = 9,    /* int (Ihandle*, Ihandle*, int, int) */
     GUI_CB_BUTTON = 10,     /* int (Ihandle*, int btn, int pressed, int x, int y, char* status) */
     GUI_CB_MOTION = 11,     /* int (Ihandle*, int x, int y, char* status) */
-    GUI_CB_WHEEL = 12       /* int (Ihandle*, float delta, int x, int y, char* status) */
+    GUI_CB_WHEEL = 12,      /* int (Ihandle*, float delta, int x, int y, char* status) */
+    GUI_CB_SCROLL = 13      /* int (Ihandle*, int op, float posx, float posy) */
 } GuiCallbackKind;
 
 /* Modifier/button bitmask packed from IUP's status string (ADR-0018). */

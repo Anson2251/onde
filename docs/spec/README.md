@@ -19,6 +19,7 @@ current implementation using RFC-2119 terminology (**MUST**, **MUST NOT**, **SHO
 | [repl.md](repl.md) | Interactive REPL (`ln-repl`), `repl` feature flag, TTY raw mode & piped mode, keybindings, multiline continuation, dot commands, top-level `await`, `_`/`_error` | [ADR-0016](../adr/0016-repl.md), [repl-plan.md](../plans/repl-plan.md) |
 | [gui-plugin.md](gui-plugin.md) | `@onde/gui-iup` single-cdylib packaging, `gui_shim.h` C ABI, `onde:loop` wait/drain, FFI safety invariants, event dispatcher, `Element` proxy, MVU & `gui.factory` | [ADR-0017](../adr/0017-gui-plugin.md), [gui-plugin-plan.md](../plans/gui-plugin-plan.md) |
 | [gui-surface.md](gui-surface.md) | 2D `canvas` & `DrawContext`, `Onde-CSS-1` CSS subset, live `--sys-*` `gui.theme`, reactive CSS-in-JS `Proxy`, transparent `_ONDE_TRANSPARENT` compositing, `surface` widget | [ADR-0018](../adr/0018-gui-canvas-and-surface.md), [gui-surface-plan.md](../plans/gui-surface-plan.md) |
+| [litehtml.md](litehtml.md) | HTML-only `@onde/litehtml` plugin: pinned LiteHTML layout, Rust tiny-skia/cosmic-text rasterization, straight-alpha RGBA frames, scroll/click API, HiDPI presentation via `gui.surface` | [ADR-0019](../adr/0019-litehtml-markdown-view.md) |
 
 ## Upcoming (Not Yet Specified for 1.0)
 

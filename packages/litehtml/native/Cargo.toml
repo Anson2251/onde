@@ -1,0 +1,28 @@
+[package]
+name = "onde-litehtml-native"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+description = "Rust tiny-skia/cosmic-text renderer for the @onde/litehtml plugin"
+publish = false
+
+[workspace]
+
+[lib]
+name = "onde_litehtml"
+crate-type = ["cdylib"]
+
+[dependencies]
+cosmic-text = "0.14.2"
+fontdb = "0.16.2"
+png = "0.17.16"
+tiny-skia = "0.11.4"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
