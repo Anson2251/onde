@@ -51,6 +51,10 @@ const SYMBOLS = {
         args: [DOC, ffi.f32, ffi.f32, ffi.f32, ffi.f32],
         ret: ffi.i32,
     },
+    onde_lh_render_premultiplied: {
+        args: [DOC, ffi.f32, ffi.f32, ffi.f32, ffi.f32],
+        ret: ffi.i32,
+    },
     onde_lh_pixels: { args: [DOC], ret: ffi.Ptr },
     onde_lh_pixel_width: { args: [DOC], ret: ffi.u32 },
     onde_lh_pixel_height: { args: [DOC], ret: ffi.u32 },

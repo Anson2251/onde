@@ -105,7 +105,7 @@ host_cc=${host_cc:-clang}
 strip -x "$out"
 
 # Verify both shim and IUP symbols are exported in the single image.
-for sym in _gui_open _gui_wait_until _gui_drain _gui_draw_linear_gradient_stops _gui_draw_radial_gradient_stops _gui_draw_rgba _IupOpen _IupStoreAttribute _IupDialog; do
+for sym in _gui_open _gui_wait_until _gui_drain _gui_draw_linear_gradient_stops _gui_draw_radial_gradient_stops _gui_draw_rgba _gui_draw_rgba_premultiplied _IupOpen _IupStoreAttribute _IupDialog; do
     if ! nm -gU "$out" | /usr/bin/grep -q " $sym\$"; then
         echo "build.sh: missing expected exported symbol $sym in $out" >&2
         exit 1

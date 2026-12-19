@@ -76,6 +76,7 @@ async function main() {
             g.fillStyle = "#ffffff";
             g.fillSvgPath("M12 2L4 20l8-4 8 4z", { x: 10, y: 10, size: 16, viewBox: 24 });
             g.blitRGBA(pixels, 32, 10, 16, 16, 4, 4);
+            g.blitRGBA(pixels, 50, 10, 16, 16, 4, 4, { premultiplied: true });
             measured = g.measureText("Hello", "Helvetica, 13");
             g.fillText("Hello", 56, 12);
         },

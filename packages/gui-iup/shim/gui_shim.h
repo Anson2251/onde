@@ -49,7 +49,8 @@ typedef enum {
 #define GUI_MOD_DOUBLE (1 << 4)
 #define GUI_MOD_BTN1   (1 << 5)
 #define GUI_MOD_BTN2   (1 << 6)
-#define GUI_MOD_BTN3   (1 << 7)
+#define GUI_MOD_BTN3    (1 << 7)
+#define GUI_MOD_PRECISE (1 << 8)
 
 /* Single JS dispatcher callback invoked exclusively during gui_drain(). */
 typedef void (*GuiDispatch)(
@@ -99,6 +100,16 @@ ONDE_GUI_EXPORT void gui_draw_radial_gradient_stops(
     int32_t count
 );
 ONDE_GUI_EXPORT void gui_draw_rgba(
+    void* ih,
+    int32_t x,
+    int32_t y,
+    int32_t w,
+    int32_t h,
+    const uint8_t* pixels,
+    int32_t img_w,
+    int32_t img_h
+);
+ONDE_GUI_EXPORT void gui_draw_rgba_premultiplied(
     void* ih,
     int32_t x,
     int32_t y,

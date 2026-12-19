@@ -13,6 +13,7 @@ const { theme } = require("./theme");
 const WHEEL_STEP = 10;
 const SCROLLBAR_LINE_STEP = 1;
 const LINE_STEP = 36;
+const FRAME_INTERVAL_MS = 8; // ~120 Hz display-cadence pacing for continuous scrolling
 const KEY_HOME = 0xff50;
 const KEY_UP = 0xff52;
 const KEY_DOWN = 0xff54;
@@ -223,14 +224,13 @@ function htmlview(textOrOptions, maybeOptions) {
     } = opts;
 
     let currentHtml = normalizeHtml(htmlOption);
-    let currentDocumentHtml = injectThemeStyle(currentHtml);
     let currentBaseUrl = typeof baseUrlOption === "string" ? baseUrlOption : "";
     let currentResetKey = resetKeyOption;
     let onLinkCallback = optionalCallback(onLinkOption, "onLink");
     let onSelectionCallback = optionalCallback(onSelectionOption, "onSelectionChange");
     let onCopyCallback = optionalCallback(onCopyOption, "onCopy");
     let contextMenuEnabled = Boolean(contextMenuOption);
-    let doc = lite.createDocument(currentDocumentHtml, { baseUrl: currentBaseUrl });
+    let doc = lite.createDocument(injectThemeStyle(currentHtml), { baseUrl: currentBaseUrl });
 
     let el = null;
     let frame = null;
@@ -239,6 +239,8 @@ function htmlview(textOrOptions, maybeOptions) {
     let scrollBarContentHeight = 1;
     let scrollBarPageHeight = 1;
     let wheelRemainder = 0;
+    let lastScrollPaintAt = 0;
+    let scrollFrameTimer = null;
     let paintRect = { x: 0, y: 0, width: 0, height: 0 };
     let lastSelectionText = "";
     let unsubscribeTheme = null;
@@ -261,7 +263,41 @@ function htmlview(textOrOptions, maybeOptions) {
         }
     }
 
+    function snapScroll(value) {
+        // LiteHTML calls pos.round() in logical CSS pixels during text draw; snapping
+        // to whole logical pixels prevents text wobble and enables pixel-exact row shifting.
+        return Math.round(value);
+    }
+
+    function cancelScrollFrame() {
+        if (scrollFrameTimer !== null) {
+            clearTimeout(scrollFrameTimer);
+            scrollFrameTimer = null;
+        }
+    }
+
+    function scheduleScrollRedraw() {
+        if (!el || el.destroyed) return;
+        syncScrollBarPosition();
+        const now = Date.now();
+        const elapsed = now - lastScrollPaintAt;
+        if (elapsed >= FRAME_INTERVAL_MS) {
+            cancelScrollFrame();
+            lastScrollPaintAt = now;
+            el.redraw();
+            return;
+        }
+        if (scrollFrameTimer !== null) return;
+        scrollFrameTimer = setTimeout(() => {
+            scrollFrameTimer = null;
+            if (!el || el.destroyed) return;
+            lastScrollPaintAt = Date.now();
+            el.redraw();
+        }, FRAME_INTERVAL_MS - elapsed);
+    }
+
     function redraw() {
+        cancelScrollFrame();
         if (el && !el.destroyed) {
             syncScrollBarPosition();
             el.redraw();
@@ -320,10 +356,9 @@ function htmlview(textOrOptions, maybeOptions) {
 
     function scrollBy(delta) {
         if (!doc || !frame) return false;
-        const next = Math.round(
-            Math.min(maxScroll(), Math.max(0, scrollTopValue + Number(delta || 0))),
-        );
-        if (!Number.isFinite(next) || next === scrollTopValue) return false;
+        const clamped = Math.min(maxScroll(), Math.max(0, scrollTopValue + Number(delta || 0)));
+        const next = snapScroll(clamped);
+        if (!Number.isFinite(next) || Math.abs(next - scrollTopValue) < 1e-4) return false;
         scrollTopValue = next;
         return true;
     }
@@ -331,10 +366,9 @@ function htmlview(textOrOptions, maybeOptions) {
     function setScrollTop(value) {
         const number = Number(value);
         if (!Number.isFinite(number)) throw new TypeError("htmlview scrollTop must be finite");
-        const next = Math.round(
-            frame ? Math.min(maxScroll(), Math.max(0, number)) : Math.max(0, number),
-        );
-        if (next === scrollTopValue) return;
+        const clamped = frame ? Math.min(maxScroll(), Math.max(0, number)) : Math.max(0, number);
+        const next = snapScroll(clamped);
+        if (Math.abs(next - scrollTopValue) < 1e-4) return;
         scrollTopValue = next;
         redraw();
     }
@@ -381,24 +415,15 @@ function htmlview(textOrOptions, maybeOptions) {
     }
 
     function replaceDocument(nextDocument, resetScroll = false) {
-        if (nextDocument !== currentDocumentHtml) {
-            doc.setHtml(nextDocument);
-            currentDocumentHtml = nextDocument;
-            frame = null;
-            pointer.down = false;
-            pointer.moved = false;
-            pointer.clickCount = 0;
-            if (resetScroll) scrollTopValue = 0;
-            notifySelectionChange();
-            redraw();
-            return true;
-        }
-        if (resetScroll && scrollTopValue !== 0) {
-            scrollTopValue = 0;
-            redraw();
-            return true;
-        }
-        return false;
+        doc.setHtml(nextDocument);
+        frame = null;
+        pointer.down = false;
+        pointer.moved = false;
+        pointer.clickCount = 0;
+        if (resetScroll) scrollTopValue = 0;
+        notifySelectionChange();
+        redraw();
+        return true;
     }
 
     function setHtmlInternal(value, resetScroll = false) {
@@ -422,7 +447,7 @@ function htmlview(textOrOptions, maybeOptions) {
 
     function rebuildDocument(baseUrl) {
         const previous = doc;
-        const next = lite.createDocument(currentDocumentHtml, { baseUrl });
+        const next = lite.createDocument(injectThemeStyle(currentHtml), { baseUrl });
         doc = next;
         if (previous) previous.dispose();
         currentBaseUrl = baseUrl;
@@ -445,12 +470,20 @@ function htmlview(textOrOptions, maybeOptions) {
         if (!(width > 0) || !(height > 0)) return;
         paintRect = { x: rect.x, y: rect.y, width, height };
         viewportHeight = height;
+        const scale = Math.min(4, Math.max(1, devicePixelRatio()));
         const nativeScrollTop = Number(el.scrollPosition);
         if (Number.isFinite(nativeScrollTop)) {
-            if (nativeScrollTop !== scrollTopValue) scrollTopValue = nativeScrollTop;
+            if (Math.abs(nativeScrollTop - scrollTopValue) > 1e-4) {
+                scrollTopValue = snapScroll(nativeScrollTop);
+            }
         }
-        const scale = Math.min(4, Math.max(1, devicePixelRatio()));
-        frame = doc.render({ width, height, scrollTop: scrollTopValue, scale });
+        frame = doc.render({
+            width,
+            height,
+            scrollTop: scrollTopValue,
+            scale,
+            premultiplied: true,
+        });
         scrollTopValue = frame.scrollTop;
         g.save();
         let radius = 0;
@@ -472,25 +505,30 @@ function htmlview(textOrOptions, maybeOptions) {
             height,
             frame.pixelWidth,
             frame.pixelHeight,
+            { premultiplied: frame.premultiplied },
         );
         g.restore();
-        if (updateScrollBarMetrics()) redraw();
-        else syncScrollBarPosition();
+        updateScrollBarMetrics();
+        syncScrollBarPosition();
     }
 
     function handleWheel(event) {
-        wheelRemainder += -Number(event.delta || 0) * WHEEL_STEP;
+        const rawDelta = -Number(event.delta || 0);
+        const scaled = event && event.precise ? rawDelta : rawDelta * WHEEL_STEP;
+        wheelRemainder += scaled;
         const step = Math.trunc(wheelRemainder);
         if (step === 0) return;
         wheelRemainder -= step;
-        if (scrollBy(step)) redraw();
+        if (scrollBy(step)) scheduleScrollRedraw();
     }
 
     function handleScroll(event) {
         const next = Number(event && event.y);
-        if (!Number.isFinite(next) || next === scrollTopValue) return;
-        scrollTopValue = Math.min(maxScroll(), Math.max(0, next));
-        redraw();
+        if (!Number.isFinite(next)) return;
+        const clamped = snapScroll(Math.min(maxScroll(), Math.max(0, next)));
+        if (Math.abs(clamped - scrollTopValue) < 1e-4) return;
+        scrollTopValue = clamped;
+        scheduleScrollRedraw();
     }
 
     function handleKey(event) {
@@ -714,6 +752,7 @@ function htmlview(textOrOptions, maybeOptions) {
     });
 
     raw._destroyHooks.push(() => {
+        cancelScrollFrame();
         if (unsubscribeTheme) {
             unsubscribeTheme();
             unsubscribeTheme = null;

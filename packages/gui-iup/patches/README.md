@@ -10,3 +10,6 @@ builds are idempotent.
 - `02-cocoa-progressbar.patch`: allow toggling marquee mode after creation.
 - `03-cocoa-dialog.patch`: preserve minimum/maximum size constraints during Cocoa layout updates.
 - `04-cocoa-draw.patch`: clear the reused draw bitmap for `_ONDE_TRANSPARENT` canvases.
+- `05-cocoa-scroll-and-image.patch`: use `hasPreciseScrollingDeltas` and `scrollingDeltaY` for
+  Cocoa scroll wheel events (setting transient `_ONDE_WHEEL_PRECISE`), and add
+  `iupdrvDrawRgbaBuffer()` for direct zero-copy CoreGraphics RGBA/premultiplied blitting.

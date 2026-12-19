@@ -107,10 +107,11 @@ interface DocumentOptions {
 }
 
 interface RenderOptions {
-    width: number;       // logical CSS pixels, > 0
-    height: number;      // logical CSS pixels, > 0
-    scrollTop?: number;  // default 0, clamped
-    scale?: number;      // default 1, > 0 and <= 4
+    width: number;           // logical CSS pixels, > 0
+    height: number;          // logical CSS pixels, > 0
+    scrollTop?: number;      // default 0, clamped
+    scale?: number;          // default 1, > 0 and <= 4
+    premultiplied?: boolean; // default false; true skips un-premultiply conversion
 }
 
 interface ImageOptions {
@@ -130,6 +131,7 @@ interface Frame {
     contentWidth: number;
     contentHeight: number;
     scrollTop: number;
+    premultiplied: boolean;
     pixels: Uint8Array;
 }
 
@@ -222,8 +224,11 @@ and clipping MUST respect that scale consistently.
 ### 5.2 Pixel buffer
 
 `frame.pixels` MUST be a `Uint8Array` of exactly `pixelWidth * pixelHeight * 4` bytes in row-major
-order. Each pixel is 8-bit **straight-alpha RGBA**: red, green, blue, alpha. There is no padding
-between rows and no premultiplication. The view may borrow native memory, but it MUST remain valid
+order with no padding between rows. Each pixel is 8-bit RGBA: **straight-alpha** by default
+(`frame.premultiplied === false`), or **premultiplied-alpha** when `options.premultiplied === true`
+(`frame.premu
+ltiplied === true`), allowing callers with premultiplied compositors to skip the
+per-pixel un-premultiplication pass. The view may borrow native memory, but it MUST remain valid
 until the next `render`, `setHtml` or `dispose` call on that document; callers that keep pixels
 beyond that must copy them. A frame MUST NOT be shared between documents.
 
@@ -376,10 +381,14 @@ void              onde_lh_destroy(onde_lh_document *doc);
 /* Replace the document source. base_url may be NULL or an empty string. Returns 1 on success. */
 int onde_lh_set_html(onde_lh_document *doc, const char *html, const char *base_url);
 
-/* Lay out and rasterize the viewport. Returns 1 on success.
-   width/height are logical pixels, scale is device pixels per logical pixel. */
+/* Lay out (if needed) and rasterize the viewport. Returns 1 on success.
+   width/height are logical pixels, scale is device pixels per logical pixel.
+   `onde_lh_render` produces straight-alpha RGBA; `onde_lh_render_premultiplied`
+   leaves pixels in premultiplied RGBA to avoid the un-premultiply pass. */
 int onde_lh_render(onde_lh_document *doc, float width, float height,
                    float scroll_top, float scale);
+int onde_lh_render_premultiplied(onde_lh_document *doc, float width, float height,
+                                 float scroll_top, float scale);
 
 const uint8_t *onde_lh_pixels(const onde_lh_document *doc);
 uint32_t       onde_lh_pixel_width(const onde_lh_document *doc);
@@ -474,9 +483,21 @@ only; they are not exposed to applications.
   every native plugin). The plugin does not add a core capability or bypass permissions.
 - Callers should sanitize HTML before passing it in and treat returned link URLs cautiously before
   opening them externally. The inert native engine is not a general-purpose browser sandbox.
-- The renderer allocates only the current viewport image, not the full document height. It MUST
-  remain responsive for a 300–500 px reading-column width and representative long-form HTML
-  documents. This ADR does not promise browser-grade CSS completeness or animation performance.
+- The renderer allocates only the current viewport image, not the full document height, and reuses
+  that framebuffer when `(pixelWidth, pixelHeight)` are unchanged. It MUST remain responsive for a
+  300–500 px reading-column width and representative long-form HTML documents. This ADR does not
+  promise browser-grade CSS completeness or animation performance.
+- During pure vertical scrolling (unchanged document/layout/width/height/scale, no selection or
+  hover mutation, no fixed-position boxes, and a whole-logical-pixel / integer-physical-pixel
+  vertical delta smaller than the viewport height), the renderer MAY shift surviving rows inside the
+  existing framebuffer and rasterize only the newly exposed strip. Layout MUST be skipped via
+  `render_if_needed` when layout inputs are unchanged. (LiteHTML calls `position::round()` on text
+  positions during draw, so fractional logical scroll offsets fall back to a full viewport draw.)
+- Text shaping and glyph rasterization caches are bounded LRU caches so memory stays flat on long
+  documents; the `cosmic-text` `FontSystem` is shared per isolate thread across live documents.
+  The adapter releases its copy of the raw HTML string once LiteHTML has parsed the document.
+  Text clipping uses integer bounds rather than allocating full-viewport alpha masks; shape/gradient
+  clip masks are sized to the clip region or reused.
 - Native documents are not freed by garbage collection. Applications MUST call `dispose()` or use
   `using`/`Symbol.dispose`. Calls after disposal throw; double dispose is a no-op.
 

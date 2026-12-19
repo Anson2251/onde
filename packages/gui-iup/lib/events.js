@@ -374,6 +374,7 @@ function buildEvent(target, callbackName, arg1, arg2, arg3, arg4) {
         ev.x = arg1;
         ev.y = arg2;
         ev.delta = arg3 / 1000;
+        ev.precise = (arg4 & MOD_MASK.PRECISE) !== 0;
         unpackModifiers(arg4, ev);
     } else if (callbackName === "SCROLL_CB") {
         ev.op = arg1;

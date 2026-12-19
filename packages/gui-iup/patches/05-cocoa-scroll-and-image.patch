@@ -1,0 +1,70 @@
+diff --git a/iup/external/src/cocoa/iupcocoa_common.m b/iup/external/src/cocoa/iupcocoa_common.m
+index 6eeac7a..0e766f6 100644
+--- a/iup/external/src/cocoa/iupcocoa_common.m
++++ b/iup/external/src/cocoa/iupcocoa_common.m
+@@ -2022,7 +2022,10 @@ IUP_DRV_API bool iupcocoaCommonBaseScrollWheelCallback(Ihandle* ih, NSEvent* the
+     NSPoint converted_point = [represented_view convertPoint:the_point fromView:nil];
+     CGFloat final_y = converted_point.y;
+ 
+-    CGFloat delta = [the_event deltaY];
++    BOOL has_precise = [the_event hasPreciseScrollingDeltas];
++    CGFloat delta = [the_event scrollingDeltaY];
++    if (!has_precise && fabs(delta) == 0.0)
++      delta = [the_event deltaY];
+ 
+     if(![represented_view isFlipped])
+     {
+@@ -2033,7 +2036,9 @@ IUP_DRV_API bool iupcocoaCommonBaseScrollWheelCallback(Ihandle* ih, NSEvent* the
+     char mod_status[IUPKEY_STATUS_SIZE] = IUPKEY_STATUS_INIT;
+     iupcocoaButtonKeySetStatus(the_event, mod_status);
+ 
++    iupAttribSet(ih, "_ONDE_WHEEL_PRECISE", has_precise ? "1" : NULL);
+     int callback_result = callback_function(ih, delta, iupROUND(converted_point.x), iupROUND(final_y), mod_status);
++    iupAttribSet(ih, "_ONDE_WHEEL_PRECISE", NULL);
+     if(IUP_CLOSE == callback_result)
+     {
+       IupExitLoop();
+diff --git a/iup/external/src/cocoa/iupcocoa_draw.m b/iup/external/src/cocoa/iupcocoa_draw.m
+index 16c91bd..1e26223 100644
+--- a/iup/external/src/cocoa/iupcocoa_draw.m
++++ b/iup/external/src/cocoa/iupcocoa_draw.m
+@@ -1756,3 +1756,39 @@ IUP_SDK_API int iupdrvCanvasGetImageData(Ihandle* ih, unsigned char* data, int w
+ 
+   return iCocoaBufferGetImageData(buffer, data, w, h);
+ }
++
++IUP_SDK_API int iupdrvDrawRgbaBuffer(Ihandle* ih, int x, int y, int w, int h,
++                                     const unsigned char* pixels, int img_w, int img_h,
++                                     int premultiplied)
++{
++  IdrawCanvas* dc = (IdrawCanvas*)iupAttribGet(ih, "_IUP_DRAW_DC");
++  if (!dc || !dc->cgContext || !pixels || img_w <= 0 || img_h <= 0 || w <= 0 || h <= 0)
++    return 0;
++
++  CGColorSpaceRef cs = iupcocoaGetRGBColorSpace();
++  CGBitmapInfo info = (premultiplied ? kCGImageAlphaPremultipliedLast : kCGImageAlphaLast)
++                      | kCGBitmapByteOrder32Big;
++  size_t bpr = (size_t)img_w * 4;
++  size_t byte_len = bpr * (size_t)img_h;
++
++  CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, pixels, byte_len, NULL);
++  if (!provider)
++    return 0;
++
++  CGImageRef cgimg = CGImageCreate((size_t)img_w, (size_t)img_h, 8, 32, bpr,
++                                   cs, info, provider, NULL, false, kCGRenderingIntentDefault);
++  CGDataProviderRelease(provider);
++  if (!cgimg)
++    return 0;
++
++  CGContextRef cg_context = dc->cgContext;
++  CGContextSaveGState(cg_context);
++  CGContextSetInterpolationQuality(cg_context, kCGInterpolationDefault);
++  /* The CTM is Y-down while CGContextDrawImage assumes Y-up, so flip locally. */
++  CGContextTranslateCTM(cg_context, x, y + h);
++  CGContextScaleCTM(cg_context, 1.0, -1.0);
++  CGContextDrawImage(cg_context, CGRectMake(0, 0, w, h), cgimg);
++  CGContextRestoreGState(cg_context);
++  CGImageRelease(cgimg);
++  return 1;
++}

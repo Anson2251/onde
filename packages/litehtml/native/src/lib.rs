@@ -5,17 +5,156 @@
 //! CSS-pixel coordinates. They are internal to the plugin.
 
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Stretch, Style, SwashCache, Weight,
+    Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Stretch, Style, SwashCache,
+    SwashContent, Weight,
 };
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_void};
+use std::rc::Rc;
 use tiny_skia::{
     FillRule, GradientStop, Mask, Paint, PathBuilder, Pixmap, Point, Rect, Shader, SpreadMode,
     Stroke, Transform,
 };
 
 const FONT_STACK: f32 = 1.2;
+const GLYPH_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
+const SHAPE_CACHE_MAX_ENTRIES: usize = 2048;
+
+thread_local! {
+    static SHARED_FONT_SYSTEM: Rc<RefCell<FontSystem>> =
+        Rc::new(RefCell::new(FontSystem::new()));
+}
+
+#[derive(Clone)]
+struct CachedGlyph {
+    placement_left: i32,
+    placement_top: i32,
+    width: u32,
+    height: u32,
+    content: SwashContent,
+    data: Box<[u8]>,
+}
+
+struct GlyphCache {
+    entries: HashMap<CacheKey, Option<CachedGlyph>>,
+    order: VecDeque<(CacheKey, usize)>,
+    bytes: usize,
+    max_bytes: usize,
+}
+
+impl GlyphCache {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            bytes: 0,
+            max_bytes,
+        }
+    }
+
+    fn insert(&mut self, key: CacheKey, glyph: Option<CachedGlyph>) {
+        if self.entries.contains_key(&key) {
+            return;
+        }
+        let cost = glyph.as_ref().map_or(16, |g| g.data.len() + 32);
+        if cost > self.max_bytes {
+            return;
+        }
+        while self.bytes + cost > self.max_bytes {
+            if let Some((old_key, old_cost)) = self.order.pop_front() {
+                if self.entries.remove(&old_key).is_some() {
+                    self.bytes = self.bytes.saturating_sub(old_cost);
+                }
+            } else {
+                break;
+            }
+        }
+        self.bytes += cost;
+        self.order.push_back((key, cost));
+        self.entries.insert(key, glyph);
+    }
+
+    fn get_or_rasterize(
+        &mut self,
+        swash: &mut SwashCache,
+        font_system: &mut FontSystem,
+        key: CacheKey,
+    ) -> Option<&CachedGlyph> {
+        if !self.entries.contains_key(&key) {
+            let rasterized = swash.get_image_uncached(font_system, key).map(|img| {
+                CachedGlyph {
+                    placement_left: img.placement.left,
+                    placement_top: img.placement.top,
+                    width: img.placement.width,
+                    height: img.placement.height,
+                    content: img.content,
+                    data: img.data.into_boxed_slice(),
+                }
+            });
+            self.insert(key, rasterized);
+        }
+        self.entries.get(&key).and_then(|v| v.as_ref())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CachedShapedGlyph {
+    cache_key: CacheKey,
+    x: i32,
+    y: i32,
+    line_y: i32,
+}
+
+#[derive(Clone)]
+struct CachedRun {
+    line_w: f32,
+    glyphs: Box<[CachedShapedGlyph]>,
+}
+
+struct ShapeCache {
+    by_font: HashMap<u64, HashMap<Box<str>, Rc<CachedRun>>>,
+    order: VecDeque<(u64, Box<str>)>,
+    max_entries: usize,
+}
+
+impl ShapeCache {
+    fn new(max_entries: usize) -> Self {
+        Self {
+            by_font: HashMap::new(),
+            order: VecDeque::new(),
+            max_entries,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.by_font.clear();
+        self.order.clear();
+    }
+
+    fn get(&self, font_id: u64, text: &str) -> Option<Rc<CachedRun>> {
+        self.by_font.get(&font_id)?.get(text).cloned()
+    }
+
+    fn insert(&mut self, font_id: u64, text: &str, run: Rc<CachedRun>) {
+        if self.order.len() >= self.max_entries {
+            if let Some((old_font, old_text)) = self.order.pop_front() {
+                if let Some(map) = self.by_font.get_mut(&old_font) {
+                    map.remove(old_text.as_ref());
+                    if map.is_empty() {
+                        self.by_font.remove(&old_font);
+                    }
+                }
+            }
+        }
+        let key: Box<str> = Box::from(text);
+        let map = self.by_font.entry(font_id).or_default();
+        if map.insert(key.clone(), run).is_none() {
+            self.order.push_back((font_id, key));
+        }
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -86,65 +225,248 @@ pub struct Renderer {
     scale: f32,
     viewport_w: f32,
     viewport_h: f32,
-    font_system: FontSystem,
+    font_system: Rc<RefCell<FontSystem>>,
     swash_cache: SwashCache,
-    fonts: HashMap<u64, FontData>,
+    glyph_cache: GlyphCache,
+    shape_cache: ShapeCache,
+    scratch_buffer: Buffer,
+    clip_mask: Option<Mask>,
+    last_clip_rect: Option<LhRect>,
+    last_clip_bbox: Option<(u32, u32, u32, u32)>,
+    fonts: HashMap<u64, Rc<FontData>>,
     next_font: u64,
+    scissor_y: Option<(u32, u32)>,
 }
 
 impl Renderer {
     fn new(pixel_width: u32, pixel_height: u32, scale: f32) -> Option<Self> {
         let pixmap = Pixmap::new(pixel_width.max(1), pixel_height.max(1))?;
         let scale = scale.clamp(0.01, 4.0);
+        let font_system = SHARED_FONT_SYSTEM.with(|fs| fs.clone());
+        let scratch_buffer = {
+            let mut fs = font_system.borrow_mut();
+            Buffer::new(&mut fs, Metrics::new(16.0 * scale, (16.0 * scale * FONT_STACK).ceil()))
+        };
         Some(Self {
             pixmap,
             scale,
-            viewport_w: pixel_width as f32 / scale,
-            viewport_h: pixel_height as f32 / scale,
-            font_system: FontSystem::new(),
+            viewport_w: pixel_width.max(1) as f32 / scale,
+            viewport_h: pixel_height.max(1) as f32 / scale,
+            font_system,
             swash_cache: SwashCache::new(),
+            glyph_cache: GlyphCache::new(GLYPH_CACHE_MAX_BYTES),
+            shape_cache: ShapeCache::new(SHAPE_CACHE_MAX_ENTRIES),
+            scratch_buffer,
+            clip_mask: None,
+            last_clip_rect: None,
+            last_clip_bbox: None,
             fonts: HashMap::new(),
             next_font: 1,
+            scissor_y: None,
         })
     }
 
     fn resize(&mut self, pixel_width: u32, pixel_height: u32, scale: f32) {
+        let pw = pixel_width.max(1);
+        let ph = pixel_height.max(1);
         let scale = scale.clamp(0.01, 4.0);
+        let scale_changed = (self.scale - scale).abs() > 1e-4;
         self.scale = scale;
-        self.viewport_w = pixel_width.max(1) as f32 / scale;
-        self.viewport_h = pixel_height.max(1) as f32 / scale;
-        self.pixmap = Pixmap::new(pixel_width.max(1), pixel_height.max(1))
-            .expect("tiny-skia pixmap allocation failed");
+        self.viewport_w = pw as f32 / scale;
+        self.viewport_h = ph as f32 / scale;
+        if scale_changed {
+            self.shape_cache.clear();
+            self.last_clip_rect = None;
+        }
+        if self.pixmap.width() != pw || self.pixmap.height() != ph {
+            self.pixmap = Pixmap::new(pw, ph).expect("tiny-skia pixmap allocation failed");
+            self.clip_mask = None;
+            self.last_clip_rect = None;
+            self.last_clip_bbox = None;
+            self.scissor_y = None;
+        }
     }
 
     fn clear(&mut self) {
-        self.pixmap.fill(tiny_skia::Color::TRANSPARENT);
+        self.pixmap.data_mut().fill(0);
     }
 
-    fn clip_mask(&self, clip: Option<LhRect>) -> Option<Mask> {
-        let c = clip?;
-        if c.w <= 0.0 || c.h <= 0.0 {
-            return None;
+    fn set_scissor_y(&mut self, y0_px: u32, y1_px: u32) {
+        let h = self.pixmap.height();
+        let y0 = y0_px.min(h);
+        let y1 = y1_px.min(h);
+        if y0 == 0 && y1 == h {
+            self.scissor_y = None;
+        } else {
+            self.scissor_y = Some((y0, y1));
         }
+    }
+
+    fn clear_scissor_y(&mut self) {
+        self.scissor_y = None;
+    }
+
+    fn effective_clip(&self, clip: Option<LhRect>) -> Option<LhRect> {
+        let Some((sy0, sy1)) = self.scissor_y else {
+            return clip;
+        };
+        let s_top = sy0 as f32 / self.scale;
+        let s_bot = sy1 as f32 / self.scale;
+        match clip {
+            None => Some(LhRect {
+                x: 0.0,
+                y: s_top,
+                w: self.viewport_w,
+                h: (s_bot - s_top).max(0.0),
+            }),
+            Some(c) => {
+                let top = c.y.max(s_top);
+                let bot = (c.y + c.h).min(s_bot);
+                Some(LhRect {
+                    x: c.x,
+                    y: top,
+                    w: c.w,
+                    h: (bot - top).max(0.0),
+                })
+            }
+        }
+    }
+
+    fn clear_region(&mut self, y0_px: u32, y1_px: u32) {
+        let w = self.pixmap.width() as usize;
+        let h = self.pixmap.height() as usize;
+        let y0 = (y0_px as usize).min(h);
+        let y1 = (y1_px as usize).min(h);
+        if y1 <= y0 {
+            return;
+        }
+        let stride = w * 4;
+        let data = self.pixmap.data_mut();
+        data[y0 * stride..y1 * stride].fill(0);
+    }
+
+    fn shift_vertical(&mut self, dy_px: i32) -> (u32, u32) {
+        let w = self.pixmap.width() as usize;
+        let h = self.pixmap.height() as usize;
+        if dy_px == 0 || h == 0 {
+            return (0, 0);
+        }
+        let abs_dy = dy_px.unsigned_abs() as usize;
+        if abs_dy >= h {
+            self.clear();
+            return (0, h as u32);
+        }
+        let stride = w * 4;
+        let data = self.pixmap.data_mut();
+        if dy_px > 0 {
+            // Viewport moved down: move surviving bottom rows up to y = 0.
+            let src_start = abs_dy * stride;
+            let len = (h - abs_dy) * stride;
+            data.copy_within(src_start..src_start + len, 0);
+            let clear_y0 = h - abs_dy;
+            data[clear_y0 * stride..h * stride].fill(0);
+            (clear_y0 as u32, h as u32)
+        } else {
+            // Viewport moved up: move surviving top rows down to y = abs_dy.
+            let len = (h - abs_dy) * stride;
+            data.copy_within(0..len, abs_dy * stride);
+            data[0..abs_dy * stride].fill(0);
+            (0, abs_dy as u32)
+        }
+    }
+
+    fn clip_bounds_px(&self, clip: Option<LhRect>) -> Option<(i32, i32, i32, i32)> {
+        let pix_w = self.pixmap.width() as i32;
+        let pix_h = self.pixmap.height() as i32;
+        let (mut x0, mut y0, mut x1, mut y1) = (0, 0, pix_w, pix_h);
+        if let Some(c) = clip {
+            if c.w <= 0.0 || c.h <= 0.0 {
+                return None;
+            }
+            let s = self.scale;
+            x0 = x0.max((c.x * s).floor().max(0.0) as i32);
+            y0 = y0.max((c.y * s).floor().max(0.0) as i32);
+            x1 = x1.min(((c.x + c.w) * s).ceil().min(pix_w as f32) as i32);
+            y1 = y1.min(((c.y + c.h) * s).ceil().min(pix_h as f32) as i32);
+        }
+        if let Some((sy0, sy1)) = self.scissor_y {
+            y0 = y0.max(sy0 as i32);
+            y1 = y1.min(sy1 as i32);
+        }
+        if x1 <= x0 || y1 <= y0 {
+            None
+        } else {
+            Some((x0, y0, x1, y1))
+        }
+    }
+
+    fn ensure_clip_mask(&mut self, clip: Option<LhRect>, draw_rect: LhRect) -> bool {
+        let Some(c) = clip else {
+            return false;
+        };
+        if c.w <= 0.0 || c.h <= 0.0 {
+            return false;
+        }
+        // Full-viewport clip or clip completely containing the draw bounds needs no mask.
         if c.x <= 0.0 && c.y <= 0.0 && c.x + c.w >= self.viewport_w && c.y + c.h >= self.viewport_h
         {
-            return None;
+            return false;
+        }
+        if draw_rect.x >= c.x
+            && draw_rect.y >= c.y
+            && draw_rect.x + draw_rect.w <= c.x + c.w
+            && draw_rect.y + draw_rect.h <= c.y + c.h
+        {
+            return false;
+        }
+        // Reuse existing mask without refilling when consecutive draws share the same clip.
+        if let Some(prev) = self.last_clip_rect {
+            if (prev.x - c.x).abs() < 1e-3
+                && (prev.y - c.y).abs() < 1e-3
+                && (prev.w - c.w).abs() < 1e-3
+                && (prev.h - c.h).abs() < 1e-3
+                && self.clip_mask.is_some()
+            {
+                return true;
+            }
         }
         let s = self.scale;
-        let rect = Rect::from_xywh(
-            (c.x * s).max(0.0),
-            (c.y * s).max(0.0),
-            (c.w * s).max(0.0),
-            (c.h * s).max(0.0),
-        )?;
-        let mut mask = Mask::new(self.pixmap.width(), self.pixmap.height())?;
+        let pw = self.pixmap.width();
+        let ph = self.pixmap.height();
+        let x0 = (c.x * s).max(0.0).min(pw as f32);
+        let y0 = (c.y * s).max(0.0).min(ph as f32);
+        let x1 = ((c.x + c.w) * s).max(0.0).min(pw as f32);
+        let y1 = ((c.y + c.h) * s).max(0.0).min(ph as f32);
+        let Some(rect) = Rect::from_xywh(x0, y0, x1 - x0, y1 - y0) else {
+            return false;
+        };
+        let mask = self
+            .clip_mask
+            .get_or_insert_with(|| Mask::new(pw, ph).expect("tiny-skia mask allocation failed"));
+        // Clear only the previously dirtied rows in the reused mask buffer.
+        if let Some((_, py0, _, py1)) = self.last_clip_bbox {
+            let start = (py0 as usize * pw as usize).min(mask.data().len());
+            let end = (py1 as usize * pw as usize).min(mask.data().len());
+            if end > start {
+                mask.data_mut()[start..end].fill(0);
+            }
+        } else {
+            mask.data_mut().fill(0);
+        }
         mask.fill_path(
             &PathBuilder::from_rect(rect),
             FillRule::Winding,
             true,
             Transform::identity(),
         );
-        Some(mask)
+        self.last_clip_rect = Some(c);
+        self.last_clip_bbox = Some((
+            x0.floor() as u32,
+            y0.floor() as u32,
+            x1.ceil().min(pw as f32) as u32,
+            y1.ceil().min(ph as f32) as u32,
+        ));
+        true
     }
 
     fn create_font(
@@ -166,44 +488,46 @@ impl Renderer {
         } else {
             family
         };
-        let (family, weight) =
-            resolve_font_family(self.font_system.db(), &family_spec, weight, style);
+        let (family, weight) = {
+            let fs = self.font_system.borrow();
+            resolve_font_family(fs.db(), &family_spec, weight, style)
+        };
         let font_family = family_value(&family);
         let attrs = Attrs::new().family(font_family).weight(weight).style(style);
 
         // Measure "x" for x_height and "0" for ch_width. These feed
         // LiteHTML's text layout, so they are logical CSS pixels.
-        let x_height = {
-            let mut buf = Buffer::new(&mut self.font_system, ct_metrics);
-            buf.set_size(&mut self.font_system, Some(f32::MAX), Some(line_height));
-            buf.set_text(&mut self.font_system, "x", &attrs, Shaping::Advanced);
-            buf.shape_until_scroll(&mut self.font_system, false);
-            let mut physical = size * 0.5 * s;
-            if let Some(run) = buf.layout_runs().next() {
+        let (x_height, ch_width) = {
+            let mut fs = self.font_system.borrow_mut();
+            self.scratch_buffer.set_metrics(&mut fs, ct_metrics);
+            self.scratch_buffer
+                .set_size(&mut fs, Some(f32::MAX), Some(line_height));
+            self.scratch_buffer
+                .set_text(&mut fs, "x", &attrs, Shaping::Advanced);
+            self.scratch_buffer.shape_until_scroll(&mut fs, false);
+            let mut x_phys = size * 0.5 * s;
+            if let Some(run) = self.scratch_buffer.layout_runs().next() {
                 if let Some(glyph) = run.glyphs.iter().next() {
                     let glyph = glyph.physical((0.0, 0.0), 1.0);
-                    if let Some(img) = self
-                        .swash_cache
-                        .get_image_uncached(&mut self.font_system, glyph.cache_key)
+                    if let Some(img) =
+                        self.glyph_cache
+                            .get_or_rasterize(&mut self.swash_cache, &mut fs, glyph.cache_key)
                     {
-                        physical = img.placement.height as f32;
+                        x_phys = img.height as f32;
                     }
                 }
             }
-            physical / s
-        };
-        let ch_width = {
-            let mut buf = Buffer::new(&mut self.font_system, ct_metrics);
-            buf.set_size(&mut self.font_system, Some(f32::MAX), Some(line_height));
-            buf.set_text(&mut self.font_system, "0", &attrs, Shaping::Advanced);
-            buf.shape_until_scroll(&mut self.font_system, false);
-            let physical = buf
+            self.scratch_buffer
+                .set_text(&mut fs, "0", &attrs, Shaping::Advanced);
+            self.scratch_buffer.shape_until_scroll(&mut fs, false);
+            let ch_phys = self
+                .scratch_buffer
                 .layout_runs()
                 .flat_map(|run| run.glyphs.iter())
                 .map(|g| g.w)
                 .next()
                 .unwrap_or(size * 0.6 * s);
-            physical / s
+            (x_phys / s, ch_phys / s)
         };
 
         let metrics = LhFontMetrics {
@@ -222,8 +546,8 @@ impl Renderer {
         self.next_font = self.next_font.wrapping_add(1).max(1);
         self.fonts.insert(
             id,
-            FontData {
-                family: family.clone(),
+            Rc::new(FontData {
+                family,
                 size: physical_size,
                 weight,
                 style,
@@ -231,7 +555,7 @@ impl Renderer {
                 underline: (decoration & 1) != 0,
                 strikethrough: (decoration & 2) != 0,
                 overline: (decoration & 4) != 0,
-            },
+            }),
         );
         (id, metrics)
     }
@@ -240,19 +564,52 @@ impl Renderer {
         self.fonts.remove(&id);
     }
 
+    fn shape_cached(&mut self, text: &str, font_id: u64, font: &FontData) -> Rc<CachedRun> {
+        if let Some(hit) = self.shape_cache.get(font_id, text) {
+            return hit;
+        }
+        let s = self.scale;
+        let line_height = font.metrics.height * s;
+        let ct_metrics = Metrics::new(font.size, line_height);
+        let attrs = attrs_for(font);
+        let mut line_w = 0.0f32;
+        let mut glyphs = Vec::new();
+        {
+            let mut fs = self.font_system.borrow_mut();
+            self.scratch_buffer.set_metrics(&mut fs, ct_metrics);
+            self.scratch_buffer
+                .set_size(&mut fs, Some(f32::MAX), Some(line_height));
+            self.scratch_buffer
+                .set_text(&mut fs, text, &attrs, Shaping::Advanced);
+            self.scratch_buffer.shape_until_scroll(&mut fs, false);
+            for run in self.scratch_buffer.layout_runs() {
+                line_w += run.line_w;
+                let baseline_y = run.line_y as i32;
+                for glyph in run.glyphs.iter() {
+                    let physical = glyph.physical((0.0, 0.0), 1.0);
+                    glyphs.push(CachedShapedGlyph {
+                        cache_key: physical.cache_key,
+                        x: physical.x,
+                        y: physical.y,
+                        line_y: baseline_y,
+                    });
+                }
+            }
+        }
+        let run = Rc::new(CachedRun {
+            line_w,
+            glyphs: glyphs.into_boxed_slice(),
+        });
+        self.shape_cache.insert(font_id, text, run.clone());
+        run
+    }
+
     fn text_width(&mut self, text: &str, font_id: u64) -> f32 {
         let Some(font) = self.fonts.get(&font_id).cloned() else {
             return text.len() as f32 * 8.0;
         };
-        let s = self.scale;
-        let line_height = font.metrics.height * s;
-        let metrics = Metrics::new(font.size, line_height);
-        let mut buf = Buffer::new(&mut self.font_system, metrics);
-        buf.set_size(&mut self.font_system, Some(f32::MAX), Some(line_height));
-        let attrs = attrs_for(&font);
-        buf.set_text(&mut self.font_system, text, &attrs, Shaping::Advanced);
-        buf.shape_until_scroll(&mut self.font_system, false);
-        buf.layout_runs().map(|run| run.line_w).sum::<f32>() / s
+        let run = self.shape_cached(text, font_id, &font);
+        run.line_w / self.scale
     }
 
     fn draw_text(
@@ -266,125 +623,109 @@ impl Renderer {
         if color.a == 0 {
             return;
         }
+        let Some((clip_x0, clip_y0, clip_x1, clip_y1)) = self.clip_bounds_px(clip) else {
+            return;
+        };
         let Some(font) = self.fonts.get(&font_id).cloned() else {
             return;
         };
+        let run = self.shape_cached(text, font_id, &font);
         let s = self.scale;
-        let line_height = font.metrics.height * s;
-        let ct_metrics = Metrics::new(font.size, line_height);
-        let draw_x = (pos.x * s) as i32;
-        let draw_y = (pos.y * s) as i32;
-        let mask = self.clip_mask(clip);
+        let draw_x = (pos.x * s).round() as i32;
+        let draw_y = (pos.y * s).round() as i32;
 
         {
-            let mut buf = Buffer::new(&mut self.font_system, ct_metrics);
-            buf.set_size(&mut self.font_system, Some(f32::MAX), Some(line_height));
-            let attrs = attrs_for(&font);
-            buf.set_text(&mut self.font_system, text, &attrs, Shaping::Advanced);
-            buf.shape_until_scroll(&mut self.font_system, false);
-
-            let pix_w = self.pixmap.width() as i32;
-            let pix_h = self.pixmap.height() as i32;
+            let mut fs = self.font_system.borrow_mut();
+            let pix_w = self.pixmap.width();
             let data = self.pixmap.data_mut();
             let swash = &mut self.swash_cache;
-            for run in buf.layout_runs() {
-                let baseline_y = run.line_y as i32;
-                for glyph in run.glyphs.iter() {
-                    let physical = glyph.physical((0.0, 0.0), 1.0);
-                    if let Some(image) =
-                        swash.get_image_uncached(&mut self.font_system, physical.cache_key)
-                    {
-                        let gx = draw_x + physical.x + image.placement.left;
-                        let gy = draw_y + baseline_y + physical.y - image.placement.top;
-                        match image.content {
-                            cosmic_text::SwashContent::Mask => {
-                                let mut i = 0usize;
-                                for off_y in 0..image.placement.height as i32 {
-                                    for off_x in 0..image.placement.width as i32 {
-                                        let px = gx + off_x;
-                                        let py = gy + off_y;
-                                        if px >= 0 && px < pix_w && py >= 0 && py < pix_h {
-                                            let alpha = image.data[i];
-                                            if alpha != 0 {
-                                                let a = ((alpha as u32 * color.a as u32 + 127)
-                                                    / 255)
-                                                    as u8;
-                                                blend_pixel(
-                                                    data,
-                                                    pix_w as u32,
-                                                    px as u32,
-                                                    py as u32,
-                                                    color.r,
-                                                    color.g,
-                                                    color.b,
-                                                    a,
-                                                    mask.as_ref(),
-                                                );
-                                            }
-                                        }
-                                        i += 1;
+            let cache = &mut self.glyph_cache;
+            for glyph in run.glyphs.iter() {
+                if let Some(image) = cache.get_or_rasterize(swash, &mut fs, glyph.cache_key) {
+                    let gx = draw_x + glyph.x + image.placement_left;
+                    let gy = draw_y + glyph.line_y + glyph.y - image.placement_top;
+                    let gw = image.width as i32;
+                    let gh = image.height as i32;
+                    let sx0 = (clip_x0 - gx).max(0);
+                    let sy0 = (clip_y0 - gy).max(0);
+                    let sx1 = (clip_x1 - gx).min(gw);
+                    let sy1 = (clip_y1 - gy).min(gh);
+                    if sx1 <= sx0 || sy1 <= sy0 {
+                        continue;
+                    }
+                    match image.content {
+                        SwashContent::Mask => {
+                            let stride = image.width as usize;
+                            for off_y in sy0..sy1 {
+                                let py = (gy + off_y) as u32;
+                                let row_off = off_y as usize * stride;
+                                for off_x in sx0..sx1 {
+                                    let alpha = image.data[row_off + off_x as usize];
+                                    if alpha != 0 {
+                                        let a =
+                                            ((alpha as u32 * color.a as u32 + 127) / 255) as u8;
+                                        blend_pixel_unmasked(
+                                            data,
+                                            pix_w,
+                                            (gx + off_x) as u32,
+                                            py,
+                                            color.r,
+                                            color.g,
+                                            color.b,
+                                            a,
+                                        );
                                     }
                                 }
                             }
-                            cosmic_text::SwashContent::Color => {
-                                let mut i = 0usize;
-                                for off_y in 0..image.placement.height as i32 {
-                                    for off_x in 0..image.placement.width as i32 {
-                                        let px = gx + off_x;
-                                        let py = gy + off_y;
-                                        if px >= 0 && px < pix_w && py >= 0 && py < pix_h {
-                                            let r = image.data[i];
-                                            let g = image.data[i + 1];
-                                            let b = image.data[i + 2];
-                                            let a = image.data[i + 3];
-                                            if a != 0 {
-                                                blend_pixel(
-                                                    data,
-                                                    pix_w as u32,
-                                                    px as u32,
-                                                    py as u32,
-                                                    r,
-                                                    g,
-                                                    b,
-                                                    a,
-                                                    mask.as_ref(),
-                                                );
-                                            }
-                                        }
-                                        i += 4;
+                        }
+                        SwashContent::Color => {
+                            let stride = image.width as usize * 4;
+                            for off_y in sy0..sy1 {
+                                let py = (gy + off_y) as u32;
+                                let row_off = off_y as usize * stride;
+                                for off_x in sx0..sx1 {
+                                    let i = row_off + off_x as usize * 4;
+                                    let a = image.data[i + 3];
+                                    if a != 0 {
+                                        blend_pixel_unmasked(
+                                            data,
+                                            pix_w,
+                                            (gx + off_x) as u32,
+                                            py,
+                                            image.data[i],
+                                            image.data[i + 1],
+                                            image.data[i + 2],
+                                            a,
+                                        );
                                     }
                                 }
                             }
-                            cosmic_text::SwashContent::SubpixelMask => {
-                                let mut i = 0usize;
-                                for off_y in 0..image.placement.height as i32 {
-                                    for off_x in 0..image.placement.width as i32 {
-                                        let px = gx + off_x;
-                                        let py = gy + off_y;
-                                        if px >= 0 && px < pix_w && py >= 0 && py < pix_h {
-                                            let alpha = if i + 2 < image.data.len() {
-                                                image.data[i + 1]
-                                            } else {
-                                                0
-                                            };
-                                            if alpha != 0 {
-                                                let a = ((alpha as u32 * color.a as u32 + 127)
-                                                    / 255)
-                                                    as u8;
-                                                blend_pixel(
-                                                    data,
-                                                    pix_w as u32,
-                                                    px as u32,
-                                                    py as u32,
-                                                    color.r,
-                                                    color.g,
-                                                    color.b,
-                                                    a,
-                                                    mask.as_ref(),
-                                                );
-                                            }
-                                        }
-                                        i += 3;
+                        }
+                        SwashContent::SubpixelMask => {
+                            let stride = image.width as usize * 3;
+                            for off_y in sy0..sy1 {
+                                let py = (gy + off_y) as u32;
+                                let row_off = off_y as usize * stride;
+                                for off_x in sx0..sx1 {
+                                    let i = row_off + off_x as usize * 3;
+                                    let alpha = if i + 2 < image.data.len() {
+                                        image.data[i + 1]
+                                    } else {
+                                        0
+                                    };
+                                    if alpha != 0 {
+                                        let a =
+                                            ((alpha as u32 * color.a as u32 + 127) / 255) as u8;
+                                        blend_pixel_unmasked(
+                                            data,
+                                            pix_w,
+                                            (gx + off_x) as u32,
+                                            py,
+                                            color.r,
+                                            color.g,
+                                            color.b,
+                                            a,
+                                        );
                                     }
                                 }
                             }
@@ -395,45 +736,47 @@ impl Renderer {
         }
 
         // Decorations are drawn as narrow solid rectangles over the run.
-        let width = if pos.w > 0.0 {
-            pos.w
-        } else {
-            self.text_width(text, font_id)
-        };
-        let thickness = (font.metrics.font_size * 0.06).max(1.0);
-        let baseline = pos.y + font.metrics.ascent;
-        if font.underline {
-            self.draw_rect(
-                pos.x,
-                baseline + thickness,
-                width,
-                thickness,
-                LhRadii::default(),
-                color,
-                clip,
-            );
-        }
-        if font.strikethrough {
-            self.draw_rect(
-                pos.x,
-                pos.y + pos.h.max(font.metrics.height) * 0.5,
-                width,
-                thickness,
-                LhRadii::default(),
-                color,
-                clip,
-            );
-        }
-        if font.overline {
-            self.draw_rect(
-                pos.x,
-                pos.y,
-                width,
-                thickness,
-                LhRadii::default(),
-                color,
-                clip,
-            );
+        if font.underline || font.strikethrough || font.overline {
+            let width = if pos.w > 0.0 {
+                pos.w
+            } else {
+                run.line_w / s
+            };
+            let thickness = (font.metrics.font_size * 0.06).max(1.0);
+            let baseline = pos.y + font.metrics.ascent;
+            if font.underline {
+                self.draw_rect(
+                    pos.x,
+                    baseline + thickness,
+                    width,
+                    thickness,
+                    LhRadii::default(),
+                    color,
+                    clip,
+                );
+            }
+            if font.strikethrough {
+                self.draw_rect(
+                    pos.x,
+                    pos.y + pos.h.max(font.metrics.height) * 0.5,
+                    width,
+                    thickness,
+                    LhRadii::default(),
+                    color,
+                    clip,
+                );
+            }
+            if font.overline {
+                self.draw_rect(
+                    pos.x,
+                    pos.y,
+                    width,
+                    thickness,
+                    LhRadii::default(),
+                    color,
+                    clip,
+                );
+            }
         }
     }
 
@@ -447,22 +790,50 @@ impl Renderer {
         color: LhColor,
         clip: Option<LhRect>,
     ) {
+        let clip = self.effective_clip(clip);
         if color.a == 0 || w <= 0.0 || h <= 0.0 || !self.clip_has_area(clip) {
+            return;
+        }
+        let has_radius = radii.top_left_x > 0.0
+            || radii.top_left_y > 0.0
+            || radii.top_right_x > 0.0
+            || radii.top_right_y > 0.0
+            || radii.bottom_right_x > 0.0
+            || radii.bottom_right_y > 0.0
+            || radii.bottom_left_x > 0.0
+            || radii.bottom_left_y > 0.0;
+        if !has_radius {
+            // Intersect axis-aligned rectangles directly with the clip rect — zero mask needed.
+            let (mut rx, mut ry, mut rw, mut rh) = (x, y, w, h);
+            if let Some(c) = clip {
+                let left = rx.max(c.x);
+                let top = ry.max(c.y);
+                let right = (rx + rw).min(c.x + c.w);
+                let bottom = (ry + rh).min(c.y + c.h);
+                if right <= left || bottom <= top {
+                    return;
+                }
+                rx = left;
+                ry = top;
+                rw = right - left;
+                rh = bottom - top;
+            }
+            if let Some(rect) = Rect::from_xywh(rx, ry, rw, rh) {
+                let paint = solid_paint(color);
+                let transform = Transform::from_scale(self.scale, self.scale);
+                self.pixmap.fill_rect(rect, &paint, transform, None);
+            }
             return;
         }
         let Some(path) = rounded_rect_path(x, y, w, h, &radii) else {
             return;
         };
         let paint = solid_paint(color);
-        let Some(mask) = self.clip_mask(clip) else {
-            let transform = Transform::from_scale(self.scale, self.scale);
-            self.pixmap
-                .fill_path(&path, &paint, FillRule::Winding, transform, None);
-            return;
-        };
+        let use_mask = self.ensure_clip_mask(clip, LhRect { x, y, w, h });
         let transform = Transform::from_scale(self.scale, self.scale);
+        let mask_ref = if use_mask { self.clip_mask.as_ref() } else { None };
         self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, transform, Some(&mask));
+            .fill_path(&path, &paint, FillRule::Winding, transform, mask_ref);
     }
 
     fn clip_has_area(&self, clip: Option<LhRect>) -> bool {
@@ -484,6 +855,7 @@ impl Renderer {
         stops: &[LhGradientStop],
         clip: Option<LhRect>,
     ) {
+        let clip = self.effective_clip(clip);
         if w <= 0.0 || h <= 0.0 || !self.clip_has_area(clip) {
             return;
         }
@@ -518,9 +890,13 @@ impl Renderer {
             anti_alias: true,
             ..Paint::default()
         };
-        let mask = self.clip_mask(clip);
+        let mask_ref = if self.ensure_clip_mask(clip, LhRect { x, y, w, h }) {
+            self.clip_mask.as_ref()
+        } else {
+            None
+        };
         self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, transform, mask.as_ref());
+            .fill_path(&path, &paint, FillRule::Winding, transform, mask_ref);
     }
 
     fn draw_radial_gradient(
@@ -535,6 +911,7 @@ impl Renderer {
         stops: &[LhGradientStop],
         clip: Option<LhRect>,
     ) {
+        let clip = self.effective_clip(clip);
         if w <= 0.0 || h <= 0.0 || !self.clip_has_area(clip) {
             return;
         }
@@ -574,9 +951,13 @@ impl Renderer {
             anti_alias: true,
             ..Paint::default()
         };
-        let mask = self.clip_mask(clip);
+        let mask_ref = if self.ensure_clip_mask(clip, LhRect { x, y, w, h }) {
+            self.clip_mask.as_ref()
+        } else {
+            None
+        };
         self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, transform, mask.as_ref());
+            .fill_path(&path, &paint, FillRule::Winding, transform, mask_ref);
     }
 
     fn draw_marker(
@@ -589,11 +970,16 @@ impl Renderer {
         color: LhColor,
         clip: Option<LhRect>,
     ) {
+        let clip = self.effective_clip(clip);
         if color.a == 0 || w <= 0.0 || h <= 0.0 || !self.clip_has_area(clip) {
             return;
         }
         let paint = solid_paint(color);
-        let mask = self.clip_mask(clip);
+        let mask_ref = if self.ensure_clip_mask(clip, LhRect { x, y, w, h }) {
+            self.clip_mask.as_ref()
+        } else {
+            None
+        };
         let transform = Transform::from_scale(self.scale, self.scale);
         match kind {
             1 | 2 => {
@@ -609,7 +995,7 @@ impl Renderer {
                         &paint,
                         FillRule::Winding,
                         transform,
-                        mask.as_ref(),
+                        mask_ref,
                     );
                 } else {
                     let stroke = Stroke {
@@ -617,23 +1003,31 @@ impl Renderer {
                         ..Stroke::default()
                     };
                     self.pixmap
-                        .stroke_path(&path, &paint, &stroke, transform, mask.as_ref());
+                        .stroke_path(&path, &paint, &stroke, transform, mask_ref);
                 }
             }
             3 => {
                 if let Some(rect) = Rect::from_xywh(x, y, w, h) {
                     self.pixmap
-                        .fill_rect(rect, &paint, transform, mask.as_ref());
+                        .fill_rect(rect, &paint, transform, mask_ref);
                 }
             }
             _ => {}
         }
     }
 
-    fn finish_frame(&mut self) {
-        // tiny-skia stores premultiplied RGBA. The public frame contract is
-        // straight-alpha RGBA so blitRGBA receives ordinary image pixels.
-        for px in self.pixmap.data_mut().chunks_exact_mut(4) {
+    fn finish_region(&mut self, y0_px: u32, y1_px: u32) {
+        // tiny-skia stores premultiplied RGBA. The default public frame contract
+        // is straight-alpha RGBA so callers receive ordinary image pixels.
+        let w = self.pixmap.width() as usize;
+        let h = self.pixmap.height() as usize;
+        let y0 = (y0_px as usize).min(h);
+        let y1 = (y1_px as usize).min(h);
+        if y1 <= y0 {
+            return;
+        }
+        let stride = w * 4;
+        for px in self.pixmap.data_mut()[y0 * stride..y1 * stride].chunks_exact_mut(4) {
             let a = px[3] as u32;
             if a == 0 {
                 px[0] = 0;
@@ -645,6 +1039,11 @@ impl Renderer {
                 px[2] = (((px[2] as u32) * 255 + a / 2) / a).min(255) as u8;
             }
         }
+    }
+
+    fn finish_frame(&mut self) {
+        let h = self.pixmap.height();
+        self.finish_region(0, h);
     }
 }
 
@@ -787,42 +1186,16 @@ fn solid_paint(color: LhColor) -> Paint<'static> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn blend_pixel(
-    data: &mut [u8],
-    width: u32,
-    x: u32,
-    y: u32,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-    mask: Option<&Mask>,
-) {
+#[inline]
+fn blend_pixel_unmasked(data: &mut [u8], width: u32, x: u32, y: u32, r: u8, g: u8, b: u8, a: u8) {
     if a == 0 {
         return;
     }
-    let pixel_offset = y as usize * width as usize + x as usize;
-    let effective_a = if let Some(mask) = mask {
-        let mask_data = mask.data();
-        if pixel_offset >= mask_data.len() {
-            return;
-        }
-        let mask_val = mask_data[pixel_offset];
-        if mask_val == 0 {
-            return;
-        }
-        ((a as u32 * mask_val as u32 + 127) / 255) as u8
-    } else {
-        a
-    };
-    if effective_a == 0 {
-        return;
-    }
-    let idx = pixel_offset * 4;
+    let idx = (y as usize * width as usize + x as usize) * 4;
     if idx + 3 >= data.len() {
         return;
     }
-    let sa = effective_a as u32;
+    let sa = a as u32;
     let sr = (r as u32 * sa + 127) / 255;
     let sg = (g as u32 * sa + 127) / 255;
     let sb = (b as u32 * sa + 127) / 255;
@@ -978,6 +1351,59 @@ pub unsafe extern "C" fn onde_rh_renderer_resize(
 pub unsafe extern "C" fn onde_rh_renderer_clear(renderer: *mut Renderer) {
     let r = renderer_mut!(renderer);
     r.clear();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn onde_rh_renderer_clear_region(
+    renderer: *mut Renderer,
+    y0_px: u32,
+    y1_px: u32,
+) {
+    let r = renderer_mut!(renderer);
+    r.clear_region(y0_px, y1_px);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn onde_rh_renderer_shift_vertical(
+    renderer: *mut Renderer,
+    dy_px: i32,
+    out_y0: *mut u32,
+    out_y1: *mut u32,
+) {
+    let r = renderer_mut!(renderer);
+    let (y0, y1) = r.shift_vertical(dy_px);
+    if !out_y0.is_null() {
+        *out_y0 = y0;
+    }
+    if !out_y1.is_null() {
+        *out_y1 = y1;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn onde_rh_renderer_finish_region(
+    renderer: *mut Renderer,
+    y0_px: u32,
+    y1_px: u32,
+) {
+    let r = renderer_mut!(renderer);
+    r.finish_region(y0_px, y1_px);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn onde_rh_renderer_set_scissor_y(
+    renderer: *mut Renderer,
+    y0_px: u32,
+    y1_px: u32,
+) {
+    let r = renderer_mut!(renderer);
+    r.set_scissor_y(y0_px, y1_px);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn onde_rh_renderer_clear_scissor_y(renderer: *mut Renderer) {
+    let r = renderer_mut!(renderer);
+    r.clear_scissor_y();
 }
 
 #[no_mangle]
@@ -1201,6 +1627,13 @@ extern "C" {
         scroll_top: f32,
         scale: f32,
     ) -> i32;
+    fn onde_lh_native_render_premultiplied(
+        doc: *mut c_void,
+        width: f32,
+        height: f32,
+        scroll_top: f32,
+        scale: f32,
+    ) -> i32;
     fn onde_lh_native_pixels(doc: *const c_void) -> *const u8;
     fn onde_lh_native_pixel_width(doc: *const c_void) -> u32;
     fn onde_lh_native_pixel_height(doc: *const c_void) -> u32;
@@ -1247,6 +1680,17 @@ pub unsafe extern "C" fn onde_lh_render(
     scale: f32,
 ) -> i32 {
     onde_lh_native_render(doc, width, height, scroll_top, scale)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn onde_lh_render_premultiplied(
+    doc: *mut c_void,
+    width: f32,
+    height: f32,
+    scroll_top: f32,
+    scale: f32,
+) -> i32 {
+    onde_lh_native_render_premultiplied(doc, width, height, scroll_top, scale)
 }
 
 #[no_mangle]

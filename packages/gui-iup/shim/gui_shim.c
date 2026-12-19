@@ -148,20 +148,41 @@ static void gui_enqueue(
     int32_t arg4
 )
 {
-    /* Coalesce consecutive MOTION_CB events for the same target at the ring tail. */
-    if (g_pending_count > 0 && strcmp(callback, "MOTION_CB") == 0)
+    /* Coalesce consecutive MOTION_CB, WHEEL_CB, and SCROLL_CB events for the same target. */
+    if (g_pending_count > 0)
     {
         size_t last_idx = (g_tail + GUI_QUEUE_CAP - 1) % GUI_QUEUE_CAP;
         GuiPending* last = &g_pending[last_idx];
         if (!last->dropped && last->target == (void*)target &&
-            strcmp(last->callback, "MOTION_CB") == 0)
+            strcmp(last->callback, callback) == 0)
         {
-            last->arg1 = arg1;
-            last->arg2 = arg2;
-            last->arg3 = arg3;
-            last->arg4 = arg4;
-            last->queued_at = gui_os_now_ms();
-            return;
+            if (strcmp(callback, "MOTION_CB") == 0)
+            {
+                last->arg1 = arg1;
+                last->arg2 = arg2;
+                last->arg3 = arg3;
+                last->arg4 = arg4;
+                last->queued_at = gui_os_now_ms();
+                return;
+            }
+            if (strcmp(callback, "WHEEL_CB") == 0 && last->arg4 == arg4)
+            {
+                int64_t sum = (int64_t)last->arg3 + (int64_t)arg3;
+                if (sum > INT32_MAX) sum = INT32_MAX;
+                else if (sum < INT32_MIN) sum = INT32_MIN;
+                last->arg1 = arg1;
+                last->arg2 = arg2;
+                last->arg3 = (int32_t)sum;
+                last->queued_at = gui_os_now_ms();
+                return;
+            }
+            if (strcmp(callback, "SCROLL_CB") == 0 && last->arg1 == arg1)
+            {
+                last->arg2 = arg2;
+                last->arg3 = arg3;
+                last->queued_at = gui_os_now_ms();
+                return;
+            }
         }
     }
 
@@ -337,7 +358,10 @@ static int gui_trampoline_motion_cb(Ihandle* ih, int x, int y, char* status)
 static int gui_trampoline_wheel_cb(Ihandle* ih, float delta, int x, int y, char* status)
 {
     int32_t milli = (int32_t)(delta * 1000.0f);
-    return gui_offer4(ih, "WHEEL_CB", (int32_t)x, (int32_t)y, milli, gui_pack_status(status), IUP_DEFAULT);
+    int32_t mods = gui_pack_status(status);
+    if (IupGetAttribute(ih, "_ONDE_WHEEL_PRECISE") != NULL)
+        mods |= GUI_MOD_PRECISE;
+    return gui_offer4(ih, "WHEEL_CB", (int32_t)x, (int32_t)y, milli, mods, IUP_DEFAULT);
 }
 
 static int gui_trampoline_scroll_cb(Ihandle* ih, int op, float posx, float posy)
@@ -727,6 +751,91 @@ void gui_draw_radial_gradient_stops(
     IupDrawRadialGradientStops((Ihandle*)ih, (int)cx, (int)cy, (int)radius, ptrs, offsets, (int)n);
 }
 
+#ifdef __APPLE__
+extern int iupdrvDrawRgbaBuffer(
+    Ihandle* ih,
+    int x,
+    int y,
+    int w,
+    int h,
+    const unsigned char* pixels,
+    int img_w,
+    int img_h,
+    int premultiplied
+);
+#endif
+
+static void gui_draw_rgba_impl(
+    void* ih,
+    int32_t x,
+    int32_t y,
+    int32_t w,
+    int32_t h,
+    const uint8_t* pixels,
+    int32_t img_w,
+    int32_t img_h,
+    int premultiplied
+)
+{
+    if (!ih || !pixels || img_w <= 0 || img_h <= 0 || w <= 0 || h <= 0)
+        return;
+#ifdef __APPLE__
+    if (iupdrvDrawRgbaBuffer((Ihandle*)ih, (int)x, (int)y, (int)w, (int)h,
+                             (const unsigned char*)pixels, (int)img_w, (int)img_h,
+                             premultiplied))
+    {
+        return;
+    }
+#endif
+    uint8_t* tmp_straight = NULL;
+    const unsigned char* src = (const unsigned char*)pixels;
+    if (premultiplied)
+    {
+        size_t n = (size_t)img_w * (size_t)img_h * 4;
+        tmp_straight = (uint8_t*)malloc(n);
+        if (!tmp_straight)
+            return;
+        for (size_t i = 0; i < n; i += 4)
+        {
+            uint32_t a = pixels[i + 3];
+            if (a == 0)
+            {
+                tmp_straight[i] = 0;
+                tmp_straight[i + 1] = 0;
+                tmp_straight[i + 2] = 0;
+                tmp_straight[i + 3] = 0;
+            }
+            else if (a < 255)
+            {
+                uint32_t r = ((uint32_t)pixels[i] * 255u + a / 2u) / a;
+                uint32_t g = ((uint32_t)pixels[i + 1] * 255u + a / 2u) / a;
+                uint32_t b = ((uint32_t)pixels[i + 2] * 255u + a / 2u) / a;
+                tmp_straight[i] = (uint8_t)(r > 255u ? 255u : r);
+                tmp_straight[i + 1] = (uint8_t)(g > 255u ? 255u : g);
+                tmp_straight[i + 2] = (uint8_t)(b > 255u ? 255u : b);
+                tmp_straight[i + 3] = (uint8_t)a;
+            }
+            else
+            {
+                tmp_straight[i] = pixels[i];
+                tmp_straight[i + 1] = pixels[i + 1];
+                tmp_straight[i + 2] = pixels[i + 2];
+                tmp_straight[i + 3] = 255;
+            }
+        }
+        src = (const unsigned char*)tmp_straight;
+    }
+    Ihandle* img = IupImageRGBA((int)img_w, (int)img_h, src);
+    free(tmp_straight);
+    if (!img)
+        return;
+    static const char* kScratchName = "__ONDE_GUI_RGBA_SCRATCH__";
+    IupSetHandle(kScratchName, img);
+    IupDrawImage((Ihandle*)ih, kScratchName, (int)x, (int)y, (int)w, (int)h);
+    IupSetHandle(kScratchName, NULL);
+    IupDestroy(img);
+}
+
 void gui_draw_rgba(
     void* ih,
     int32_t x,
@@ -738,14 +847,19 @@ void gui_draw_rgba(
     int32_t img_h
 )
 {
-    if (!ih || !pixels || img_w <= 0 || img_h <= 0 || w <= 0 || h <= 0)
-        return;
-    Ihandle* img = IupImageRGBA((int)img_w, (int)img_h, (const unsigned char*)pixels);
-    if (!img)
-        return;
-    static const char* kScratchName = "__ONDE_GUI_RGBA_SCRATCH__";
-    IupSetHandle(kScratchName, img);
-    IupDrawImage((Ihandle*)ih, kScratchName, (int)x, (int)y, (int)w, (int)h);
-    IupSetHandle(kScratchName, NULL);
-    IupDestroy(img);
+    gui_draw_rgba_impl(ih, x, y, w, h, pixels, img_w, img_h, 0);
+}
+
+void gui_draw_rgba_premultiplied(
+    void* ih,
+    int32_t x,
+    int32_t y,
+    int32_t w,
+    int32_t h,
+    const uint8_t* pixels,
+    int32_t img_w,
+    int32_t img_h
+)
+{
+    gui_draw_rgba_impl(ih, x, y, w, h, pixels, img_w, img_h, 1);
 }

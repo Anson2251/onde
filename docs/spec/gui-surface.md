@@ -33,7 +33,7 @@ The keywords **MUST**, **MUST NOT**, **SHOULD**, and **MAY** are interpreted as 
 | --- | --- | --- | --- |
 | `GUI_CB_BUTTON` | `10` | `int (Ihandle*, int btn, int pressed, int x, int y, char* status)` | `arg1 = x`, `arg2 = y`, `arg3 = (btn & 0xFF) \| ((pressed ? 1 : 0) << 8)`, `arg4 = gui_pack_status(status)` |
 | `GUI_CB_MOTION` | `11` | `int (Ihandle*, int x, int y, char* status)` | `arg1 = x`, `arg2 = y`, `arg3 = gui_pack_status(status)`, `arg4 = 0` |
-| `GUI_CB_WHEEL` | `12` | `int (Ihandle*, float delta, int x, int y, char* status)` | `arg1 = x`, `arg2 = y`, `arg3 = (int32_t)(delta * 1000.0f)`, `arg4 = gui_pack_status(status)` |
+| `GUI_CB_WHEEL` | `12` | `int (Ihandle*, float delta, int x, int y, char* status)` | `arg1 = x`, `arg2 = y`, `arg3 = (int32_t)(delta * 1000.0f)`, `arg4 = gui_pack_status(status) \| (precise ? GUI_MOD_PRECISE : 0)` |
 
 `APPEARANCECHANGED_CB` on `dialog` (and `popover`) reuses `GUI_CB_INT` (`2`), delivering `arg1 = dark ? 1 : 0`.
 
@@ -43,10 +43,17 @@ The keywords **MUST**, **MUST NOT**, **SHOULD**, and **MAY** are interpreted as 
 | --- | --- | --- |
 | `1 << 0` .. `1 << 3` | `GUI_MOD_SHIFT`, `GUI_MOD_CTRL`, `GUI_MOD_ALT`, `GUI_MOD_META` | `iup_isshift`, `iup_iscontrol`, `iup_isalt`, `iup_issys` |
 | `1 << 4` .. `1 << 7` | `GUI_MOD_DOUBLE`, `GUI_MOD_BTN1`, `GUI_MOD_BTN2`, `GUI_MOD_BTN3` | `iup_isdouble`, `iup_isbutton1`, `iup_isbutton2`, `iup_isbutton3` |
+| `1 << 8` | `GUI_MOD_PRECISE` | `GUI_CB_WHEEL` only: platform reported high-precision pixel deltas (e.g. Cocoa `hasPreciseScrollingDeltas` via transient `_ONDE_WHEEL_PRECISE`) |
 
-### 2.2 Motion Coalescing
+### 2.2 Motion, Wheel & Scroll Coalescing
 
-When `GUI_CB_MOTION` enqueues into the ring buffer and `g_pending_count > 0`, `gui_enqueue` MUST inspect `(g_tail + GUI_QUEUE_CAP - 1) % GUI_QUEUE_CAP`. If `!last->dropped && last->target == target && strcmp(last->callback, "MOTION_CB") == 0`, it MUST overwrite `arg1..arg4` and `queued_at` in place without advancing `g_tail` or re-signaling. All other callbacks MUST NOT be coalesced.
+When enqueuing into the ring buffer and `g_pending_count > 0`, `gui_enqueue` MUST inspect `(g_tail + GUI_QUEUE_CAP - 1) % GUI_QUEUE_CAP`. If `!last->dropped && last->target == target && strcmp(last->callback, callback) == 0`:
+
+- **`MOTION_CB`:** overwrite `arg1..arg4` and `queued_at` in place without advancing `g_tail` or re-signaling.
+- **`WHEEL_CB`:** if `last->arg4 == arg4` (same modifiers and `GUI_MOD_PRECISE` flag), add `arg3` to `last->arg3` with saturating `int32_t` arithmetic and update `arg1`, `arg2`, and `queued_at` in place.
+- **`SCROLL_CB`:** if `last->arg1 == arg1` (same scrollbar `op`), overwrite `arg2`, `arg3`, and `queued_at` in place.
+
+All other callbacks MUST NOT be coalesced.
 
 ### 2.3 C Draw Helpers
 
@@ -62,10 +69,13 @@ ONDE_GUI_EXPORT void gui_draw_radial_gradient_stops(
 ONDE_GUI_EXPORT void gui_draw_rgba(
     void* ih, int32_t x, int32_t y, int32_t w, int32_t h,
     const uint8_t* pixels, int32_t img_w, int32_t img_h);
+ONDE_GUI_EXPORT void gui_draw_rgba_premultiplied(
+    void* ih, int32_t x, int32_t y, int32_t w, int32_t h,
+    const uint8_t* pixels, int32_t img_w, int32_t img_h);
 ```
 
 - Gradient helpers split `\n`-delimited `"R G B"` / `"R G B A"` strings into a 1024-byte stack scratch buffer (`GUI_MAX_GRADIENT_STOPS = 32`); they MUST return without drawing if `count < 2` (or `radius <= 0` for radial).
-- `gui_draw_rgba` MUST return without drawing if `w <= 0 || h <= 0 || img_w <= 0 || img_h <= 0`, draw via a temporary `IupImageRGBA` bound to `"__ONDE_GUI_RGBA_SCRATCH__"`, and release it (`IupSetHandle(name, NULL)` + `IupDestroy(img)`) before returning.
+- `gui_draw_rgba` (straight-alpha) and `gui_draw_rgba_premultiplied` (premultiplied-alpha) MUST return without drawing if `w <= 0 || h <= 0 || img_w <= 0 || img_h <= 0`. On macOS Cocoa they SHOULD draw directly from the caller's pointer via CoreGraphics (`CGDataProviderCreateWithData` + `CGImageCreate` + `CGContextDrawImage`) against the active `_IUP_DRAW_DC` context without allocating a temporary `IupImageRGBA` or `NSBitmapImageRep` pixel copy; other backends fall back to a temporary `IupImageRGBA` bound to `"__ONDE_GUI_RGBA_SCRATCH__"` (un-premultiplying first only if needed) and release it before returning.
 
 ---
 
@@ -93,7 +103,7 @@ ONDE_GUI_EXPORT void gui_draw_rgba(
 - `CanvasDrawEvent`: `{ target, width, height }`.
 - `BUTTON_CB`: `GuiEvent` + `{ x, y, button, pressed, doubleClick, shift, ctrl, alt, meta, buttons }` (`button`: ASCII `'1'..'5'` decoded to `1..5`; `buttons`: bitmask `1 | 2 | 4`).
 - `MOTION_CB`: `GuiEvent` + `{ x, y, shift, ctrl, alt, meta, doubleClick, buttons }` (no `button`/`pressed`).
-- `WHEEL_CB`: `GuiEvent` + `{ x, y, delta, shift, ctrl, alt, meta, doubleClick, buttons }`.
+- `WHEEL_CB`: `GuiEvent` + `{ x, y, delta, precise, shift, ctrl, alt, meta, doubleClick, buttons }` (`precise` is `true` when `GUI_MOD_PRECISE` is set, indicating `delta` is already in logical points/pixels).
 
 ### 3.2 Paint Lifecycle, `redraw()` & Universal `_ONDE_TRANSPARENT` Contract
 
@@ -126,7 +136,7 @@ try {
 | Shapes | `line(x1, y1, x2, y2)`, `fillRect`, `strokeRect`, `fillRoundRect`, `strokeRoundRect`, `fillEllipse`, `strokeEllipse`, `arc(x, y, w, h, startDeg, endDeg, fill = false)`, `focusRect(x, y, w, h)` |
 | Gradients | `linearGradient(x, y, w, h, cssAngleDeg, stops)`, `radialGradient(cx, cy, radius, stops)` (up to 32 `{ offset, color }` stops) |
 | SVG paths | `fillSvgPath(d, opts?)`, `strokeSvgPath(d, opts?)` — `opts: { x = 0, y = 0, size, width, height, viewBox = 24, rule = "nonzero" | "evenodd" }`. Parsed `IupDrawPath` handles MUST be cached in a bounded LRU map (`SVG_CACHE_MAX = 256`) destroyed on `teardownHooks`. |
-| Text & pixels | `fillText(text, x, y, w = -1, h = -1)`, `measureText(text, font?)`, `textMetrics(font?)`, `blitRGBA(pixels, x, y, w, h, imgW = w, imgH = h)` — MUST throw `TypeError` if `!(pixels instanceof Uint8Array)` and `RangeError` if `pixels.byteLength < imgW * imgH * 4`. |
+| Text & pixels | `fillText(text, x, y, w = -1, h = -1)`, `measureText(text, font?)`, `textMetrics(font?)`, `blitRGBA(pixels, x, y, w, h, imgW = w, imgH = h, options?)` (`options.premultiplied = false` routes to `gui_draw_rgba_premultiplied` when `true`) — MUST throw `TypeError` if `!(pixels instanceof Uint8Array)` and `RangeError` if `pixels.byteLength < imgW * imgH * 4`. |
 
 ---
 

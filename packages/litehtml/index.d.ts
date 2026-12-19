@@ -7,6 +7,8 @@ export interface RenderOptions {
     height: number;
     scrollTop?: number;
     scale?: number;
+    /** When true, return premultiplied RGBA pixels to skip un-premultiplication. */
+    premultiplied?: boolean;
 }
 
 export interface ImageOptions {
@@ -28,7 +30,8 @@ export interface Frame {
     contentWidth: number;
     contentHeight: number;
     scrollTop: number;
-    /** Straight-alpha RGBA, pixelWidth × pixelHeight × 4 bytes. */
+    premultiplied: boolean;
+    /** RGBA, pixelWidth × pixelHeight × 4 bytes (straight by default, or premultiplied). */
     pixels: Uint8Array;
 }
 

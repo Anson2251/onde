@@ -930,6 +930,7 @@ export interface DrawContext {
         h: number,
         imgW?: number,
         imgH?: number,
+        options?: { premultiplied?: boolean },
     ): void;
 }
 
@@ -959,6 +960,7 @@ export interface CanvasPointerEvent extends CanvasPointerMoveEvent {
 
 export interface CanvasWheelEvent extends GuiEvent {
     delta: number;
+    precise: boolean;
     x: number;
     y: number;
     shift: boolean;

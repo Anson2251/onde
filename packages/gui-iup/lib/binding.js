@@ -61,6 +61,7 @@ const MOD_MASK = Object.freeze({
     BTN1: 1 << 5,
     BTN2: 1 << 6,
     BTN3: 1 << 7,
+    PRECISE: 1 << 8,
 });
 
 function defaultLibFilename() {
@@ -122,6 +123,10 @@ const SYMBOLS = {
         ret: ffi.voidType,
     },
     gui_draw_rgba: {
+        args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32, IH, ffi.i32, ffi.i32],
+        ret: ffi.voidType,
+    },
+    gui_draw_rgba_premultiplied: {
         args: [IH, ffi.i32, ffi.i32, ffi.i32, ffi.i32, IH, ffi.i32, ffi.i32],
         ret: ffi.voidType,
     },

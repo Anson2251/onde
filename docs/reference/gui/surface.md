@@ -29,7 +29,7 @@ IUP 4.1.0's `IupDraw*` offscreen buffer.
 
 **`DrawContext` (`g`) methods & state:**
 - State: `fillStyle`, `strokeStyle`, `lineWidth`, `lineStyle` (`"solid" | "dashed" | "dotted"`), `font`, `textAlign` (`"left" | "center" | "right"`).
-- Drawing: `clearParent()`, `clear(color)`, `save()`, `restore()`, `saveLayer(opacity)`, `translate(tx, ty)`, `scale(sx, sy)`, `rotate(deg)`, `resetTransform()`, `clipRect(x, y, w, h)`, `clipRoundRect(x, y, w, h, r)`, `resetClip()`, `line(x1, y1, x2, y2)`, `fillRect`, `strokeRect`, `fillRoundRect`, `strokeRoundRect`, `fillEllipse`, `strokeEllipse`, `arc(x, y, w, h, a1, a2, fill?)`, `linearGradient(x, y, w, h, cssAngleDeg, stops)`, `radialGradient(cx, cy, r, stops)`, `fillSvgPath(d, opts?)`, `strokeSvgPath(d, opts?)`, `fillText(text, x, y, w?, h?)`, `measureText(text, font?)`, `textMetrics(font?)`, `focusRect(x, y, w, h)`, `blitRGBA(pixels, x, y, w, h, imgW?, imgH?)`.
+- Drawing: `clearParent()`, `clear(color)`, `save()`, `restore()`, `saveLayer(opacity)`, `translate(tx, ty)`, `scale(sx, sy)`, `rotate(deg)`, `resetTransform()`, `clipRect(x, y, w, h)`, `clipRoundRect(x, y, w, h, r)`, `resetClip()`, `line(x1, y1, x2, y2)`, `fillRect`, `strokeRect`, `fillRoundRect`, `strokeRoundRect`, `fillEllipse`, `strokeEllipse`, `arc(x, y, w, h, a1, a2, fill?)`, `linearGradient(x, y, w, h, cssAngleDeg, stops)`, `radialGradient(cx, cy, r, stops)`, `fillSvgPath(d, opts?)`, `strokeSvgPath(d, opts?)`, `fillText(text, x, y, w?, h?)`, `measureText(text, font?)`, `textMetrics(font?)`, `focusRect(x, y, w, h)`, `blitRGBA(pixels, x, y, w, h, imgW?, imgH?, options?)` (`options?.premultiplied` skips straight-alpha conversion on supported backends).
 
 ```js
 // Declarative
@@ -216,9 +216,12 @@ content box, so `padding`, `border`, and explicitly requested `borderRadius` app
 viewport.
 
 `htmlview` binds a native vertical scrollbar through `surface`'s canvas scrollbar support. The
-scrollbar's range, page size and position stay in sync with the document as it renders. Scrolling
-from wheel and keys uses one-logical-pixel steps: fractional wheel deltas accumulate, retain
-touchpad-scale sensitivity, and the applied scroll offset is quantized to whole logical pixels.
+scrollbar's range, page size and position stay in sync with the document as it renders without
+forcing a redundant second paint. Scrolling uses precise pixel deltas from trackpads when reported
+(`ev.precise === true`) and discrete wheel steps otherwise, accumulates fractional deltas and snaps
+applied scroll offsets to whole logical pixels (matching LiteHTML's `position::round()` text snap so
+scrolling is wobble-free and hits the scroll-region shift fast path), paces continuous scroll
+repaints to display cadence, and renders with premultiplied RGBA blitting.
 
 **`HtmlViewElement` members and methods:**
 

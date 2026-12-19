@@ -201,6 +201,7 @@ function testTextSelection() {
         "background:#fff;color:#111}p{margin:0}</style><p>Hello world</p><p>Second line</p>";
     const doc = litehtml.createDocument(html);
     const base = doc.render({ width: 300, height: 90 });
+    const basePixels = new Uint8Array(base.pixels);
     assert.strictEqual(doc.hover(8, 12), "text");
     assert.strictEqual(doc.hover(250, 12), "text", "master CSS gives blocks a text cursor");
     assert.strictEqual(doc.selectionText(), "");
@@ -209,7 +210,7 @@ function testTextSelection() {
     assert.strictEqual(doc.selectionText(), "Hello world\nSecond line");
     const selected = doc.render({ width: 300, height: 90 });
     assert.ok(
-        pixelsDiffer(base.pixels, selected.pixels) > 100,
+        pixelsDiffer(basePixels, selected.pixels) > 100,
         "selection highlight should change rendered pixels",
     );
     assert.strictEqual(doc.clearSelection(), true);
@@ -316,10 +317,88 @@ function testPngExport() {
     assert.throws(() => doc.renderPng({ width: 100 }), /disposed/);
 }
 
+function testPremultipliedAndScrollShift() {
+    let html =
+        "<style>html,body{margin:0;padding:0}body{background:#fffdf8;padding:12px;color:#18202c}" +
+        "h2{margin:0 0 8px;font-size:20px;color:#1d4ed8}" +
+        "p{margin:0 0 10px;font-size:15px;line-height:1.45}</style>";
+    for (let i = 1; i <= 30; i += 1) {
+        html += `<h2>Section ${i}</h2><p>Paragraph ${i} with <strong>bold</strong>, <em>italic</em>, and <code>inline code</code>.</p>`;
+    }
+
+    // Compare scroll-shifted incremental renders against fresh full renders at the same scrollTop.
+    const inc = litehtml.createDocument(html);
+    const full = litehtml.createDocument(html);
+    try {
+        inc.render({ width: 360, height: 180, scrollTop: 0, scale: 2, premultiplied: true });
+        for (const scroll of [24, 50, 12, 24.5, 110, 400, 10]) {
+            const a = inc.render({
+                width: 360,
+                height: 180,
+                scrollTop: scroll,
+                scale: 2,
+                premultiplied: true,
+            });
+            assert.strictEqual(a.premultiplied, true);
+            const aCopy = new Uint8Array(a.pixels);
+            // Force a fresh non-shifted render on `full` by resetting HTML.
+            full.setHtml(html);
+            const b = full.render({
+                width: 360,
+                height: 180,
+                scrollTop: scroll,
+                scale: 2,
+                premultiplied: true,
+            });
+            assert.strictEqual(
+                pixelsDiffer(aCopy, b.pixels),
+                0,
+                `scroll-shifted premultiplied frame at scrollTop=${scroll} must match full render`,
+            );
+        }
+
+        // Switching between premultiplied and straight alpha must work cleanly.
+        const straight = inc.render({
+            width: 360,
+            height: 180,
+            scrollTop: 10,
+            scale: 2,
+            premultiplied: false,
+        });
+        assert.strictEqual(straight.premultiplied, false);
+        assert.throws(
+            () => inc.render({ width: 100, height: 50, premultiplied: "yes" }),
+            /boolean/,
+        );
+
+        // Straight-alpha scroll-shifting must also match full render pixel-for-pixel.
+        const sInc = litehtml.createDocument(html);
+        try {
+            sInc.render({ width: 360, height: 180, scrollTop: 0, scale: 2 });
+            const sa = new Uint8Array(
+                sInc.render({ width: 360, height: 180, scrollTop: 37, scale: 2 }).pixels,
+            );
+            full.setHtml(html);
+            const sb = full.render({ width: 360, height: 180, scrollTop: 37, scale: 2 });
+            assert.strictEqual(
+                pixelsDiffer(sa, sb.pixels),
+                0,
+                "scroll-shifted straight-alpha frame must match full render",
+            );
+        } finally {
+            sInc.dispose();
+        }
+    } finally {
+        inc.dispose();
+        full.dispose();
+    }
+}
+
 testBasicFrame();
 testScrollAndHiDpi();
 testLinksAndHover();
 testTextSelection();
 testSetHtmlAndValidation();
 testPngExport();
+testPremultipliedAndScrollShift();
 console.log("litehtml native tests: PASS");

@@ -66,7 +66,13 @@ void *onde_rh_renderer_new(uint32_t pixel_width, uint32_t pixel_height, float sc
 void onde_rh_renderer_free(void *renderer);
 void onde_rh_renderer_resize(void *renderer, uint32_t pixel_width, uint32_t pixel_height, float scale);
 void onde_rh_renderer_clear(void *renderer);
+void onde_rh_renderer_clear_region(void *renderer, uint32_t y0_px, uint32_t y1_px);
+void onde_rh_renderer_shift_vertical(void *renderer, int32_t dy_px, uint32_t *out_y0,
+                                     uint32_t *out_y1);
 void onde_rh_renderer_finish(void *renderer);
+void onde_rh_renderer_finish_region(void *renderer, uint32_t y0_px, uint32_t y1_px);
+void onde_rh_renderer_set_scissor_y(void *renderer, uint32_t y0_px, uint32_t y1_px);
+void onde_rh_renderer_clear_scissor_y(void *renderer);
 const uint8_t *onde_rh_renderer_data(const void *renderer);
 uint32_t onde_rh_renderer_width(const void *renderer);
 uint32_t onde_rh_renderer_height(const void *renderer);
@@ -173,9 +179,14 @@ struct onde_lh_document {
     float height = 0.0f;
     float scale = 1.0f;
     float scroll_top = 0.0f;
+    int64_t last_scroll_px = 0;
     float content_w = 0.0f;
     float content_h = 0.0f;
     bool has_render = false;
+    bool paint_dirty = true;
+    bool last_premultiplied = false;
+    bool last_scroll_aligned = false;
+    bool mouse_down_active = false;
 };
 
 namespace {
@@ -622,6 +633,8 @@ int onde_lh_native_set_html(onde_lh_document *doc, const char *html, const char 
         doc->doc.reset();
         doc->pixels = nullptr;
         doc->has_render = false;
+        doc->paint_dirty = true;
+        doc->mouse_down_active = false;
         doc->last_click.clear();
         doc->selection_text.clear();
         doc->cursor.clear();
@@ -648,11 +661,13 @@ static bool build_document(onde_lh_document *doc) {
         doc->error = "LiteHTML could not create the document";
         return false;
     }
+    // Release raw HTML source once LiteHTML has parsed it into the DOM.
+    std::string().swap(doc->html);
     return true;
 }
 
-int onde_lh_native_render(onde_lh_document *doc, float width, float height, float scroll_top,
-                          float scale) {
+static int render_impl(onde_lh_document *doc, float width, float height, float scroll_top,
+                       float scale, bool premultiplied) {
     if (!doc) {
         return 0;
     }
@@ -665,6 +680,12 @@ int onde_lh_native_render(onde_lh_document *doc, float width, float height, floa
         doc->error.clear();
         const uint32_t pw = static_cast<uint32_t>(std::max(1.0f, std::ceil(width * scale)));
         const uint32_t ph = static_cast<uint32_t>(std::max(1.0f, std::ceil(height * scale)));
+        const bool same_viewport = doc->has_render && doc->renderer &&
+                                   doc->pixel_w == pw && doc->pixel_h == ph &&
+                                   std::fabs(doc->width - width) < 1e-4f &&
+                                   std::fabs(doc->height - height) < 1e-4f &&
+                                   std::fabs(doc->scale - scale) < 1e-4f;
+
         // Fonts are created by LiteHTML during layout, so the renderer must
         // exist and have its final scale before the document is built.
         if (!doc->renderer) {
@@ -676,23 +697,28 @@ int onde_lh_native_render(onde_lh_document *doc, float width, float height, floa
         } else {
             onde_rh_renderer_resize(doc->renderer, pw, ph, scale);
         }
-        onde_rh_renderer_clear(doc->renderer);
+
+        const float prev_scroll = doc->scroll_top;
+        const int64_t prev_scroll_px = doc->last_scroll_px;
+        const float prev_content_w = doc->content_w;
+        const float prev_content_h = doc->content_h;
+        const bool can_reuse_paint = same_viewport && !doc->paint_dirty &&
+                                     doc->last_premultiplied == premultiplied;
 
         doc->width = width;
         doc->height = height;
         doc->scale = scale;
-        doc->scroll_top = 0.0f;
-        doc->content_w = 0.0f;
-        doc->content_h = 0.0f;
-        doc->pixels = nullptr;
-        doc->has_render = false;
 
+        bool built = false;
         if (!doc->doc) {
             if (!build_document(doc)) {
+                doc->pixels = nullptr;
+                doc->has_render = false;
                 return 0;
             }
+            built = true;
         }
-        const float measured = px(doc->doc->render(width));
+        const float measured = px(doc->doc->render_if_needed(width));
         doc->content_w = px(doc->doc->width());
         doc->content_h = std::max(measured, px(doc->doc->height()));
         if (!(doc->content_h > 0.0f)) {
@@ -702,17 +728,74 @@ int onde_lh_native_render(onde_lh_document *doc, float width, float height, floa
         const float max_scroll = std::max(0.0f, doc->content_h - height);
         const float requested_scroll =
             std::isfinite(scroll_top) ? std::min(std::max(scroll_top, 0.0f), max_scroll) : 0.0f;
+        const double scroll_px_exact = static_cast<double>(requested_scroll) * static_cast<double>(scale);
+        const int64_t scroll_px_rounded = static_cast<int64_t>(std::llround(scroll_px_exact));
+        const bool scroll_is_logical_int =
+            std::fabs(requested_scroll - std::round(requested_scroll)) < 1e-3f;
+        const bool scroll_is_pixel_aligned =
+            scroll_is_logical_int &&
+            std::fabs(scroll_px_exact - static_cast<double>(scroll_px_rounded)) < 1e-2;
+        const bool layout_unchanged =
+            !built && std::fabs(prev_content_w - doc->content_w) < 1e-4f &&
+            std::fabs(prev_content_h - doc->content_h) < 1e-4f;
 
-        const litehtml::position viewport(0.0f, 0.0f, width, height);
-        doc->doc->draw(reinterpret_cast<litehtml::uint_ptr>(doc->renderer), 0.0f,
-                       -requested_scroll, &viewport);
-        onde_rh_renderer_finish(doc->renderer);
+        // Fast path 1: identical frame (no scroll, no state change) — zero redraw.
+        if (can_reuse_paint && layout_unchanged &&
+            std::fabs(requested_scroll - prev_scroll) < 1e-4f) {
+            doc->pixels = onde_rh_renderer_data(doc->renderer);
+            doc->pixel_w = pw;
+            doc->pixel_h = ph;
+            doc->scroll_top = requested_scroll;
+            doc->last_scroll_px = scroll_px_rounded;
+            return 1;
+        }
+
+        // Fast path 2: pure vertical scroll by integer physical pixels with no fixed boxes.
+        const int64_t dy_px = scroll_px_rounded - prev_scroll_px;
+        const bool can_shift =
+            can_reuse_paint && doc->last_scroll_aligned && layout_unchanged &&
+            scroll_is_pixel_aligned && !doc->doc->layout_has_fixed_boxes() && dy_px != 0 &&
+            std::llabs(dy_px) < static_cast<int64_t>(ph);
+
+        if (can_shift) {
+            uint32_t strip_y0 = 0;
+            uint32_t strip_y1 = 0;
+            onde_rh_renderer_shift_vertical(doc->renderer, static_cast<int32_t>(dy_px), &strip_y0,
+                                            &strip_y1);
+            if (strip_y1 > strip_y0) {
+                // Pad LiteHTML's clip slightly so boundary rows are never culled;
+                // the renderer's exact physical-row scissor keeps writes inside [strip_y0, strip_y1).
+                const float clip_top = std::max(0.0f, static_cast<float>(strip_y0) / scale - 1.0f);
+                const float clip_bot = std::min(height, static_cast<float>(strip_y1) / scale + 1.0f);
+                const litehtml::position strip_clip(0.0f, clip_top, width, clip_bot - clip_top);
+                onde_rh_renderer_set_scissor_y(doc->renderer, strip_y0, strip_y1);
+                doc->doc->draw(reinterpret_cast<litehtml::uint_ptr>(doc->renderer), 0.0f,
+                               -requested_scroll, &strip_clip);
+                onde_rh_renderer_clear_scissor_y(doc->renderer);
+                if (!premultiplied) {
+                    onde_rh_renderer_finish_region(doc->renderer, strip_y0, strip_y1);
+                }
+            }
+        } else {
+            onde_rh_renderer_clear_scissor_y(doc->renderer);
+            onde_rh_renderer_clear(doc->renderer);
+            const litehtml::position viewport(0.0f, 0.0f, width, height);
+            doc->doc->draw(reinterpret_cast<litehtml::uint_ptr>(doc->renderer), 0.0f,
+                           -requested_scroll, &viewport);
+            if (!premultiplied) {
+                onde_rh_renderer_finish(doc->renderer);
+            }
+        }
 
         doc->pixels = onde_rh_renderer_data(doc->renderer);
         doc->pixel_w = onde_rh_renderer_width(doc->renderer);
         doc->pixel_h = onde_rh_renderer_height(doc->renderer);
         doc->scroll_top = requested_scroll;
+        doc->last_scroll_px = scroll_px_rounded;
+        doc->last_scroll_aligned = scroll_is_pixel_aligned;
         doc->has_render = true;
+        doc->paint_dirty = false;
+        doc->last_premultiplied = premultiplied;
         return 1;
     } catch (const std::exception &e) {
         doc->error = e.what();
@@ -720,6 +803,16 @@ int onde_lh_native_render(onde_lh_document *doc, float width, float height, floa
         doc->error = "render failed";
     }
     return 0;
+}
+
+int onde_lh_native_render(onde_lh_document *doc, float width, float height, float scroll_top,
+                          float scale) {
+    return render_impl(doc, width, height, scroll_top, scale, false);
+}
+
+int onde_lh_native_render_premultiplied(onde_lh_document *doc, float width, float height,
+                                        float scroll_top, float scale) {
+    return render_impl(doc, width, height, scroll_top, scale, true);
 }
 
 const uint8_t *onde_lh_native_pixels(const onde_lh_document *doc) {
@@ -790,6 +883,8 @@ int onde_lh_native_mouse_down(onde_lh_document *doc, float x, float y, uint32_t 
         }
         doc->last_click.clear();
         const float doc_y = y + doc->scroll_top;
+        doc->mouse_down_active = true;
+        doc->paint_dirty = true;
         doc->doc->on_lbutton_down(x, doc_y, x, y, selection_modifiers(modifiers), ignore_redraw);
         return 1;
     } catch (...) {
@@ -810,6 +905,8 @@ const char *onde_lh_native_mouse_up(onde_lh_document *doc, float x, float y,
             return nullptr;
         }
         const float doc_y = vy + doc->scroll_top;
+        doc->mouse_down_active = false;
+        doc->paint_dirty = true;
         doc->doc->on_lbutton_up(vx, doc_y, vx, vy, selection_modifiers(modifiers), ignore_redraw);
         return doc->last_click.empty() ? nullptr : doc->last_click.c_str();
     } catch (...) {
@@ -827,6 +924,7 @@ int onde_lh_native_double_click(onde_lh_document *doc, float x, float y, uint32_
             return 0;
         }
         const float doc_y = y + doc->scroll_top;
+        doc->paint_dirty = true;
         return doc->doc->on_lbutton_double_click(x, doc_y, x, y, selection_modifiers(modifiers),
                                                  ignore_redraw)
                    ? 1
@@ -911,6 +1009,8 @@ int onde_lh_native_select_line(onde_lh_document *doc, float x, float y) {
         // End LiteHTML's selection gesture here so pointer movement after the
         // click cannot extend the selected line.
         doc->doc->on_button_cancel(ignore_redraw);
+        doc->mouse_down_active = false;
+        doc->paint_dirty = true;
         return doc->doc->get_selection().empty() ? 0 : 1;
     } catch (...) {
         doc->error = "select line failed";
@@ -923,7 +1023,11 @@ int onde_lh_native_select_all(onde_lh_document *doc) {
         return 0;
     }
     try {
-        return doc->doc->select_all_text(ignore_redraw) ? 1 : 0;
+        const bool changed = doc->doc->select_all_text(ignore_redraw);
+        if (changed) {
+            doc->paint_dirty = true;
+        }
+        return changed ? 1 : 0;
     } catch (...) {
         doc->error = "select all failed";
         return 0;
@@ -935,7 +1039,11 @@ int onde_lh_native_clear_selection(onde_lh_document *doc) {
         return 0;
     }
     try {
-        return doc->doc->clear_selection(ignore_redraw) ? 1 : 0;
+        const bool changed = doc->doc->clear_selection(ignore_redraw);
+        if (changed) {
+            doc->paint_dirty = true;
+        }
+        return changed ? 1 : 0;
     } catch (...) {
         doc->error = "clear selection failed";
         return 0;
@@ -964,8 +1072,13 @@ const char *onde_lh_native_hover(onde_lh_document *doc, float x, float y) {
             doc->cursor.clear();
             return doc->cursor.c_str();
         }
+        const std::string prev_cursor = doc->cursor;
         doc->cursor.clear();
-        doc->doc->on_mouse_over(x, y + doc->scroll_top, x, y, ignore_redraw);
+        const bool needs_redraw =
+            doc->doc->on_mouse_over(x, y + doc->scroll_top, x, y, ignore_redraw);
+        if (needs_redraw || doc->mouse_down_active || prev_cursor != doc->cursor) {
+            doc->paint_dirty = true;
+        }
         return doc->cursor.c_str();
     } catch (...) {
         doc->error = "hover failed";

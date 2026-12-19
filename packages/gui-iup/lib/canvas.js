@@ -434,7 +434,7 @@ class DrawContext {
         );
     }
 
-    blitRGBA(pixels, x, y, w, h, imgW = w, imgH = h) {
+    blitRGBA(pixels, x, y, w, h, imgW = w, imgH = h, options) {
         if (!(pixels instanceof Uint8Array)) {
             throw new TypeError("blitRGBA(pixels, ...) requires a Uint8Array");
         }
@@ -446,7 +446,9 @@ class DrawContext {
                 `blitRGBA buffer too small: need at least ${iw * ih * 4} bytes, got ${pixels.byteLength}`,
             );
         }
-        symbols.gui_draw_rgba(
+        const premultiplied = Boolean(options && options.premultiplied);
+        const drawFn = premultiplied ? symbols.gui_draw_rgba_premultiplied : symbols.gui_draw_rgba;
+        drawFn(
             this._handle,
             Math.round(x),
             Math.round(y),

@@ -122,8 +122,15 @@ class NativeDocument {
             options.scrollTop === undefined
                 ? 0
                 : assertFiniteNumber("render scrollTop", options.scrollTop);
+        if (options.premultiplied !== undefined && typeof options.premultiplied !== "boolean") {
+            throw new TypeError("render premultiplied must be a boolean");
+        }
+        const premultiplied = Boolean(options.premultiplied);
+        const ok = premultiplied
+            ? symbols.onde_lh_render_premultiplied(handle, width, height, scrollTop, scale)
+            : symbols.onde_lh_render(handle, width, height, scrollTop, scale);
 
-        if (symbols.onde_lh_render(handle, width, height, scrollTop, scale) === 0) {
+        if (ok === 0) {
             throw new Error(`@onde/litehtml: ${nativeError(handle, "render failed")}`);
         }
 
@@ -149,6 +156,7 @@ class NativeDocument {
             contentWidth: Number(symbols.onde_lh_content_width(handle)),
             contentHeight: Number(symbols.onde_lh_content_height(handle)),
             scrollTop: Number(symbols.onde_lh_scroll_top(handle)),
+            premultiplied,
             pixels: new Uint8Array(buffer),
         };
     }
